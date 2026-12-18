@@ -389,6 +389,11 @@ impl Vm {
                     let v = top(&self.st.stack);
                     push(&mut self.st.stack, v);
                 }
+                Insn::DupNull => {
+                    let v = pop(&mut self.st.stack);
+                    push(&mut self.st.stack, Value::Null);
+                    push(&mut self.st.stack, v);
+                }
                 Insn::Pop => {
                     pop(&mut self.st.stack);
                 }
@@ -494,6 +499,13 @@ impl Vm {
                 }
                 Insn::Fork(t) => {
                     self.save(Kind::Fork, *t);
+                }
+                Insn::ForkNull(t) => {
+                    let mut st = self.st.clone();
+                    st.pc = *t;
+                    pop(&mut st.stack);
+                    push(&mut st.stack, Value::Null);
+                    self.cps.push(Cp { kind: Kind::Fork, st });
                 }
                 Insn::Backtrack => backtracking = true,
                 Insn::Jump(t) => self.st.pc = *t,
@@ -916,20 +928,31 @@ impl Vm {
     }
 
     /// Emits element `idx` of a container, leaving a choice point for the rest.
-    fn each_step(&mut self, c: Value, idx: usize, pc: usize) -> bool {
-        let (key, val, len) = match &c {
+    /// Takes elements out of a container nothing else holds, so each one stays unshared.
+    fn each_step(&mut self, mut c: Value, idx: usize, pc: usize) -> bool {
+        let (key, val, len) = match &mut c {
             Value::Arr(a) => {
                 if idx >= a.len() {
                     return false;
                 }
-                (Value::Num(idx as f64), a[idx].clone(), a.len())
+                let len = a.len();
+                let v = match Rc::get_mut(a) {
+                    Some(items) => std::mem::replace(&mut items[idx], Value::Null),
+                    None => a[idx].clone(),
+                };
+                (Value::Num(idx as f64), v, len)
             }
             Value::Obj(m) => {
-                let e = m.entries();
-                if idx >= e.len() {
+                let len = m.len();
+                if idx >= len {
                     return false;
                 }
-                (Value::Str(e[idx].0.clone()), e[idx].1.clone(), e.len())
+                let key = Value::Str(m.entries()[idx].0.clone());
+                let v = match Rc::get_mut(m) {
+                    Some(map) => std::mem::replace(map.value_at_mut(idx), Value::Null),
+                    None => m.entries()[idx].1.clone(),
+                };
+                (key, v, len)
             }
             _ => return false,
         };

@@ -8,6 +8,8 @@ use std::rc::Rc;
 #[derive(Clone, Debug)]
 pub enum Insn {
     Dup,
+    /// `Dup` where the lower copy is only a placeholder, so it is null.
+    DupNull,
     Pop,
     LoadK(Value),
     SubexpBegin,
@@ -16,6 +18,8 @@ pub enum Insn {
     SliceIndex(bool),
     Each(bool),
     Fork(usize),
+    /// A fork whose saved state has null on top: the value is only a placeholder there.
+    ForkNull(usize),
     Backtrack,
     Jump(usize),
     JumpF(usize),
@@ -148,6 +152,7 @@ impl Compiler {
         let c = self.code();
         c[at] = match &c[at] {
             Insn::Fork(_) => Insn::Fork(target),
+            Insn::ForkNull(_) => Insn::ForkNull(target),
             Insn::Jump(_) => Insn::Jump(target),
             Insn::JumpF(_) => Insn::JumpF(target),
             Insn::TryBegin(_) => Insn::TryBegin(target),
@@ -558,7 +563,7 @@ impl Compiler {
                 self.emit(Insn::Dup);
                 self.emit(Insn::LoadK(Value::arr(Vec::new())));
                 self.emit(Insn::StoreV(slot));
-                let fork = self.emit(Insn::Fork(0));
+                let fork = self.emit(Insn::ForkNull(0));
                 self.compile(q)?;
                 self.emit(Insn::Append(slot));
                 self.emit(Insn::Backtrack);
@@ -585,8 +590,8 @@ impl Compiler {
                 self.emit(Insn::Dup);
                 self.compile(init)?;
                 self.emit(Insn::StoreV(res));
-                let fork = self.emit(Insn::Fork(0));
-                self.emit(Insn::Dup);
+                let fork = self.emit(Insn::ForkNull(0));
+                self.emit(Insn::DupNull);
                 self.compile(src)?;
                 let mark = self.cur().vars.len();
                 self.matchers(pats, &mut |c: &mut Compiler| {
@@ -606,7 +611,7 @@ impl Compiler {
                 self.emit(Insn::Dup);
                 self.compile(init)?;
                 self.emit(Insn::StoreV(st));
-                self.emit(Insn::Dup);
+                self.emit(Insn::DupNull);
                 self.compile(src)?;
                 let mark = self.cur().vars.len();
                 self.matchers(pats, &mut |c: &mut Compiler| {
