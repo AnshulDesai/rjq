@@ -1404,8 +1404,14 @@ pub fn call(id: usize, ctx: &mut Ctx, input: Value, args: Vec<Value>) -> R {
         N::GreaterEq => Ok(Value::from_bool(compare(r0, r1) != Ordering::Less)),
         N::Negate => negate(input),
         N::ToJson => Ok(Value::string(json::to_json(&input))),
-        N::FromJson => match &input {
-            Value::Str(s) => json::parse_one_keys(s, &mut ctx.keys).map_err(|e| Raise::Error(Value::string(e))),
+        N::FromJson => match input {
+            Value::Str(s) => {
+                let r = match Rc::try_unwrap(s) {
+                    Ok(text) => json::parse_one_owned(text, &mut ctx.keys),
+                    Err(s) => json::parse_one_keys(&s, &mut ctx.keys),
+                };
+                r.map_err(|e| Raise::Error(Value::string(e)))
+            }
             _ => Err(type_error(&input, "only strings can be parsed")),
         },
         N::ToNumber => match &input {

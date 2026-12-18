@@ -815,8 +815,36 @@ pub fn parse_one(text: &str) -> Result<Value, String> {
 /// `parse_one` with a key cache kept across calls, so `fromjson` shares repeated keys.
 pub fn parse_one_keys(text: &str, keys: &mut KeyCache) -> Result<Value, String> {
     let mut p = Parser::with_keys(false, false, false, KeyCache::empty());
-    std::mem::swap(&mut p.keys, keys);
     p.feed(text.as_bytes(), true);
+    finish_one(p, keys).map_err(|m| format!("{} (while parsing '{}')", m, text))
+}
+
+/// `parse_one_keys` on a string it owns, which becomes the buffer without a copy.
+pub fn parse_one_owned(text: String, keys: &mut KeyCache) -> Result<Value, String> {
+    if text.as_bytes().first() == Some(&BOM[0]) {
+        return parse_one_keys(&text, keys);
+    }
+    let mut p = Parser::with_keys(false, false, false, KeyCache::empty());
+    if !text.is_empty() {
+        p.bom = BOM_DONE;
+    }
+    p.buf = text.into_bytes();
+    p.eof = true;
+    match finish_one_ref(&mut p, keys) {
+        Ok(v) => Ok(v),
+        Err(m) => {
+            let text = String::from_utf8_lossy(&p.buf).into_owned();
+            Err(format!("{} (while parsing '{}')", m, text))
+        }
+    }
+}
+
+fn finish_one(mut p: Parser, keys: &mut KeyCache) -> Result<Value, String> {
+    finish_one_ref(&mut p, keys)
+}
+
+fn finish_one_ref(p: &mut Parser, keys: &mut KeyCache) -> Result<Value, String> {
+    std::mem::swap(&mut p.keys, keys);
     let first = p.next();
     let r = match first {
         Some(Parsed::Value(v)) => match p.next() {
@@ -828,10 +856,7 @@ pub fn parse_one_keys(text: &str, keys: &mut KeyCache) -> Result<Value, String> 
         None => Err("Expected JSON value".to_string()),
     };
     std::mem::swap(&mut p.keys, keys);
-    match r {
-        Ok(v) => Ok(v),
-        Err(m) => Err(format!("{} (while parsing '{}')", m, text)),
-    }
+    r
 }
 
 fn err_text(e: Value) -> String {
@@ -919,28 +944,36 @@ fn color_index(v: &Value) -> usize {
 
 pub fn dump_string(s: &str, ascii: bool, out: &mut String) {
     out.push('"');
-    for c in s.chars() {
-        let u = c as u32;
-        if (0x20..=0x7e).contains(&u) {
-            if c == '"' || c == '\\' {
-                out.push('\\');
-            }
-            out.push(c);
-        } else if u < 0x20 || u == 0x7f {
-            match c {
-                '\u{8}' => out.push_str("\\b"),
-                '\t' => out.push_str("\\t"),
-                '\r' => out.push_str("\\r"),
-                '\n' => out.push_str("\\n"),
-                '\u{c}' => out.push_str("\\f"),
-                _ => push_u_escape(u, out),
-            }
-        } else if ascii {
-            push_u_escape(u, out);
-        } else {
-            out.push(c);
+    let bytes = s.as_bytes();
+    let mut start = 0;
+    let mut i = 0;
+    while i < bytes.len() {
+        let b = bytes[i];
+        let plain = (0x20..0x7f).contains(&b) && b != b'"' && b != b'\\' || (b >= 0x80 && !ascii);
+        if plain {
+            i += 1;
+            continue;
         }
+        out.push_str(&s[start..i]);
+        let c = match s[i..].chars().next() {
+            Some(c) => c,
+            None => break,
+        };
+        let u = c as u32;
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\u{8}' => out.push_str("\\b"),
+            '\t' => out.push_str("\\t"),
+            '\r' => out.push_str("\\r"),
+            '\n' => out.push_str("\\n"),
+            '\u{c}' => out.push_str("\\f"),
+            _ => push_u_escape(u, out),
+        }
+        i += c.len_utf8();
+        start = i;
     }
+    out.push_str(&s[start..]);
     out.push('"');
 }
 
@@ -984,7 +1017,8 @@ enum Work<'a> {
 /// Serializes like jq's jv_dump_term, but with no depth limit (jq skips past 256).
 pub fn dump(v: &Value, style: &Style, out: &mut String) {
     let pretty = style.pretty;
-    let mut work: Vec<(Work, usize)> = vec![(Work::Value(v), 0)];
+    let mut work: Vec<(Work, usize)> = Vec::with_capacity(16);
+    work.push((Work::Value(v), 0));
     while let Some((w, depth)) = work.pop() {
         match w {
             Work::Text(t) => out.push_str(t),
@@ -1034,19 +1068,18 @@ pub fn dump(v: &Value, style: &Style, out: &mut String) {
                                 work.push((Work::Text(COLRESET), depth));
                             }
                             work.push((Work::Close(x, depth), depth));
-                            let keys: Vec<&str> = if style.sort_keys {
-                                let mut k: Vec<&str> = m.entries().iter().map(|e| e.0.as_str()).collect();
-                                k.sort();
-                                k
-                            } else {
-                                m.entries().iter().map(|e| e.0.as_str()).collect()
-                            };
-                            let mut i = keys.len();
+                            let entries = m.entries();
+                            let mut order: Vec<usize> = Vec::new();
+                            if style.sort_keys {
+                                order = (0..entries.len()).collect();
+                                order.sort_by(|a, b| entries[*a].0.cmp(&entries[*b].0));
+                            }
+                            let mut i = entries.len();
                             while i > 0 {
                                 i -= 1;
-                                let val = m.get(keys[i]).unwrap_or(&Value::Null);
-                                work.push((Work::Value(val), depth + 1));
-                                work.push((Work::Key(x, keys[i], if i == 0 { 0 } else { 1 }), depth));
+                                let e = if style.sort_keys { &entries[order[i]] } else { &entries[i] };
+                                work.push((Work::Value(&e.1), depth + 1));
+                                work.push((Work::Key(x, e.0.as_str(), if i == 0 { 0 } else { 1 }), depth));
                             }
                             continue;
                         }
@@ -1121,7 +1154,7 @@ pub fn dump(v: &Value, style: &Style, out: &mut String) {
 
 /// Compact JSON text, as `tojson` gives.
 pub fn to_json(v: &Value) -> String {
-    let mut s = String::new();
+    let mut s = String::with_capacity(64);
     dump(v, &Style::compact(), &mut s);
     s
 }
