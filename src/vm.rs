@@ -461,6 +461,10 @@ impl Vm {
                         args.push(pop(&mut self.st.stack));
                         i += 1;
                     }
+                    if *id == builtins::TRACKING {
+                        push(&mut self.st.stack, Value::from_bool(self.st.track.is_some()));
+                        continue;
+                    }
                     if *id == builtins::GETPATH {
                         match self.getpath(input, &args[0]) {
                             Ok(v) => push(&mut self.st.stack, v),

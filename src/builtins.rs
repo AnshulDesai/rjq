@@ -49,6 +49,8 @@ pub struct Ctx {
     /// The output flags without pretty-printing, which jq's `debug` uses.
     pub debug_style: json::Style,
     locale: Option<Rc<time::Locale>>,
+    /// Recently compiled regexes by pattern and flags; jq compiles one on every call.
+    regexes: Vec<(Rc<String>, String, Rc<regex::Regex>)>,
 }
 
 impl Ctx {
@@ -63,6 +65,7 @@ impl Ctx {
             module_meta: Vec::new(),
             debug_style: json::Style::compact(),
             locale: None,
+            regexes: Vec::new(),
         }
     }
 
@@ -90,6 +93,8 @@ pub fn env_object() -> Value {
 
 #[derive(Clone, Copy)]
 enum N {
+    JoinImpl,
+    Tracking,
     Plus,
     Minus,
     Multiply,
@@ -317,7 +322,12 @@ table! {
     "frexp", 0 => N::Frexp;
     "modf", 0 => N::Modf;
     "lgamma_r", 0 => N::LGammaR;
+    "_join_impl", 1 => N::JoinImpl;
+    "_tracking", 0 => N::Tracking;
 }
+
+/// `_tracking`: whether a path expression is being followed, which the VM answers itself.
+pub const TRACKING: usize = TABLE.len() - 1;
 
 pub const GETPATH: usize = 29;
 
@@ -357,17 +367,44 @@ fn num_of(v: &Value) -> Option<f64> {
     v.as_f64()
 }
 
+// builtin.jq's join, in one pass: reduce .[] as $i (null; (if .==null then "" else .+$x end) +
+// ($i | if type=="boolean" or type=="number" then tostring else .//"" end)) // "".
+fn join(input: Value, sep: &Value) -> R {
+    let items: Vec<Value> = match &input {
+        Value::Arr(a) => a.iter().cloned().collect(),
+        Value::Obj(m) => m.entries().iter().map(|(_, v)| v.clone()).collect(),
+        other => return Err(msg(&format!("Cannot iterate over {} ({})", other.type_name(), json::to_json_trunc(other, 15)))),
+    };
+    drop(input);
+    let mut acc = Value::Null;
+    for item in items {
+        let left = if let Value::Null = acc { Value::str("") } else { plus(acc, sep.clone())? };
+        let piece = match &item {
+            Value::True | Value::False | Value::Num(_) | Value::Lit(_) => tostring(&item),
+            Value::Null => Value::str(""),
+            _ => item,
+        };
+        acc = plus(left, piece)?;
+    }
+    match acc {
+        Value::Null | Value::False => Ok(Value::str("")),
+        v => Ok(v),
+    }
+}
+
 pub fn plus(a: Value, b: Value) -> R {
     match (a, b) {
         (Value::Null, b) => Ok(b),
         (a, Value::Null) => Ok(a),
         (a, b) => match (&a, &b) {
             (Value::Num(_) | Value::Lit(_), Value::Num(_) | Value::Lit(_)) => Ok(Value::Num(num_of(&a).unwrap_or(0.0) + num_of(&b).unwrap_or(0.0))),
-            (Value::Str(x), Value::Str(y)) => {
-                let mut s = String::with_capacity(x.len() + y.len());
-                s.push_str(x);
-                s.push_str(y);
-                Ok(Value::string(s))
+            (Value::Str(_), Value::Str(y)) => {
+                let y = y.clone();
+                if let Value::Str(mut x) = a {
+                    Rc::make_mut(&mut x).push_str(&y);
+                    return Ok(Value::Str(x));
+                }
+                Ok(Value::Null)
             }
             (Value::Arr(_), Value::Arr(y)) => {
                 let y = y.clone();
@@ -961,7 +998,23 @@ fn base32_decode(data: &[u8]) -> Option<Vec<u8>> {
     Some(out)
 }
 
-fn match_impl(input: &Value, re: &Value, flags: &Value, test: &Value) -> R {
+fn cached_regex(ctx: &mut Ctx, pat: &Rc<String>, fl: &str) -> Result<Rc<regex::Regex>, String> {
+    let mut i = 0;
+    while i < ctx.regexes.len() {
+        if *ctx.regexes[i].0 == **pat && ctx.regexes[i].1 == fl {
+            return Ok(ctx.regexes[i].2.clone());
+        }
+        i += 1;
+    }
+    let r = Rc::new(regex::compile(pat, fl)?);
+    if ctx.regexes.len() >= 32 {
+        ctx.regexes.remove(0);
+    }
+    ctx.regexes.push((pat.clone(), fl.to_string(), r.clone()));
+    Ok(r)
+}
+
+fn match_impl(ctx: &mut Ctx, input: &Value, re: &Value, flags: &Value, test: &Value) -> R {
     let s = match input {
         Value::Str(s) => s,
         _ => return Err(type_error(input, "cannot be matched, as it is not a string")),
@@ -986,7 +1039,7 @@ fn match_impl(input: &Value, re: &Value, flags: &Value, test: &Value) -> R {
         _ => return Err(type_error(flags, "is not a string")),
     }
     let testmode = equal(test, &Value::True);
-    let compiled = regex::compile(pat, &fl).map_err(|e| Raise::Error(Value::string(e)))?;
+    let compiled = cached_regex(ctx, pat, &fl).map_err(|e| Raise::Error(Value::string(e)))?;
     let found = regex::find(&compiled, s, global && !testmode).map_err(|e| Raise::Error(Value::string(e)))?;
     if testmode {
         return Ok(Value::from_bool(!found.is_empty()));
@@ -1075,21 +1128,34 @@ fn time_err(e: String) -> Raise {
 }
 
 pub fn call(id: usize, ctx: &mut Ctx, input: Value, args: Vec<Value>) -> R {
+    if let N::Plus = TABLE[id].2 {
+        // Dropping the input first leaves `. + x` holding the only reference, so it appends in place.
+        drop(input);
+        let mut it = args.into_iter();
+        let a = it.next().unwrap_or(Value::Null);
+        let b = it.next().unwrap_or(Value::Null);
+        return plus(a, b);
+    }
+    let null = Value::Null;
+    let r0 = args.first().unwrap_or(&null);
+    let r1 = args.get(1).unwrap_or(&null);
     let a0 = || args.first().cloned().unwrap_or(Value::Null);
     let a1 = || args.get(1).cloned().unwrap_or(Value::Null);
     let a2 = || args.get(2).cloned().unwrap_or(Value::Null);
     match TABLE[id].2 {
         N::Plus => plus(a0(), a1()),
-        N::Minus => minus(&a0(), &a1()),
-        N::Multiply => multiply(&a0(), &a1()),
-        N::Divide => divide(&a0(), &a1()),
-        N::Mod => modulo(&a0(), &a1()),
-        N::Equal => Ok(Value::from_bool(equal(&a0(), &a1()))),
-        N::NotEqual => Ok(Value::from_bool(!equal(&a0(), &a1()))),
-        N::Less => Ok(Value::from_bool(compare(&a0(), &a1()) == Ordering::Less)),
-        N::LessEq => Ok(Value::from_bool(compare(&a0(), &a1()) != Ordering::Greater)),
-        N::Greater => Ok(Value::from_bool(compare(&a0(), &a1()) == Ordering::Greater)),
-        N::GreaterEq => Ok(Value::from_bool(compare(&a0(), &a1()) != Ordering::Less)),
+        N::JoinImpl => join(input, r0),
+        N::Tracking => Ok(Value::False),
+        N::Minus => minus(r0, r1),
+        N::Multiply => multiply(r0, r1),
+        N::Divide => divide(r0, r1),
+        N::Mod => modulo(r0, r1),
+        N::Equal => Ok(Value::from_bool(equal(r0, r1))),
+        N::NotEqual => Ok(Value::from_bool(!equal(r0, r1))),
+        N::Less => Ok(Value::from_bool(compare(r0, r1) == Ordering::Less)),
+        N::LessEq => Ok(Value::from_bool(compare(r0, r1) != Ordering::Greater)),
+        N::Greater => Ok(Value::from_bool(compare(r0, r1) == Ordering::Greater)),
+        N::GreaterEq => Ok(Value::from_bool(compare(r0, r1) != Ordering::Less)),
         N::Negate => negate(input),
         N::ToJson => Ok(Value::string(json::to_json(&input))),
         N::FromJson => match &input {
@@ -1207,7 +1273,7 @@ pub fn call(id: usize, ctx: &mut Ctx, input: Value, args: Vec<Value>) -> R {
         N::GetSearchList => Ok(Value::arr(ctx.search_list.iter().map(|s| Value::str(s)).collect())),
         N::GetProgOrigin => Ok(ctx.prog_origin.clone()),
         N::GetJqOrigin => Ok(ctx.jq_origin.clone()),
-        N::MatchImpl => match_impl(&input, &a0(), &a1(), &a2()),
+        N::MatchImpl => match_impl(ctx, &input, &a0(), &a1(), &a2()),
         N::ModuleMeta => match &input {
             Value::Str(name) => {
                 let origin = match &ctx.jq_origin {

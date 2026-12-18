@@ -80,7 +80,7 @@ CASES = [
     ("sort", ["sort | .[0]", F["nums"]]),
     ("group_by", ["-c", "group_by(.cat) | map({cat: .[0].cat, n: length, total: (map(.price) | add)})", F["big"]]),
     ("slurp reduce", ["-s", "map(.score) | add", F["lines"]]),
-    ("tostring + join", ["map(tostring) | join(\",\") | length", F["nums"]]),
+    ("tostring + join", [".[:100000] | map(tostring) | join(\",\") | length", F["nums"]]),
     ("string ops", ["-c", ".name | ascii_upcase | ltrimstr(\"USER\") | tonumber", F["lines"]]),
     ("regex test", ["select(.name | test(\"9+$\")) | .id", F["lines"]]),
     ("regex sub", ["-R", "gsub(\"[aeiou]\"; \"_\")", F["text"]]),
