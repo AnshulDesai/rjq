@@ -44,7 +44,7 @@ fn chunk_boundary(b: &[u8]) -> usize {
     let mut end = 0;
     while pos < b.len() {
         let lim = (pos + CHUNK).min(b.len());
-        match b[pos..lim].iter().position(|c| *c == b'\n') {
+        match crate::json::first_newline(&b[pos..lim]) {
             Some(k) => pos += k + 1,
             None if lim - pos == CHUNK => pos = lim,
             None => break,

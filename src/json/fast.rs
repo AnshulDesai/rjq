@@ -1,7 +1,7 @@
 //! Fast path: whole values parsed straight from the buffer, resumed when cut off by its end.
 //! Anything the jq-exact scanner might report differently goes back to it from the value's start.
 
-use super::{decode_string, replace_bad, token_value, Parser, MAX_DEPTH};
+use super::{decode_string, replace_bad, Parser, MAX_DEPTH};
 use crate::num;
 use crate::value::{Map, Value};
 use std::rc::Rc;
@@ -376,7 +376,7 @@ impl Parser {
         Some((Value::string(text), j + 1))
     }
 
-    fn fast_literal(&self, s: usize, e: usize) -> Option<Value> {
+    fn fast_literal(&mut self, s: usize, e: usize) -> Option<Value> {
         let t = &self.buf[s..e];
         match t {
             b"true" => return Some(Value::True),
@@ -388,13 +388,14 @@ impl Parser {
         if !(c == b'-' || c.is_ascii_digit()) {
             return None;
         }
-        Some(token_value(num::scan_number(t, self.strict)?))
+        let n = num::scan_number(t, self.strict)?;
+        Some(self.number(n))
     }
 
     // Consumes buf[pos..i], keeping jq's line and column counts.
     fn advance(&mut self, i: usize) {
         let span = &self.buf[self.pos..i];
-        match span.iter().rposition(|c| *c == b'\n') {
+        match super::last_newline(span) {
             Some(k) => {
                 self.line += span.iter().filter(|c| **c == b'\n').count() as i64;
                 self.column = (span.len() - k - 1) as i64;
@@ -416,7 +417,7 @@ impl Parser {
         if self.buf[last] == b'\n' {
             return nl;
         }
-        let line_start = match before.iter().rposition(|c| *c == b'\n') {
+        let line_start = match super::last_newline(before) {
             Some(k) => self.base + k as u64 + 1,
             None => self.base_line_start,
         }

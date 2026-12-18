@@ -64,6 +64,9 @@ pub struct Parser {
     resume: Option<fast::Resume>,
     keys: KeyCache,
     scratch: fast::Scratch,
+    // Ids for Value::Short, taken from the global count a block at a time.
+    ids: u32,
+    ids_end: u32,
     /// Absolute offset of buf[0], and the newlines and last line start before it.
     base: u64,
     base_nl: u64,
@@ -103,6 +106,8 @@ impl Parser {
             resume: None,
             keys,
             scratch: fast::Scratch::default(),
+            ids: 0,
+            ids_end: 0,
             base: 0,
             base_nl: 0,
             base_line_start: 0,
@@ -114,7 +119,7 @@ impl Parser {
         if self.pos > 0 {
             let gone = &self.buf[..self.pos];
             self.base_nl += gone.iter().filter(|c| **c == b'\n').count() as u64;
-            if let Some(i) = gone.iter().rposition(|c| *c == b'\n') {
+            if let Some(i) = last_newline(gone) {
                 self.base_line_start = self.base + i as u64 + 1;
             }
             self.base += self.pos as u64;
@@ -136,6 +141,24 @@ impl Parser {
         }
         if last {
             self.eof = true;
+        }
+    }
+
+    fn short_id(&mut self) -> u32 {
+        if self.ids == self.ids_end {
+            self.ids = Value::reserve_short_ids(4096);
+            self.ids_end = self.ids.wrapping_add(4096);
+        }
+        let id = self.ids;
+        self.ids = id.wrapping_add(1);
+        id
+    }
+
+    /// A scanned number token as a value.
+    fn number(&mut self, t: num::Token) -> Value {
+        match t {
+            num::Token::Short(x) => Value::Short(self.short_id(), x),
+            num::Token::Kept(n) => number_value(n),
         }
     }
 
@@ -671,7 +694,7 @@ impl Parser {
             }
             None => {
                 match num::scan_number(t, self.strict) {
-                    Some(n) => token_value(n),
+                    Some(n) => self.number(n),
                     None => return Err("Invalid numeric literal".to_string()),
                 }
             }
@@ -679,6 +702,38 @@ impl Parser {
         self.token.clear();
         self.set_next(v)
     }
+}
+
+fn has_newline(w: u64) -> bool {
+    let x = w ^ 0x0a0a_0a0a_0a0a_0a0a;
+    x.wrapping_sub(0x0101_0101_0101_0101) & !x & 0x8080_8080_8080_8080 != 0
+}
+
+fn word(b: &[u8], at: usize) -> u64 {
+    let mut a = [0u8; 8];
+    a.copy_from_slice(&b[at..at + 8]);
+    u64::from_le_bytes(a)
+}
+
+/// Where the first newline in `b` is, checking eight bytes at a time.
+pub fn first_newline(b: &[u8]) -> Option<usize> {
+    let mut at = 0;
+    while at + 8 <= b.len() && !has_newline(word(b, at)) {
+        at += 8;
+    }
+    match b[at..].iter().position(|c| *c == b'\n') {
+        Some(k) => Some(at + k),
+        None => None,
+    }
+}
+
+/// Where the last newline in `b` is, checking eight bytes at a time.
+pub fn last_newline(b: &[u8]) -> Option<usize> {
+    let mut end = b.len();
+    while end >= 8 && !has_newline(word(b, end - 8)) {
+        end -= 8;
+    }
+    b[..end].iter().rposition(|c| *c == b'\n')
 }
 
 /// jq's parser depth limit is kept so hostile input can't exhaust memory one bracket at a time.
@@ -1249,6 +1304,22 @@ mod tests {
                 assert_eq!(s, crate::num::format_f64(f));
             }
             i += 1;
+        }
+    }
+
+    #[test]
+    fn newline_search_matches_bytewise() {
+        let mut seed: u64 = 3;
+        for _ in 0..20000 {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            let len = (seed >> 58) as usize;
+            let mut b = Vec::new();
+            for k in 0..len {
+                let r = seed.rotate_left(k as u32 * 7);
+                b.push(if r % 13 == 0 { b'\n' } else { (r % 251) as u8 });
+            }
+            assert_eq!(super::first_newline(&b), b.iter().position(|c| *c == b'\n'));
+            assert_eq!(super::last_newline(&b), b.iter().rposition(|c| *c == b'\n'));
         }
     }
 }

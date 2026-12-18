@@ -131,6 +131,10 @@ fn simple_number(t: &[u8]) -> Option<Token> {
     // Exact operands, so the one division rounds correctly.
     let mag = if m <= 1 << 53 && frac_len < POW10.len() {
         m as f64 / POW10[frac_len]
+    } else if frac_len == 0 {
+        m as f64
+    } else if frac_len < 20 {
+        div_pow10(m, frac_len)
     } else {
         std::str::from_utf8(t).ok()?.parse::<f64>().ok()?.abs()
     };
@@ -139,6 +143,28 @@ fn simple_number(t: &[u8]) -> Option<Token> {
         return Some(Token::Short(value));
     }
     Some(Token::Kept(Number { value, literal: Some(LitText::new(std::str::from_utf8(t).ok()?)) }))
+}
+
+/// `m / 10^f` rounded to nearest even, for `2^53 < m < 2^57` and `f < 20`, by exact integer division.
+fn div_pow10(m: u64, f: usize) -> f64 {
+    let p = 10u64.pow(f as u32);
+    let bits = |x: u128| 128 - x.leading_zeros() as i32;
+    // Scaled so the quotient has 56 or 57 bits: 53 to keep, a rounding bit and more.
+    let s = 56 + bits(p as u128) - bits(m as u128);
+    let num = (m as u128) << s;
+    let q = num / p as u128;
+    let rem = num % p as u128;
+    let qb = bits(q);
+    let drop = qb - 53;
+    let mut mant = (q >> drop) as u64;
+    let half = 1u128 << (drop - 1);
+    let low = q & ((1u128 << drop) - 1);
+    if low > half || (low == half && (rem != 0 || mant & 1 == 1)) {
+        mant += 1;
+    }
+    // A carry to 2^53 is still exact as a double.
+    let e = qb - 53 - s;
+    mant as f64 * f64::from_bits(((1023 + e) as u64) << 52)
 }
 
 fn add_digit(c: u8, m: &mut u64, sig: &mut usize) {
@@ -156,25 +182,23 @@ fn prints_as_double(m: u64, frac_len: usize, sig: usize, mag: f64, last: u8) -> 
     if frac_len > 0 && last == b'0' {
         return false;
     }
+    // format_f64's decimal point place is sig - frac_len, trailing zeros or not; below -3 it uses an exponent.
+    if (sig as i64) - (frac_len as i64) <= -4 {
+        return false;
+    }
+    // Up to 15 digits always survive a round trip through a double, so they are the shortest form.
+    if sig <= 15 {
+        return true;
+    }
     let mut mt = m;
     let mut e = -(frac_len as i32);
     while mt % 10 == 0 {
         mt /= 10;
         e += 1;
     }
-    let mut n = 0;
-    let mut k = mt;
-    while k > 0 {
-        n += 1;
-        k /= 10;
-    }
-    let decpt = e + n;
-    if decpt <= -4 || decpt > n + 15 {
+    // More than 15 trailing zeros also print with an exponent.
+    if e > 15 {
         return false;
-    }
-    // Up to 15 digits always survive a round trip through a double, so they are the shortest form.
-    if sig <= 15 {
-        return true;
     }
     let (mut m2, mut e2) = ryu::shortest(mag);
     while m2 % 10 == 0 {

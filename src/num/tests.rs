@@ -146,7 +146,7 @@ fn libm_edges() {
 fn short_tokens_print_as_doubles() {
     // A fixed LCG drives digit strings of every length and decimal point position.
     let mut seed: u64 = 7;
-    for _ in 0..200000 {
+    for _ in 0..1000000 {
         seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
         let len = 1 + (seed >> 58) as usize % 17;
         let mut s = String::new();
@@ -168,7 +168,10 @@ fn short_tokens_print_as_doubles() {
             s = format!("{}0.{}{}", if neg { "-" } else { "" }, "0".repeat(point - len), digits);
         }
         match scan_number(s.as_bytes(), true) {
-            Some(Token::Short(x)) => assert_eq!(format_f64(x), s, "{}", s),
+            Some(Token::Short(x)) => {
+                assert_eq!(format_f64(x), s, "{}", s);
+                assert_eq!(x, s.parse::<f64>().unwrap_or(0.0), "{}", s);
+            }
             Some(Token::Kept(n)) => {
                 assert_eq!(n.value, s.parse::<f64>().unwrap_or(0.0), "{}", s);
                 let lit = n.literal.as_ref().map(|l| l.to_string()).unwrap_or_default();
@@ -182,4 +185,19 @@ fn short_tokens_print_as_doubles() {
 #[test]
 fn values_stay_two_words() {
     assert_eq!(std::mem::size_of::<crate::value::Value>(), 16);
+}
+
+#[test]
+fn long_mantissas_round_like_strtod() {
+    let mut seed: u64 = 11;
+    for _ in 0..300000 {
+        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        let m = (1u64 << 53) + 1 + (seed >> 8) % (100_000_000_000_000_000 - (1u64 << 53) - 1);
+        let f = 1 + (seed >> 3) as usize % 19;
+        let s = format!("{}e-{}", m, f);
+        assert_eq!(div_pow10(m, f), s.parse::<f64>().unwrap_or(0.0), "{}", s);
+    }
+    // Exact halfway cases between two doubles.
+    assert_eq!(div_pow10(9007199254740993, 1), "900719925474099.3".parse::<f64>().unwrap_or(0.0));
+    assert_eq!(div_pow10(90071992547409930, 1), 9007199254740993.0);
 }

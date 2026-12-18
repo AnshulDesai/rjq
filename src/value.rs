@@ -163,6 +163,11 @@ impl Value {
         Value::Short(SHORT_IDS.fetch_add(1, AtomicOrdering::Relaxed), x)
     }
 
+    /// Reserves `n` consecutive ids for `Value::Short`s made in bulk.
+    pub fn reserve_short_ids(n: u32) -> u32 {
+        SHORT_IDS.fetch_add(n, AtomicOrdering::Relaxed)
+    }
+
     /// Unary minus on a `Short`: jq negates literal zeros to plain `0`.
     pub fn short_negated(x: f64) -> Value {
         Value::short(if x == 0.0 { 0.0 } else { -x })
