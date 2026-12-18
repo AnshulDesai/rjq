@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Times rjq against jq on common workloads and prints the speedup per case.
+"""Times rjq against jq on common workloads and prints time, peak memory and speedup per case.
 
-Usage: bench.py [rjq] [--runs N] [--only SUBSTR]. Test data goes in $BENCH_DIR (default /tmp/rjq-bench).
-Each case checks that both tools print the same output before timing.
+Usage: bench.py [rjq] [--runs N] [--only SUBSTR] [--with NAME=PATH ...]. Test data goes in $BENCH_DIR
+(default /tmp/rjq-bench). --with adds another tool, such as jaq. Outputs that differ from jq are marked.
 """
 import json
 import os
@@ -22,6 +22,12 @@ if "--runs" in args:
 if "--only" in args:
     i = args.index("--only")
     ONLY = args[i + 1]
+    del args[i:i + 2]
+OTHERS = []
+while "--with" in args:
+    i = args.index("--with")
+    name, _, path = args[i + 1].partition("=")
+    OTHERS.append((name, path))
     del args[i:i + 2]
 RJQ = args[0] if args else os.path.join(REPO, "target/release/rjq")
 DIR = os.environ.get("BENCH_DIR", "/tmp/rjq-bench")
@@ -99,10 +105,28 @@ CASES = [
 ]
 
 
+# A fresh, small process forks the tool, because a child forked from this script would
+# inherit this script's peak memory. It prints the tool's time and peak RSS to stderr.
+TIMER = """
+import os, sys, time
+t = time.perf_counter()
+pid = os.fork()
+if pid == 0:
+    fd = os.open(os.devnull, os.O_WRONLY)
+    os.dup2(fd, 2)
+    os.execvp(sys.argv[1], sys.argv[1:])
+_, status, ru = os.wait4(pid, 0)
+sys.stderr.write("%f %d\\n" % (time.perf_counter() - t, ru.ru_maxrss))
+sys.exit(os.waitstatus_to_exitcode(status))
+"""
+
+
 def run(exe, argv):
-    t = time.perf_counter()
-    r = subprocess.run([exe] + argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL)
-    return time.perf_counter() - t, r.stdout, r.returncode
+    """Returns (seconds, stdout, exit code, peak RSS in MB) for one run."""
+    r = subprocess.run([sys.executable, "-I", "-c", TIMER, exe] + argv,
+                       stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL)
+    secs, kb = r.stderr.split()[-2:]
+    return float(secs), r.stdout, r.returncode, int(kb) / 1024
 
 
 def startup(exe):
@@ -112,26 +136,35 @@ def startup(exe):
     return time.perf_counter() - t
 
 
+def measure(exe, argv):
+    """Best time and peak MB over RUNS runs, plus the first run's output."""
+    first = run(exe, argv)
+    runs = [first] + [run(exe, argv) for _ in range(RUNS - 1)]
+    return min(r[0] for r in runs), max(r[3] for r in runs), (first[1], first[2])
+
+
 def main():
+    tools = [("jq", "jq"), ("rjq", RJQ)] + [(n, p) for n, p in OTHERS]
     rows = []
     for name, argv in CASES:
         if ONLY and ONLY not in name:
             continue
-        if argv is None:
-            j = min(startup("jq") for _ in range(RUNS))
-            r = min(startup(RJQ) for _ in range(RUNS))
-            same = True
-        else:
-            jt, jo, jc = run("jq", argv)
-            rt, ro, rc = run(RJQ, argv)
-            same = (jo, jc) == (ro, rc)
-            j = min([jt] + [run("jq", argv)[0] for _ in range(RUNS - 1)])
-            r = min([rt] + [run(RJQ, argv)[0] for _ in range(RUNS - 1)])
-        rows.append((name, j, r, same))
-        print("%-18s jq %7.3fs  rjq %7.3fs  %5.2fx%s" % (name, j, r, j / r, "" if same else "  OUTPUT DIFFERS"), flush=True)
-    jt = sum(x[1] for x in rows)
-    rt = sum(x[2] for x in rows)
-    print("%-18s jq %7.3fs  rjq %7.3fs  %5.2fx" % ("total", jt, rt, jt / rt))
+        res = {}
+        for tool, exe in tools:
+            if argv is None:
+                res[tool] = (min(startup(exe) for _ in range(RUNS)), 0, None)
+            else:
+                res[tool] = measure(exe, argv)
+        rows.append((name, res))
+        cols = []
+        for tool, _ in tools:
+            t, mb, out = res[tool]
+            mark = "" if tool == "jq" or out == res["jq"][2] else "*"
+            cols.append("%s %7.3fs %5.0fMB%s" % (tool, t, mb, mark))
+        print("%-18s %s  rjq %5.2fx" % (name, "  ".join(cols), res["jq"][0] / res["rjq"][0]), flush=True)
+    total = {tool: sum(r[1][tool][0] for r in rows) for tool, _ in tools}
+    print("%-18s %s" % ("total", "  ".join("%s %7.3fs" % (t, total[t]) for t, _ in tools)))
+    print("* output differs from jq")
 
 
 main()
