@@ -31,6 +31,8 @@ pub enum Insn {
     Append(usize),
     Insert,
     Range,
+    /// `..` (false) or `paths` (true) outside path expressions, as one generator.
+    Walk(bool),
     Native(usize, usize),
     Call(usize, usize, Rc<Vec<Arg>>),
     CallParam(usize, usize),
@@ -455,6 +457,10 @@ impl Compiler {
                 self.emit(Insn::PathBegin);
                 self.compile(&args[0])?;
                 self.emit(Insn::PathEnd);
+                Ok(())
+            }
+            ("_recurse", 0) | ("_paths", 0) => {
+                self.emit(Insn::Walk(name == "_paths"));
                 Ok(())
             }
             ("builtins", 0) => {
@@ -1025,7 +1031,7 @@ fn const_path(a: &Ast) -> Option<Value> {
 }
 
 fn is_special(name: &str, arity: usize) -> bool {
-    matches!((name, arity), ("empty", 0) | ("path", 1) | ("range", 2) | ("builtins", 0))
+    matches!((name, arity), ("empty", 0) | ("path", 1) | ("range", 2) | ("builtins", 0) | ("_recurse", 0) | ("_paths", 0))
 }
 
 

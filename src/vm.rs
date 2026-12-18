@@ -74,6 +74,69 @@ enum Kind {
     Each(Value, usize),
     Range(f64, f64),
     NullVar(Rc<Frame>, usize),
+    Walk(Box<Walk>, bool),
+}
+
+/// A preorder walk: open containers with the next child index, and the keys leading to them.
+struct Walk {
+    stack: Vec<(Value, usize)>,
+    prefix: Vec<Value>,
+}
+
+fn has_children(v: &Value) -> bool {
+    match v {
+        Value::Arr(a) => !a.is_empty(),
+        Value::Obj(m) => m.len() > 0,
+        _ => false,
+    }
+}
+
+/// The next node (or its path) after the ones already given.
+fn walk_step(w: &mut Walk, paths: bool) -> Option<Value> {
+    loop {
+        let n = w.stack.len();
+        if n == 0 {
+            return None;
+        }
+        let (key, child) = {
+            let top = &mut w.stack[n - 1];
+            let i = top.1;
+            let kc = match &top.0 {
+                Value::Arr(a) if i < a.len() => Some((Value::Num(i as f64), a[i].clone())),
+                Value::Obj(m) if i < m.len() => {
+                    let e = &m.entries()[i];
+                    Some((Value::Str(e.0.clone()), e.1.clone()))
+                }
+                _ => None,
+            };
+            match kc {
+                Some(kc) => {
+                    top.1 += 1;
+                    kc
+                }
+                None => {
+                    w.stack.pop();
+                    w.prefix.truncate(w.stack.len().saturating_sub(1));
+                    continue;
+                }
+            }
+        };
+        let out = if paths {
+            let mut p = Vec::with_capacity(w.prefix.len() + 1);
+            p.extend(w.prefix.iter().cloned());
+            p.push(key.clone());
+            Value::arr(p)
+        } else {
+            child.clone()
+        };
+        if has_children(&child) {
+            w.stack.push((child, 0));
+            if paths {
+                w.prefix.push(key);
+            }
+        }
+        return Some(out);
+    }
 }
 
 struct Cp {
@@ -586,6 +649,24 @@ impl Vm {
                         _ => raising = Some(Value::str("Range bounds must be numeric")),
                     }
                 }
+                Insn::Walk(paths) => {
+                    let v = pop(&mut self.st.stack);
+                    let mut w = Walk { stack: Vec::new(), prefix: Vec::new() };
+                    if has_children(&v) {
+                        w.stack.push((v.clone(), 0));
+                    }
+                    let out = if *paths { walk_step(&mut w, true) } else { Some(v) };
+                    match out {
+                        Some(out) => {
+                            if !w.stack.is_empty() {
+                                let pc = self.st.pc;
+                                self.save(Kind::Walk(Box::new(w), *paths), pc);
+                            }
+                            push(&mut self.st.stack, out);
+                        }
+                        None => backtracking = true,
+                    }
+                }
                 Insn::Native(id, nargs) => {
                     let input = pop(&mut self.st.stack);
                     let mut args = Vec::with_capacity(*nargs);
@@ -987,6 +1068,17 @@ impl Vm {
                     self.st = cp.st;
                     let pc = self.st.pc;
                     if self.each_step(c, idx, pc) {
+                        return Ok(true);
+                    }
+                }
+                Kind::Walk(mut w, paths) => {
+                    self.st = cp.st;
+                    if let Some(out) = walk_step(&mut w, paths) {
+                        if !w.stack.is_empty() {
+                            let pc = self.st.pc;
+                            self.save(Kind::Walk(w, paths), pc);
+                        }
+                        push(&mut self.st.stack, out);
                         return Ok(true);
                     }
                 }
