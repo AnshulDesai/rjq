@@ -96,6 +96,8 @@ pub struct Inputs {
     // Kept across calls so a skipped --seq parse error doesn't drop slurped values.
     acc: Vec<Value>,
     pub failures: u32,
+    // Read errors met while looking ahead, counted once the next input is asked for.
+    deferred: u32,
     eof: bool,
     // Block mode feeds the parser 64 KiB at a time, cut where jq's fgets chunks end, and works out
     // line numbers when asked. --stream-errors needs real chunks, since an error drops the rest of one.
@@ -127,6 +129,7 @@ impl Inputs {
             slurped: false,
             acc: Vec::new(),
             failures: 0,
+            deferred: 0,
             eof: false,
             block,
             pending: Vec::new(),
@@ -319,25 +322,7 @@ impl Inputs {
             if self.eof {
                 break;
             }
-            let more = if self.block { self.read_block() } else { self.read_more() };
-            match more {
-                Some(b) => {
-                    if let Some(p) = self.parser.as_mut() {
-                        if self.new_file {
-                            self.new_file = false;
-                            let (at, nl) = p.fed();
-                            self.files_at.push((at, nl, self.filename.clone().unwrap_or_default()));
-                        }
-                        p.feed(&b, false);
-                    }
-                }
-                None => {
-                    self.eof = true;
-                    if let Some(p) = self.parser.as_mut() {
-                        p.feed(&[], true);
-                    }
-                }
-            }
+            self.pull();
         }
         if self.slurp && !self.slurped {
             self.slurped = true;
@@ -346,11 +331,37 @@ impl Inputs {
         None
     }
 
+    // Feeds the parser the next block or line, or its end.
+    fn pull(&mut self) {
+        let more = if self.block { self.read_block() } else { self.read_more() };
+        match more {
+            Some(b) => {
+                if let Some(p) = self.parser.as_mut() {
+                    if self.new_file {
+                        self.new_file = false;
+                        let (at, nl) = p.fed();
+                        self.files_at.push((at, nl, self.filename.clone().unwrap_or_default()));
+                    }
+                    p.feed(&b, false);
+                }
+            }
+            None => {
+                self.eof = true;
+                if let Some(p) = self.parser.as_mut() {
+                    p.feed(&[], true);
+                }
+            }
+        }
+    }
+
 }
 
 impl InputSource for Inputs {
     fn next_input(&mut self) -> Option<Result<Value, Value>> {
-        if self.raw { self.next_raw() } else { self.next_parsed() }
+        let r = if self.raw { self.next_raw() } else { self.next_parsed() };
+        self.failures += self.deferred;
+        self.deferred = 0;
+        r
     }
 
     fn filename(&self) -> Value {
@@ -373,6 +384,33 @@ impl InputSource for Inputs {
 
     fn failures(&self) -> u32 {
         self.failures
+    }
+
+    fn finished(&mut self) -> bool {
+        if self.slurp {
+            return self.slurped;
+        }
+        if self.raw {
+            return false;
+        }
+        loop {
+            match self.parser.as_ref() {
+                Some(p) if !p.idle() => return false,
+                Some(_) => {}
+                None => return true,
+            }
+            if self.eof {
+                return true;
+            }
+            // Opening another file could fail before the input already read is processed.
+            if self.next_file < self.files.len() {
+                return false;
+            }
+            let before = self.failures;
+            self.pull();
+            self.deferred += self.failures - before;
+            self.failures = before;
+        }
     }
 }
 

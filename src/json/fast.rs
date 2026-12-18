@@ -23,6 +23,7 @@ enum Frame {
 pub struct Scratch {
     vals: Vec<Value>,
     ents: Vec<(Rc<String>, Value)>,
+    frames: Vec<Frame>,
 }
 
 #[derive(Clone, Copy)]
@@ -119,7 +120,7 @@ impl Parser {
                 if i >= self.buf.len() {
                     return Fast::Fallback;
                 }
-                (Vec::new(), Phase::Value, i, None)
+                (std::mem::take(&mut sc.frames), Phase::Value, i, None)
             }
         };
         let len = self.buf.len();
@@ -226,6 +227,7 @@ impl Parser {
                         let v = top.take().unwrap_or(Value::Null);
                         self.last_ws = i > 0 && is_ws(self.buf[i - 1]);
                         self.advance(i);
+                        sc.frames = stack;
                         return Fast::Done(v);
                     }
                     i = self.skip_ws(i);

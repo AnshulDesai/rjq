@@ -36,6 +36,10 @@ pub trait InputSource {
     /// `file:line` for error messages.
     fn position(&self) -> String;
     fn failures(&self) -> u32;
+    /// Whether no input is left, reading ahead as far as needed to tell; false when unsure.
+    fn finished(&mut self) -> bool {
+        false
+    }
 }
 
 pub struct Ctx {

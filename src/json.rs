@@ -139,6 +139,29 @@ impl Parser {
         }
     }
 
+    /// Whether the parser holds only white space: no partial value, error or output pending.
+    pub fn idle(&self) -> bool {
+        if self.dead {
+            return true;
+        }
+        let mut i = self.pos;
+        while i < self.buf.len() {
+            if !matches!(self.buf[i], b' ' | b'\t' | b'\n' | b'\r') {
+                return false;
+            }
+            i += 1;
+        }
+        !self.streaming
+            && !self.seq
+            && self.bom == BOM_DONE
+            && self.st == State::Normal
+            && self.stack.is_empty()
+            && self.token.is_empty()
+            && self.next.is_none()
+            && self.output.is_none()
+            && self.resume.is_none()
+    }
+
     fn reset(&mut self) {
         if self.streaming {
             self.path.clear();
