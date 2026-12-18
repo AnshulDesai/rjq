@@ -44,12 +44,26 @@ struct Flags {
     raw_input: bool,
     null_input: bool,
     from_file: bool,
-    tab: bool,
-    indent: Option<usize>,
+    /// jq's dumpopts bits: PRETTY = 1, TAB = 64, indent width in bits 8-10.
+    dump: u32,
     seq: bool,
     stream: bool,
     stream_errors: bool,
     exit_status: bool,
+    strict: bool,
+    disasm: bool,
+}
+
+const PRETTY: u32 = 1;
+const TAB: u32 = 64;
+
+// jq's JV_PRINT_INDENT_FLAGS: -1 (or out of range) means tabs.
+fn indent_flags(n: i64) -> u32 {
+    if !(0..=7).contains(&n) {
+        TAB | PRETTY
+    } else {
+        ((n as u32) << 8) | PRETTY
+    }
 }
 
 fn die(msg: &str) -> ! {
@@ -80,7 +94,7 @@ fn main() {
 
 fn run() -> i32 {
     let argv: Vec<String> = std::env::args_os().map(|a| a.to_string_lossy().into_owned()).collect();
-    let mut f = Flags::default();
+    let mut f = Flags { dump: indent_flags(2), ..Flags::default() };
     let mut program: Option<String> = None;
     let mut files: Vec<String> = Vec::new();
     let mut positional: Vec<Value> = Vec::new();
@@ -116,6 +130,7 @@ fn run() -> i32 {
         if let Some(long) = a.strip_prefix("--") {
             match long {
                 "slurp" => f.slurp = true,
+                "strict" => f.strict = true,
                 "raw-output" => f.raw_output = true,
                 "raw-output0" => {
                     f.raw_output = true;
@@ -126,10 +141,7 @@ fn run() -> i32 {
                     f.raw_output = true;
                     f.join = true;
                 }
-                "compact-output" => {
-                    f.indent = Some(0);
-                    f.tab = false;
-                }
+                "compact-output" => f.dump &= !(TAB | indent_flags(7)),
                 "color-output" => f.color = true,
                 "monochrome-output" => f.no_color = true,
                 "ascii-output" => f.ascii = true,
@@ -140,8 +152,8 @@ fn run() -> i32 {
                 "from-file" => f.from_file = true,
                 "binary" => {}
                 "tab" => {
-                    f.tab = true;
-                    f.indent = None;
+                    f.dump &= !indent_flags(7);
+                    f.dump |= TAB | PRETTY;
                 }
                 "indent" => {
                     if i + 1 >= argv.len() {
@@ -151,8 +163,8 @@ fn run() -> i32 {
                     let ok = !n.is_empty() && !n.starts_with(char::is_whitespace);
                     match n.parse::<i64>() {
                         Ok(v) if ok && (-1..=7).contains(&v) => {
-                            f.indent = Some(if v < 0 { 0 } else { v as usize });
-                            f.tab = false;
+                            f.dump &= !(TAB | indent_flags(7));
+                            f.dump |= indent_flags(v);
                         }
                         _ => die("jq: --indent takes a number between -1 and 7"),
                     }
@@ -230,7 +242,8 @@ fn run() -> i32 {
                     let rest: Vec<String> = argv[i + 1..].to_vec();
                     return testrun::run(&rest, lib_paths.unwrap_or_default());
                 }
-                "debug-dump-disasm" | "debug-trace" | "debug-trace=all" => {}
+                "debug-dump-disasm" => f.disasm = true,
+                "debug-trace" | "debug-trace=all" => {}
                 _ => die(&format!("jq: Unknown option --{}", long)),
             }
             i += 1;
@@ -246,10 +259,7 @@ fn run() -> i32 {
                     f.raw_output = true;
                     f.join = true;
                 }
-                'c' => {
-                    f.indent = Some(0);
-                    f.tab = false;
-                }
+                'c' => f.dump &= !(TAB | indent_flags(7)),
                 'C' => f.color = true,
                 'M' => f.no_color = true,
                 'a' => f.ascii = true,
@@ -349,10 +359,15 @@ fn run() -> i32 {
             return ERROR_COMPILE;
         }
     };
+    if f.disasm {
+        print!("{}", compile::disasm(&compiled.prog));
+        println!();
+    }
 
     let style = json::Style {
-        indent: if f.tab { 1 } else { f.indent.unwrap_or(2) },
-        tab: f.tab,
+        pretty: f.dump & PRETTY != 0,
+        indent: ((f.dump >> 8) & 7) as usize,
+        tab: f.dump & TAB != 0,
         sort_keys: f.sort_keys,
         ascii: f.ascii,
         colors: if color { Some(colors) } else { None },
@@ -361,7 +376,7 @@ fn run() -> i32 {
     if files.is_empty() {
         files.push("-".to_string());
     }
-    let inputs = io::Inputs::new(files, f.raw_input, f.slurp, f.stream, f.seq, f.stream_errors);
+    let inputs = io::Inputs::new(files, f.raw_input, f.slurp, f.stream, f.seq, f.stream_errors, f.strict);
     let mut ctx = Ctx::new();
     ctx.search_list = lib_paths.iter().map(|p| p.to_string()).collect();
     ctx.jq_origin = Value::str(&origin);

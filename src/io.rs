@@ -30,14 +30,19 @@ pub struct Inputs {
     raw: bool,
     slurp: bool,
     slurped: bool,
+    // Kept across calls so a skipped --seq parse error doesn't drop slurped values.
+    acc: Vec<Value>,
     pub failures: u32,
     eof: bool,
 }
 
 impl Inputs {
-    pub fn new(files: Vec<String>, raw: bool, slurp: bool, stream: bool, seq: bool, stream_errors: bool) -> Inputs {
-        let parser = if raw { None } else { Some(Parser::new(stream, seq, stream_errors)) };
-        Inputs { files, next_file: 0, cur: None, filename: None, line: 0, parser, raw, slurp, slurped: false, failures: 0, eof: false }
+    pub fn new(files: Vec<String>, raw: bool, slurp: bool, stream: bool, seq: bool, stream_errors: bool, strict: bool) -> Inputs {
+        let mut parser = if raw { None } else { Some(Parser::new(stream, seq, stream_errors)) };
+        if let Some(p) = parser.as_mut() {
+            p.strict = strict;
+        }
+        Inputs { files, next_file: 0, cur: None, filename: None, line: 0, parser, raw, slurp, slurped: false, acc: Vec::new(), failures: 0, eof: false }
     }
 
     /// Reads the next line, opening files in turn. `None` at the end of all input.
@@ -116,7 +121,6 @@ impl Inputs {
     }
 
     fn next_parsed(&mut self) -> Option<Result<Value, Value>> {
-        let mut slurp: Vec<Value> = Vec::new();
         loop {
             let got = match self.parser.as_mut() {
                 Some(p) => p.next(),
@@ -125,7 +129,7 @@ impl Inputs {
             match got {
                 Some(Parsed::Value(v)) => {
                     if self.slurp {
-                        slurp.push(v);
+                        self.acc.push(v);
                         continue;
                     }
                     return Some(Ok(v));
@@ -152,7 +156,7 @@ impl Inputs {
         }
         if self.slurp && !self.slurped {
             self.slurped = true;
-            return Some(Ok(Value::arr(slurp)));
+            return Some(Ok(Value::arr(std::mem::take(&mut self.acc))));
         }
         None
     }

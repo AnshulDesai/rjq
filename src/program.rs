@@ -68,6 +68,12 @@ pub fn compile(src: &str, vars: &[(String, Value)], opts: &Options) -> Result<Co
     if let Err(e) = c.add_defs(&defs) {
         return Err(vec![CompileError { msg: e, pos: None, len: 0 }]);
     }
+    c.mark_user_start();
+    if let Some(home) = home_jq() {
+        if let Err(e) = c.add_defs(&home) {
+            return Err(vec![CompileError { msg: e, pos: None, len: 0 }]);
+        }
+    }
     for (alias, m) in &loaded {
         let from = c.def_count();
         if let Err(e) = c.add_defs(&m.defs) {
@@ -81,12 +87,26 @@ pub fn compile(src: &str, vars: &[(String, Value)], opts: &Options) -> Result<Co
     if let Err(e) = c.add_defs(&module.defs) {
         return Err(vec![located(&c, e)]);
     }
-    let body = module.body.clone().unwrap_or(crate::ast::Ast::Identity);
+    let body = match &module.body {
+        Some(b) => b.clone(),
+        None => return Err(vec![CompileError { msg: "Top-level program not given (try \".\")".to_string(), pos: None, len: 0 }]),
+    };
     if let Err(e) = c.finish_main(&body, src) {
         return Err(vec![located(&c, e)]);
     }
     let globals = values;
     Ok(Compiled { prog: Rc::new(c.into_program(main)), globals, module_meta: meta })
+}
+
+// jq includes a ~/.jq file (not directory) into every program (jq#479).
+fn home_jq() -> Option<Vec<FuncDef>> {
+    let home = std::env::var("HOME").ok()?;
+    let path = format!("{}/.jq", home);
+    if !std::fs::metadata(&path).ok()?.is_file() {
+        return None;
+    }
+    let text = std::fs::read_to_string(&path).ok()?;
+    parser::parse_library(&text).ok().map(|m| m.defs)
 }
 
 fn located(c: &Compiler, msg: String) -> CompileError {

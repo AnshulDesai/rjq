@@ -4,8 +4,7 @@ rjq matches jq 1.8.1 by default. It differs only where jq is clearly wrong or li
 
 | Area | jq 1.8.1 | rjq | Why |
 |---|---|---|---|
-| Invalid JSON numbers in input (`01`, `1.`, `.5`) | accepted | parse error | Not JSON ([jq#2414](https://github.com/jqlang/jq/issues/2414)) |
-| `nan` and `NaN` in JSON input | read as `null` | parse error | Not JSON ([jq#1389](https://github.com/jqlang/jq/issues/1389)) |
+| `--strict` | not available | rejects number literals that aren't JSON (`01`, `1.`, `.5`, `nan`) | Opt-in, so jq's lenient default still works ([jq#2414](https://github.com/jqlang/jq/issues/2414), [jq#1389](https://github.com/jqlang/jq/issues/1389)) |
 | Printing values nested deeper than 256 | prints `<skipped: too deep>` | prints the value | jq's printer recurses; rjq's doesn't |
 | Deep recursion in jq programs | can crash with a stack overflow | bounded only by memory | rjq's interpreter keeps its stacks on the heap |
 | `@base32`, `@base32d` | not available | available | jq 1.7 had them |

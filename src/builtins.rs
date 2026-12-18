@@ -379,6 +379,25 @@ pub fn plus(a: Value, b: Value) -> R {
     }
 }
 
+/// Evaluates a binary operator on two constants at compile time; None if it would raise.
+pub fn fold_binop(name: &str, a: &Value, b: &Value) -> Option<Value> {
+    let r = match name {
+        "_plus" => plus(a.clone(), b.clone()),
+        "_minus" => minus(a, b),
+        "_multiply" => multiply(a, b),
+        "_divide" => divide(a, b),
+        "_mod" => modulo(a, b),
+        "_equal" => Ok(Value::from_bool(equal(a, b))),
+        "_notequal" => Ok(Value::from_bool(!equal(a, b))),
+        "_less" => Ok(Value::from_bool(compare(a, b) == Ordering::Less)),
+        "_lesseq" => Ok(Value::from_bool(compare(a, b) != Ordering::Greater)),
+        "_greater" => Ok(Value::from_bool(compare(a, b) == Ordering::Greater)),
+        "_greatereq" => Ok(Value::from_bool(compare(a, b) != Ordering::Less)),
+        _ => return None,
+    };
+    r.ok()
+}
+
 fn minus(a: &Value, b: &Value) -> R {
     match (a, b) {
         (Value::Num(_) | Value::Lit(_), Value::Num(_) | Value::Lit(_)) => Ok(Value::Num(num_of(a).unwrap_or(0.0) - num_of(b).unwrap_or(0.0))),
@@ -1194,14 +1213,18 @@ pub fn call(id: usize, ctx: &mut Ctx, input: Value, args: Vec<Value>) -> R {
         },
         N::Debug => {
             let mut s = String::from("[\"DEBUG:\",");
-            json::dump(&input, &json::Style { indent: 0, tab: false, sort_keys: false, ascii: ctx.ascii, colors: None }, &mut s);
+            json::dump(&input, &json::Style { pretty: false, indent: 0, tab: false, sort_keys: false, ascii: ctx.ascii, colors: None }, &mut s);
             s.push(']');
             eprintln!("{}", s);
             Ok(input)
         }
         N::Stderr => {
             use std::io::Write;
-            let s = json::to_json(&input);
+            // jq 1.7+ writes strings raw and everything else as compact JSON.
+            let s = match &input {
+                Value::Str(t) => t.to_string(),
+                _ => json::to_json(&input),
+            };
             let _ = std::io::stderr().write_all(s.as_bytes());
             Ok(input)
         }

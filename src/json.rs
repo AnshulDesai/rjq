@@ -39,6 +39,8 @@ pub struct Parser {
     streaming: bool,
     stream_errors: bool,
     seq: bool,
+    /// Reject number literals that aren't JSON (`01`, `.5`, `nan`), as `--strict` asks.
+    pub strict: bool,
     stack: Vec<Frame>,
     path: Vec<Value>,
     last: Last,
@@ -66,6 +68,7 @@ impl Parser {
             streaming,
             stream_errors: stream_errors && streaming,
             seq,
+            strict: false,
             stack: Vec::new(),
             path: Vec::new(),
             last: Last::None,
@@ -122,7 +125,8 @@ impl Parser {
 
     fn error(&self, msg: String) -> Parsed {
         if self.stream_errors {
-            Parsed::Error(Value::arr(vec![Value::string(msg), Value::arr(self.path.clone())]))
+            // jq hands --stream-errors errors to the program as ordinary [message, path] inputs.
+            Parsed::Value(Value::arr(vec![Value::string(msg), Value::arr(self.path.clone())]))
         } else {
             Parsed::Error(Value::string(msg))
         }
@@ -200,9 +204,7 @@ impl Parser {
     fn at_eof(&mut self) -> Option<Parsed> {
         self.dead = true;
         if self.st == State::WaitRs {
-            if self.seq && self.token.is_empty() && self.stack.is_empty() && self.path.is_empty() && self.next.is_none() {
-                return None;
-            }
+            // jq reports this even for empty --seq input.
             return Some(self.error(format!("Unfinished abandoned text at EOF at line {}, column {}", self.line, self.column)));
         }
         if self.st != State::Normal {
@@ -609,7 +611,8 @@ impl Parser {
                     Ok(s) => s,
                     Err(_) => return Err("Invalid numeric literal".to_string()),
                 };
-                match num::parse_json_number(text) {
+                let parsed = if self.strict { num::parse_json_number(text) } else { num::tonumber(text) };
+                match parsed {
                     Some(n) => number_value(n),
                     None => return Err("Invalid numeric literal".to_string()),
                 }
@@ -757,6 +760,7 @@ fn err_text(e: Value) -> String {
 /// Output options, as jq's dump flags.
 #[derive(Clone)]
 pub struct Style {
+    pub pretty: bool,
     pub indent: usize,
     pub tab: bool,
     pub sort_keys: bool,
@@ -766,7 +770,7 @@ pub struct Style {
 
 impl Style {
     pub fn compact() -> Style {
-        Style { indent: 0, tab: false, sort_keys: false, ascii: false, colors: None }
+        Style { pretty: false, indent: 0, tab: false, sort_keys: false, ascii: false, colors: None }
     }
 }
 
@@ -895,7 +899,7 @@ enum Work<'a> {
 
 /// Serializes like jq's jv_dump_term, but with no depth limit (jq skips past 256).
 pub fn dump(v: &Value, style: &Style, out: &mut String) {
-    let pretty = style.indent > 0 || style.tab;
+    let pretty = style.pretty;
     let mut work: Vec<(Work, usize)> = vec![(Work::Value(v), 0)];
     while let Some((w, depth)) = work.pop() {
         match w {

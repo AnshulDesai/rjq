@@ -63,6 +63,8 @@ pub struct Program {
     pub main: usize,
     /// Global variable slots of the main frame, by name.
     pub globals: Vec<(String, usize)>,
+    /// Index of the first function that isn't from builtin.jq.
+    pub user_from: usize,
 }
 
 #[derive(Clone)]
@@ -88,13 +90,14 @@ pub struct Compiler {
     /// Where the last error points: byte offset and length.
     pub err_at: Option<(usize, usize)>,
     pub builtin_list: Value,
+    user_from: usize,
 }
 
 pub type CResult<T> = Result<T, String>;
 
 impl Compiler {
     pub fn new() -> Compiler {
-        Compiler { funcs: Vec::new(), scopes: Vec::new(), file: "<top-level>".to_string(), src: String::new(), cur_pos: None, err_at: None, builtin_list: Value::arr(Vec::new()) }
+        Compiler { funcs: Vec::new(), scopes: Vec::new(), file: "<top-level>".to_string(), src: String::new(), cur_pos: None, err_at: None, builtin_list: Value::arr(Vec::new()), user_from: 0 }
     }
 
     fn fail(&mut self, msg: String, len: usize) -> String {
@@ -201,6 +204,11 @@ impl Compiler {
         }
     }
 
+    /// Marks where builtin functions end, for `--debug-dump-disasm`.
+    pub fn mark_user_start(&mut self) {
+        self.user_from = self.funcs.len();
+    }
+
     pub fn def_count(&mut self) -> usize {
         self.cur().defs.len()
     }
@@ -225,7 +233,7 @@ impl Compiler {
 
     pub fn into_program(self, main: usize) -> Program {
         let globals = self.scopes[0].vars.clone();
-        Program { funcs: self.funcs, main, globals }
+        Program { funcs: self.funcs, main, globals, user_from: self.user_from }
     }
 
     fn funcdef(&mut self, d: &FuncDef) -> CResult<()> {
@@ -636,20 +644,17 @@ impl Compiler {
                 self.cur().defs.truncate(mark);
             }
             Ast::Binop(op, l, r) => {
-                let name = match op {
-                    Op::Add => "_plus",
-                    Op::Sub => "_minus",
-                    Op::Mul => "_multiply",
-                    Op::Div => "_divide",
-                    Op::Mod => "_mod",
-                    Op::Eq => "_equal",
-                    Op::Ne => "_notequal",
-                    Op::Lt => "_less",
-                    Op::Le => "_lesseq",
-                    Op::Gt => "_greater",
-                    Op::Ge => "_greatereq",
-                };
-                self.native(name, &[l, r])?;
+                let name = op_name(op);
+                // jq folds operators on constants, which --debug-dump-disasm shows.
+                match (const_value(l), const_value(r)) {
+                    (Some(a), Some(b)) => match builtins::fold_binop(name, &a, &b) {
+                        Some(v) => {
+                            self.emit(Insn::LoadK(v));
+                        }
+                        None => self.native(name, &[l, r])?,
+                    },
+                    _ => self.native(name, &[l, r])?,
+                }
             }
             Ast::And(l, r) => {
                 self.emit(Insn::Dup);
@@ -888,3 +893,68 @@ fn is_special(name: &str, arity: usize) -> bool {
     matches!((name, arity), ("empty", 0) | ("path", 1) | ("range", 2) | ("builtins", 0))
 }
 
+
+/// A listing of the main program and the user functions it reaches, for `--debug-dump-disasm`.
+pub fn disasm(p: &Program) -> String {
+    let mut seen = vec![false; p.funcs.len()];
+    let mut todo = vec![p.main];
+    seen[p.main] = true;
+    while let Some(f) = todo.pop() {
+        for insn in p.funcs[f].code.iter() {
+            if let Insn::Call(g, _, args) = insn {
+                let mut next = vec![*g];
+                for a in args.iter() {
+                    if let Arg::Lambda(l) = a {
+                        next.push(*l);
+                    }
+                }
+                for g in next {
+                    if g < seen.len() && !seen[g] && (g >= p.user_from || f >= p.user_from) {
+                        seen[g] = true;
+                        todo.push(g);
+                    }
+                }
+            }
+        }
+    }
+    let mut out = String::new();
+    for (i, insn) in p.funcs[p.main].code.iter().enumerate() {
+        out.push_str(&format!("{:04} {:?}\n", i, insn));
+    }
+    for (f, func) in p.funcs.iter().enumerate() {
+        if f == p.main || !seen[f] || f < p.user_from {
+            continue;
+        }
+        let name = if func.name == "lambda" { "@lambda" } else { func.name.as_str() };
+        out.push_str(&format!("{}:{}:\n", name, f));
+        for (i, insn) in func.code.iter().enumerate() {
+            out.push_str(&format!("  {:04} {:?}\n", i, insn));
+        }
+    }
+    out
+}
+
+fn op_name(op: &Op) -> &'static str {
+    match op {
+        Op::Add => "_plus",
+        Op::Sub => "_minus",
+        Op::Mul => "_multiply",
+        Op::Div => "_divide",
+        Op::Mod => "_mod",
+        Op::Eq => "_equal",
+        Op::Ne => "_notequal",
+        Op::Lt => "_less",
+        Op::Le => "_lesseq",
+        Op::Gt => "_greater",
+        Op::Ge => "_greatereq",
+    }
+}
+
+/// The value of a constant expression: a literal, or an operator on constants.
+fn const_value(a: &Ast) -> Option<Value> {
+    match a {
+        Ast::Literal(v) => Some(v.clone()),
+        Ast::Binop(op, l, r) => builtins::fold_binop(op_name(op), &const_value(l)?, &const_value(r)?),
+        _ => None,
+    }
+}
