@@ -98,6 +98,9 @@ enum N {
     SubStep,
     SubEnd,
     SubConst,
+    AsciiCase(bool),
+    Match1,
+    TrimStr(bool),
     Tracking,
     Plus,
     Minus,
@@ -331,6 +334,11 @@ table! {
     "_sub_step", 1 => N::SubStep;
     "_sub_end", 0 => N::SubEnd;
     "_sub_const", 3 => N::SubConst;
+    "_ascii_case", 0 => N::AsciiCase(false);
+    "_match1", 2 => N::Match1;
+    "_ascii_case_up", 0 => N::AsciiCase(true);
+    "_ltrimstr", 1 => N::TrimStr(true);
+    "_rtrimstr", 1 => N::TrimStr(false);
     "_tracking", 0 => N::Tracking;
 }
 
@@ -733,16 +741,21 @@ fn format(input: &Value, fmt: &Value) -> R {
                 first = false;
                 match x {
                     Value::Null => {}
-                    Value::True | Value::False => line.push_str(&json::to_json(x)),
+                    Value::True => line.push_str("true"),
+                    Value::False => line.push_str("false"),
                     Value::Num(_) | Value::Lit(_) => {
                         if !x.as_f64().unwrap_or(0.0).is_nan() {
-                            line.push_str(&json::to_json(x));
+                            json::dump_number(x, &mut line);
                         }
                     }
                     Value::Str(s) => {
                         if f == "csv" {
                             line.push('"');
-                            line.push_str(&s.replace('"', "\"\""));
+                            if s.contains('"') {
+                                line.push_str(&s.replace('"', "\"\""));
+                            } else {
+                                line.push_str(s);
+                            }
                             line.push('"');
                         } else {
                             for c in s.chars() {
@@ -1009,7 +1022,7 @@ fn base32_decode(data: &[u8]) -> Option<Vec<u8>> {
 fn cached_regex(ctx: &mut Ctx, pat: &Rc<String>, fl: &str) -> Result<Rc<regex::Regex>, String> {
     let mut i = 0;
     while i < ctx.regexes.len() {
-        if *ctx.regexes[i].0 == **pat && ctx.regexes[i].1 == fl {
+        if (Rc::ptr_eq(&ctx.regexes[i].0, pat) || *ctx.regexes[i].0 == **pat) && ctx.regexes[i].1 == fl {
             return Ok(ctx.regexes[i].2.clone());
         }
         i += 1;
@@ -1053,11 +1066,12 @@ fn regex_args<'a>(ctx: &mut Ctx, input: &'a Value, re: &Value, flags: &Value) ->
 
 fn match_impl(ctx: &mut Ctx, input: &Value, re: &Value, flags: &Value, test: &Value) -> R {
     let (s, compiled, global) = regex_args(ctx, input, re, flags)?;
-    let testmode = equal(test, &Value::True);
-    let found = regex::find(&compiled, s, global && !testmode).map_err(|e| Raise::Error(Value::string(e)))?;
-    if testmode {
-        return Ok(Value::from_bool(!found.is_empty()));
+    if equal(test, &Value::True) {
+        let mut slots = Vec::new();
+        regex::find_slots(&compiled, s, false, &mut slots).map_err(|e| Raise::Error(Value::string(e)))?;
+        return Ok(Value::from_bool(!slots.is_empty()));
     }
+    let found = regex::find(&compiled, s, global).map_err(|e| Raise::Error(Value::string(e)))?;
     let mut out = Vec::with_capacity(found.len());
     for m in found {
         let mut caps = Vec::with_capacity(m.captures.len());
@@ -1253,6 +1267,56 @@ fn sub_end(state: Value) -> R {
     Ok(Value::Arr(results))
 }
 
+fn ascii_case(input: Value, up: bool) -> R {
+    let mut s = match input {
+        Value::Str(s) => s,
+        _ => return Err(msg("explode input must be a string")),
+    };
+    let b = s.as_bytes();
+    let hit = |c: &u8| if up { c.is_ascii_lowercase() } else { c.is_ascii_uppercase() };
+    if !b.iter().any(hit) {
+        return Ok(Value::Str(s));
+    }
+    let m = Rc::make_mut(&mut s);
+    if up {
+        m.make_ascii_uppercase();
+    } else {
+        m.make_ascii_lowercase();
+    }
+    Ok(Value::Str(s))
+}
+
+// jq's ltrimstr and rtrimstr; rtrimstr("") gives "" because jq slices with `.[:-0]`.
+fn trim_str(input: Value, affix: &Value, left: bool) -> R {
+    let (s, a) = match (&input, affix) {
+        (Value::Str(s), Value::Str(a)) => (s, a),
+        _ => return Err(msg(if left { "startswith() requires string inputs" } else { "endswith() requires string inputs" })),
+    };
+    if left {
+        if !s.starts_with(a.as_str()) || a.is_empty() {
+            return Ok(input);
+        }
+        return Ok(Value::str(&s[a.len()..]));
+    }
+    if !s.ends_with(a.as_str()) {
+        return Ok(input);
+    }
+    if a.is_empty() {
+        return Ok(Value::str(""));
+    }
+    Ok(Value::str(&s[..s.len() - a.len()]))
+}
+
+// The one-argument forms of match and test: a pattern, or an array of pattern and flags.
+fn match1(ctx: &mut Ctx, input: &Value, val: &Value, test: &Value) -> R {
+    match val {
+        Value::Str(_) => match_impl(ctx, input, val, &Value::Null, test),
+        Value::Arr(a) if a.len() > 1 => match_impl(ctx, input, &a[0], &a[1], test),
+        Value::Arr(a) if !a.is_empty() => match_impl(ctx, input, &a[0], &Value::Null, test),
+        _ => Err(Raise::Error(Value::string(format!("{} not a string or array", val.type_name())))),
+    }
+}
+
 pub fn key(s: &str) -> Rc<String> {
     Rc::new(s.to_string())
 }
@@ -1322,6 +1386,9 @@ pub fn call(id: usize, ctx: &mut Ctx, input: Value, args: Vec<Value>) -> R {
         N::SubStep => sub_step(input, r0),
         N::SubEnd => sub_end(input),
         N::SubConst => sub_const(ctx, &input, r0, r1, &a2()),
+        N::AsciiCase(up) => ascii_case(input, up),
+        N::Match1 => match1(ctx, &input, r0, r1),
+        N::TrimStr(left) => trim_str(input, r0, left),
         N::Tracking => Ok(Value::False),
         N::Minus => minus(r0, r1),
         N::Multiply => multiply(r0, r1),
