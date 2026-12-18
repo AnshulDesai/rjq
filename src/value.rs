@@ -2,6 +2,9 @@ use crate::num::{self, Number};
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicU32, Ordering as AtomicOrdering};
+
+static SHORT_IDS: AtomicU32 = AtomicU32::new(0);
 
 /// A jq value. Containers are shared and copied on write.
 #[derive(Clone, Debug)]
@@ -12,6 +15,8 @@ pub enum Value {
     Num(f64),
     /// A number that keeps its source literal, as jq 1.8 does.
     Lit(Rc<Number>),
+    /// A kept literal that prints as `format_f64` does; the id tells apart copies of different parses.
+    Short(u32, f64),
     Str(Rc<String>),
     Arr(Rc<Vec<Value>>),
     Obj(Rc<Map>),
@@ -149,6 +154,11 @@ impl Value {
         Value::Num(x)
     }
 
+    /// A fresh parsed literal that prints as `format_f64(x)`; never zero, so negation stays exact.
+    pub fn short(x: f64) -> Value {
+        Value::Short(SHORT_IDS.fetch_add(1, AtomicOrdering::Relaxed), x)
+    }
+
     pub fn is_truthy(&self) -> bool {
         !matches!(self, Value::Null | Value::False)
     }
@@ -158,7 +168,7 @@ impl Value {
             Value::Null => Kind::Null,
             Value::False => Kind::False,
             Value::True => Kind::True,
-            Value::Num(_) | Value::Lit(_) => Kind::Number,
+            Value::Num(_) | Value::Lit(_) | Value::Short(..) | Value::Short(..) => Kind::Number,
             Value::Str(_) => Kind::String,
             Value::Arr(_) => Kind::Array,
             Value::Obj(_) => Kind::Object,
@@ -180,6 +190,7 @@ impl Value {
         match self {
             Value::Num(x) => Some(*x),
             Value::Lit(n) => Some(n.value),
+            Value::Short(_, x) => Some(*x),
             _ => None,
         }
     }
@@ -195,6 +206,7 @@ impl Value {
     pub fn plain(self) -> Value {
         match self {
             Value::Lit(n) => Value::Num(n.value),
+            Value::Short(_, x) => Value::Num(x),
             v => v,
         }
     }
@@ -266,6 +278,8 @@ pub fn compare(a: &Value, b: &Value) -> Ordering {
 fn compare_numbers(a: &Value, b: &Value) -> Ordering {
     match (a, b) {
         (Value::Lit(x), Value::Lit(y)) => num::compare(x, y),
+        (Value::Lit(x), Value::Short(_, y)) => num::compare(x, &num::short_number(*y)),
+        (Value::Short(_, x), Value::Lit(y)) => num::compare(&num::short_number(*x), y),
         _ => {
             let (x, y) = (a.as_f64().unwrap_or(0.0), b.as_f64().unwrap_or(0.0));
             // jq orders NaN below every number, itself included.

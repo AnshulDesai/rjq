@@ -141,3 +141,45 @@ fn libm_edges() {
     assert_eq!(jn(2.9, 1.0), 0.11490348493190049);
     assert!(jn(-2147483648.0, 1.0).is_nan());
 }
+
+#[test]
+fn short_tokens_print_as_doubles() {
+    // A fixed LCG drives digit strings of every length and decimal point position.
+    let mut seed: u64 = 7;
+    for _ in 0..200000 {
+        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        let len = 1 + (seed >> 58) as usize % 17;
+        let mut s = String::new();
+        if seed & 1 == 1 {
+            s.push('-');
+        }
+        let mut r = seed;
+        for k in 0..len {
+            r = r.wrapping_mul(6364136223846793005).wrapping_add(1);
+            let d = (r >> 60) as u8 % 10;
+            s.push((b'0' + if k == 0 && len > 1 && d == 0 { 1 } else { d }) as char);
+        }
+        let point = (seed >> 40) as usize % (len + 6);
+        if point < len && point > 0 {
+            s.insert(s.len() - point, '.');
+        } else if point >= len {
+            let neg = s.starts_with('-');
+            let digits = s.trim_start_matches('-').to_string();
+            s = format!("{}0.{}{}", if neg { "-" } else { "" }, "0".repeat(point - len), digits);
+        }
+        match scan_number(s.as_bytes(), true) {
+            Some(Token::Short(x)) => assert_eq!(format_f64(x), s, "{}", s),
+            Some(Token::Kept(n)) => {
+                assert_eq!(n.value, s.parse::<f64>().unwrap_or(0.0), "{}", s);
+                let lit = n.literal.as_ref().map(|l| l.to_string()).unwrap_or_default();
+                assert!(n.value == 0.0 || format_f64(n.value) != lit, "{}", s);
+            }
+            None => panic!("{}", s),
+        }
+    }
+}
+
+#[test]
+fn values_stay_two_words() {
+    assert_eq!(std::mem::size_of::<crate::value::Value>(), 16);
+}

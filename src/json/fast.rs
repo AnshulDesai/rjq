@@ -1,7 +1,7 @@
 //! Fast path: whole values parsed straight from the buffer, resumed when cut off by its end.
 //! Anything the jq-exact scanner might report differently goes back to it from the value's start.
 
-use super::{decode_string, number_value, replace_bad, Parser, MAX_DEPTH};
+use super::{decode_string, replace_bad, token_value, Parser, MAX_DEPTH};
 use crate::num;
 use crate::value::{Map, Value};
 use std::rc::Rc;
@@ -357,9 +357,7 @@ impl Parser {
         if !(c == b'-' || c.is_ascii_digit()) {
             return None;
         }
-        let text = std::str::from_utf8(t).ok()?;
-        let n = if self.strict { num::parse_json_number(text) } else { num::tonumber(text) }?;
-        Some(number_value(n))
+        Some(token_value(num::scan_number(t, self.strict)?))
     }
 
     // Consumes buf[pos..i], keeping jq's line and column counts.

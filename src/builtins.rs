@@ -399,7 +399,7 @@ fn join(input: Value, sep: &Value) -> R {
     for item in items {
         let left = if let Value::Null = acc { Value::str("") } else { plus(acc, sep.clone())? };
         let piece = match &item {
-            Value::True | Value::False | Value::Num(_) | Value::Lit(_) => tostring(&item),
+            Value::True | Value::False | Value::Num(_) | Value::Lit(_) | Value::Short(..) => tostring(&item),
             Value::Null => Value::str(""),
             _ => item,
         };
@@ -416,7 +416,7 @@ pub fn plus(a: Value, b: Value) -> R {
         (Value::Null, b) => Ok(b),
         (a, Value::Null) => Ok(a),
         (a, b) => match (&a, &b) {
-            (Value::Num(_) | Value::Lit(_), Value::Num(_) | Value::Lit(_)) => Ok(Value::Num(num_of(&a).unwrap_or(0.0) + num_of(&b).unwrap_or(0.0))),
+            (Value::Num(_) | Value::Lit(_) | Value::Short(..), Value::Num(_) | Value::Lit(_) | Value::Short(..)) => Ok(Value::Num(num_of(&a).unwrap_or(0.0) + num_of(&b).unwrap_or(0.0))),
             (Value::Str(_), Value::Str(y)) => {
                 let y = y.clone();
                 if let Value::Str(mut x) = a {
@@ -470,7 +470,7 @@ pub fn fold_binop(name: &str, a: &Value, b: &Value) -> Option<Value> {
 
 fn minus(a: &Value, b: &Value) -> R {
     match (a, b) {
-        (Value::Num(_) | Value::Lit(_), Value::Num(_) | Value::Lit(_)) => Ok(Value::Num(num_of(a).unwrap_or(0.0) - num_of(b).unwrap_or(0.0))),
+        (Value::Num(_) | Value::Lit(_) | Value::Short(..), Value::Num(_) | Value::Lit(_) | Value::Short(..)) => Ok(Value::Num(num_of(a).unwrap_or(0.0) - num_of(b).unwrap_or(0.0))),
         (Value::Arr(x), Value::Arr(y)) => {
             let mut out = Vec::new();
             for e in x.iter() {
@@ -505,8 +505,8 @@ fn merge_recursive(a: &Map, b: &Map) -> Map {
 
 fn multiply(a: &Value, b: &Value) -> R {
     match (a, b) {
-        (Value::Num(_) | Value::Lit(_), Value::Num(_) | Value::Lit(_)) => Ok(Value::Num(num_of(a).unwrap_or(0.0) * num_of(b).unwrap_or(0.0))),
-        (Value::Str(s), Value::Num(_) | Value::Lit(_)) | (Value::Num(_) | Value::Lit(_), Value::Str(s)) => {
+        (Value::Num(_) | Value::Lit(_) | Value::Short(..), Value::Num(_) | Value::Lit(_) | Value::Short(..)) => Ok(Value::Num(num_of(a).unwrap_or(0.0) * num_of(b).unwrap_or(0.0))),
+        (Value::Str(s), Value::Num(_) | Value::Lit(_) | Value::Short(..)) | (Value::Num(_) | Value::Lit(_) | Value::Short(..), Value::Str(s)) => {
             let d = if let Value::Str(_) = a { num_of(b) } else { num_of(a) }.unwrap_or(0.0);
             if d < 0.0 || d.is_nan() {
                 return Ok(Value::Null);
@@ -525,7 +525,7 @@ fn multiply(a: &Value, b: &Value) -> R {
 
 fn divide(a: &Value, b: &Value) -> R {
     match (a, b) {
-        (Value::Num(_) | Value::Lit(_), Value::Num(_) | Value::Lit(_)) => {
+        (Value::Num(_) | Value::Lit(_) | Value::Short(..), Value::Num(_) | Value::Lit(_) | Value::Short(..)) => {
             let d = num_of(b).unwrap_or(0.0);
             if d == 0.0 {
                 return Err(type_error2(a, b, "cannot be divided because the divisor is zero"));
@@ -549,7 +549,7 @@ fn dtoi(n: f64) -> i64 {
 
 fn modulo(a: &Value, b: &Value) -> R {
     match (a, b) {
-        (Value::Num(_) | Value::Lit(_), Value::Num(_) | Value::Lit(_)) => {
+        (Value::Num(_) | Value::Lit(_) | Value::Short(..), Value::Num(_) | Value::Lit(_) | Value::Short(..)) => {
             let (na, nb) = (num_of(a).unwrap_or(0.0), num_of(b).unwrap_or(0.0));
             if na.is_nan() || nb.is_nan() {
                 return Ok(Value::Num(f64::NAN));
@@ -587,6 +587,7 @@ fn negate(v: Value) -> R {
     match v {
         Value::Num(x) => Ok(Value::Num(-x)),
         Value::Lit(n) => Ok(json::number_value(num::negate(&n))),
+        Value::Short(_, x) => Ok(Value::short(-x)),
         other => Err(type_error(&other, "cannot be negated")),
     }
 }
@@ -678,6 +679,7 @@ pub fn length(v: &Value) -> R {
         Value::Str(s) => Ok(Value::Num(s.chars().count() as f64)),
         Value::Num(x) => Ok(Value::Num(x.abs())),
         Value::Lit(n) => Ok(json::number_value(num::abs(n))),
+        Value::Short(_, x) => Ok(Value::short(x.abs())),
         Value::Null => Ok(Value::Num(0.0)),
         _ => Err(type_error(v, "has no length")),
     }
@@ -746,7 +748,7 @@ fn format(input: &Value, fmt: &Value) -> R {
                     Value::Null => {}
                     Value::True => line.push_str("true"),
                     Value::False => line.push_str("false"),
-                    Value::Num(_) | Value::Lit(_) => {
+                    Value::Num(_) | Value::Lit(_) | Value::Short(..) => {
                         if !x.as_f64().unwrap_or(0.0).is_nan() {
                             json::dump_number(x, &mut line);
                         }
@@ -1186,7 +1188,7 @@ fn sub_const(ctx: &mut Ctx, input: &Value, re: &Value, flags: &Value, rep: &Valu
 
 fn sub_pos(v: &Value) -> usize {
     match v {
-        Value::Num(n) => *n as usize,
+        Value::Num(n) | Value::Short(_, n) => *n as usize,
         _ => 0,
     }
 }
@@ -1416,9 +1418,9 @@ pub fn call(id: usize, ctx: &mut Ctx, input: Value, args: Vec<Value>) -> R {
             _ => Err(type_error(&input, "only strings can be parsed")),
         },
         N::ToNumber => match &input {
-            Value::Num(_) | Value::Lit(_) => Ok(input),
-            Value::Str(s) => match num::tonumber(s) {
-                Some(n) => Ok(json::number_value(n)),
+            Value::Num(_) | Value::Lit(_) | Value::Short(..) => Ok(input),
+            Value::Str(s) => match num::scan_number(s.as_bytes(), false) {
+                Some(n) => Ok(json::token_value(n)),
                 None => Err(type_error(&input, "cannot be parsed as a number")),
             },
             _ => Err(type_error(&input, "cannot be parsed as a number")),
@@ -1577,7 +1579,7 @@ pub fn call(id: usize, ctx: &mut Ctx, input: Value, args: Vec<Value>) -> R {
             let local = matches!(TABLE[id].2, N::StrFLocalTime);
             let name = if local { "strflocaltime" } else { "strftime" };
             let tm = match &input {
-                Value::Num(_) | Value::Lit(_) => {
+                Value::Num(_) | Value::Lit(_) | Value::Short(..) => {
                     let t = input.as_f64().unwrap_or(0.0);
                     if local { time::localtime(t) } else { time::gmtime(t) }.map_err(time_err)?
                 }

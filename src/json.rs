@@ -331,18 +331,18 @@ impl Parser {
     fn truncated(&self) -> bool {
         if self.streaming {
             let k = match &self.next {
-                Some(v) => matches!(v, Value::Num(_) | Value::Lit(_) | Value::True | Value::False | Value::Null),
+                Some(v) => matches!(v, Value::Num(_) | Value::Lit(_) | Value::Short(..) | Value::True | Value::False | Value::Null),
                 None => false,
             };
             !self.path.is_empty() || k
         } else {
-            !self.last_ws && (!self.stack.is_empty() || !self.token.is_empty() || matches!(self.next, Some(Value::Num(_)) | Some(Value::Lit(_))))
+            !self.last_ws && (!self.stack.is_empty() || !self.token.is_empty() || matches!(self.next, Some(Value::Num(_)) | Some(Value::Lit(_)) | Some(Value::Short(..))))
         }
     }
 
     fn top_num(&self) -> bool {
         let empty = if self.streaming { self.path.is_empty() } else { self.stack.is_empty() };
-        empty && matches!(self.next, Some(Value::Num(_)) | Some(Value::Lit(_)))
+        empty && matches!(self.next, Some(Value::Num(_)) | Some(Value::Lit(_)) | Some(Value::Short(..)))
     }
 
     fn done(&mut self) -> Option<Value> {
@@ -645,13 +645,8 @@ impl Parser {
                 v
             }
             None => {
-                let text = match std::str::from_utf8(t) {
-                    Ok(s) => s,
-                    Err(_) => return Err("Invalid numeric literal".to_string()),
-                };
-                let parsed = if self.strict { num::parse_json_number(text) } else { num::tonumber(text) };
-                match parsed {
-                    Some(n) => number_value(n),
+                match num::scan_number(t, self.strict) {
+                    Some(n) => token_value(n),
                     None => return Err("Invalid numeric literal".to_string()),
                 }
             }
@@ -670,6 +665,14 @@ pub fn number_value(n: num::Number) -> Value {
         Value::Lit(Rc::new(n))
     } else {
         Value::Num(n.value)
+    }
+}
+
+/// A scanned number token as a value.
+pub fn token_value(t: num::Token) -> Value {
+    match t {
+        num::Token::Short(x) => Value::short(x),
+        num::Token::Kept(n) => number_value(n),
     }
 }
 
@@ -935,7 +938,7 @@ fn color_index(v: &Value) -> usize {
         Value::Null => 0,
         Value::False => 1,
         Value::True => 2,
-        Value::Num(_) | Value::Lit(_) => 3,
+        Value::Num(_) | Value::Lit(_) | Value::Short(..) => 3,
         Value::Str(_) => 4,
         Value::Arr(_) => 5,
         Value::Obj(_) => 6,
@@ -988,8 +991,8 @@ fn push_u_escape(u: u32, out: &mut String) {
 
 pub fn dump_number(v: &Value, out: &mut String) {
     match v {
-        Value::Num(x) => push_f64(*x, out),
-        Value::Lit(n) => out.push_str(&num::format_number(n)),
+        Value::Num(x) | Value::Short(_, x) => push_f64(*x, out),
+        Value::Lit(n) => num::push_number(n, out),
         _ => {}
     }
 }
@@ -1014,7 +1017,7 @@ fn push_f64(x: f64, out: &mut String) {
         }
         return;
     }
-    out.push_str(&num::format_f64(x));
+    num::push_f64(x, out);
 }
 
 fn indent(style: &Style, depth: usize, out: &mut String) {
@@ -1054,7 +1057,7 @@ pub fn dump(v: &Value, style: &Style, out: &mut String) {
                     Value::Null => out.push_str("null"),
                     Value::False => out.push_str("false"),
                     Value::True => out.push_str("true"),
-                    Value::Num(_) | Value::Lit(_) => match &style.colors {
+                    Value::Num(_) | Value::Lit(_) | Value::Short(..) => match &style.colors {
                         // jq prints NaN by dumping null, colors and all, inside the number's color.
                         Some(c) if x.as_f64().map(|n| n.is_nan()).unwrap_or(false) => {
                             out.push_str(&c.by_kind[color_index(&Value::Null)]);

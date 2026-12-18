@@ -325,8 +325,8 @@ fn escape_run<'a>(b: &'a [u8], pos: &mut usize) -> &'a [u8] {
 
 /// Parses a number literal the way jq's lexer passes it to the JSON parser.
 pub fn number_literal(s: &str) -> Value {
-    match crate::num::tonumber(s) {
-        Some(n) => json::number_value(n),
+    match crate::num::scan_number(s.as_bytes(), false) {
+        Some(n) => json::token_value(n),
         None => Value::Num(s.parse::<f64>().unwrap_or(0.0)),
     }
 }

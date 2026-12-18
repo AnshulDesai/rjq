@@ -91,7 +91,7 @@ pub fn str_slice(s: &str, start: usize, end: usize) -> String {
 pub fn get(t: &Value, k: &Value) -> R {
     match (t, k) {
         (Value::Obj(m), Value::Str(s)) => Ok(m.get(s).cloned().unwrap_or(Value::Null)),
-        (Value::Arr(a), Value::Num(_)) | (Value::Arr(a), Value::Lit(_)) => {
+        (Value::Arr(a), Value::Num(_)) | (Value::Arr(a), Value::Lit(_)) | (Value::Arr(a), Value::Short(..)) => {
             let d = k.as_f64().unwrap_or(0.0);
             if d.is_nan() {
                 return Ok(Value::Null);
@@ -114,7 +114,7 @@ pub fn get(t: &Value, k: &Value) -> R {
             Ok(Value::string(str_slice(st, s, e)))
         }
         (Value::Arr(a), Value::Arr(b)) => Ok(indexes(a, b)),
-        (Value::Null, Value::Str(_)) | (Value::Null, Value::Num(_)) | (Value::Null, Value::Lit(_)) | (Value::Null, Value::Obj(_)) => Ok(Value::Null),
+        (Value::Null, Value::Str(_)) | (Value::Null, Value::Num(_)) | (Value::Null, Value::Lit(_)) | (Value::Null, Value::Short(..)) | (Value::Null, Value::Obj(_)) => Ok(Value::Null),
         _ => {
             if let Value::Str(s) = k {
                 if s.len() < 30 {
@@ -181,7 +181,7 @@ pub fn set(t: Value, k: &Value, v: Value) -> R {
             Rc::make_mut(&mut m).insert(key.clone(), v);
             Ok(Value::Obj(m))
         }
-        Value::Num(_) | Value::Lit(_) if isnull || matches!(t, Value::Arr(_)) => {
+        Value::Num(_) | Value::Lit(_) | Value::Short(..) if isnull || matches!(t, Value::Arr(_)) => {
             let d = k.as_f64().unwrap_or(0.0);
             if d.is_nan() {
                 return Err(err("Cannot set array element at NaN index".to_string()));
@@ -219,7 +219,7 @@ pub fn has(t: &Value, k: &Value) -> R {
     match (t, k) {
         (Value::Null, _) => Ok(Value::False),
         (Value::Obj(m), Value::Str(s)) => Ok(Value::from_bool(m.contains_key(s))),
-        (Value::Arr(a), Value::Num(_)) | (Value::Arr(a), Value::Lit(_)) => {
+        (Value::Arr(a), Value::Num(_)) | (Value::Arr(a), Value::Lit(_)) | (Value::Arr(a), Value::Short(..)) => {
             let d = k.as_f64().unwrap_or(0.0);
             if d.is_nan() {
                 return Ok(Value::False);
@@ -242,7 +242,7 @@ fn dels(t: Value, keys: &[Value]) -> R {
             let mut del = vec![false; len];
             for key in keys {
                 match key {
-                    Value::Num(_) | Value::Lit(_) => {
+                    Value::Num(_) | Value::Lit(_) | Value::Short(..) => {
                         let mut i = key.as_f64().unwrap_or(0.0) as i64;
                         if i < 0 {
                             i += len as i64;

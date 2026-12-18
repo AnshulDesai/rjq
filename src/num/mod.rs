@@ -69,15 +69,31 @@ impl std::fmt::Debug for LitText {
     }
 }
 
+/// A parsed number token: `Short` when its kept literal is exactly what `format_f64` prints.
+pub enum Token {
+    Short(f64),
+    Kept(Number),
+}
+
+const POW10: [f64; 23] = [
+    1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15, 1e16, 1e17, 1e18, 1e19, 1e20,
+    1e21, 1e22,
+];
+
 /// `-?(0|[1-9][0-9]*)(\.[0-9]+)?` with at most 17 significant digits and no exponent, whose
 /// canonical decNumber text is the token itself: parsed without building a Decimal.
-fn simple_number(t: &[u8]) -> Option<Number> {
+fn simple_number(t: &[u8]) -> Option<Token> {
     let mut i = 0;
-    if t.first() == Some(&b'-') {
+    let neg = t.first() == Some(&b'-');
+    if neg {
         i = 1;
     }
     let int_start = i;
+    // m holds the digits from the first nonzero one; sig counts them.
+    let mut m: u64 = 0;
+    let mut sig = 0usize;
     while i < t.len() && t[i].is_ascii_digit() {
+        add_digit(t[i], &mut m, &mut sig);
         i += 1;
     }
     let int_len = i - int_start;
@@ -92,6 +108,7 @@ fn simple_number(t: &[u8]) -> Option<Number> {
         i += 1;
         let f = i;
         while i < t.len() && t[i].is_ascii_digit() {
+            add_digit(t[i], &mut m, &mut sig);
             i += 1;
         }
         frac_len = i - f;
@@ -99,22 +116,75 @@ fn simple_number(t: &[u8]) -> Option<Number> {
             return None;
         }
     }
-    // Significant digits, and the adjusted exponent decNumber uses to choose plain notation.
-    let digits = &t[int_start..];
-    let first = digits.iter().position(|c| *c != b'0' && *c != b'.');
-    let (sig, ae) = match first {
-        Some(k) => {
-            let sig = digits[k..].iter().filter(|c| c.is_ascii_digit()).count();
-            (sig, sig as i64 - frac_len as i64 - 1)
-        }
-        None => (1, -(frac_len as i64)),
-    };
+    // The adjusted exponent decNumber uses to choose plain notation.
+    let ae = sig.max(1) as i64 - frac_len as i64 - 1;
     if sig > 17 || ae < -6 {
         return None;
     }
     let text = std::str::from_utf8(t).ok()?;
-    let value = text.parse::<f64>().ok()?;
-    Some(Number { value, literal: Some(LitText::new(text)) })
+    if sig == 0 {
+        let value = if neg { -0.0 } else { 0.0 };
+        return Some(Token::Kept(Number { value, literal: Some(LitText::new(text)) }));
+    }
+    // Exact operands, so the one division rounds correctly.
+    let mag = if m <= 1 << 53 && frac_len < POW10.len() {
+        m as f64 / POW10[frac_len]
+    } else {
+        text.parse::<f64>().ok()?.abs()
+    };
+    let value = if neg { -mag } else { mag };
+    if prints_as_double(m, frac_len, sig, mag, t[t.len() - 1]) {
+        return Some(Token::Short(value));
+    }
+    Some(Token::Kept(Number { value, literal: Some(LitText::new(text)) }))
+}
+
+fn add_digit(c: u8, m: &mut u64, sig: &mut usize) {
+    let d = (c - b'0') as u64;
+    if *sig > 0 || d != 0 {
+        *sig += 1;
+        if *sig <= 19 {
+            *m = *m * 10 + d;
+        }
+    }
+}
+
+/// Whether `format_f64` of a nonzero simple token's value (`m` scaled by `frac_len`) gives the token back.
+fn prints_as_double(m: u64, frac_len: usize, sig: usize, mag: f64, last: u8) -> bool {
+    if frac_len > 0 && last == b'0' {
+        return false;
+    }
+    let mut mt = m;
+    let mut e = -(frac_len as i32);
+    while mt % 10 == 0 {
+        mt /= 10;
+        e += 1;
+    }
+    let mut n = 0;
+    let mut k = mt;
+    while k > 0 {
+        n += 1;
+        k /= 10;
+    }
+    let decpt = e + n;
+    if decpt <= -4 || decpt > n + 15 {
+        return false;
+    }
+    // Up to 15 digits always survive a round trip through a double, so they are the shortest form.
+    if sig <= 15 {
+        return true;
+    }
+    let (mut m2, mut e2) = ryu::shortest(mag);
+    while m2 % 10 == 0 {
+        m2 /= 10;
+        e2 += 1;
+    }
+    m2 == mt && e2 == e
+}
+
+/// The kept-literal form of a `Value::Short` number, for exact comparison with other literals.
+pub fn short_number(x: f64) -> Number {
+    Number { value: x, literal: Some(LitText::from(format_f64(x))) }
 }
 
 // jq's decContext: DEC_INIT_BASE with digits cut so exponent arithmetic can't overflow 32 bits.
@@ -415,23 +485,29 @@ fn number_from(p: Parsed) -> Number {
 
 /// Parses a JSON number token: JSON's grammar plus jq's NaN and Infinity extensions.
 pub fn parse_json_number(text: &str) -> Option<Number> {
-    if let Some(n) = simple_number(text.as_bytes()) {
-        return Some(n);
-    }
-    match parse_decimal(text.as_bytes(), true) {
-        Some(p) => Some(number_from(p)),
-        None => None,
-    }
+    scan_number(text.as_bytes(), true).map(token_number)
 }
 
 /// Parses a string the way jq's `tonumber` and program literals do (decNumber's full grammar).
 pub fn tonumber(text: &str) -> Option<Number> {
-    if let Some(n) = simple_number(text.as_bytes()) {
-        return Some(n);
+    scan_number(text.as_bytes(), false).map(token_number)
+}
+
+/// `parse_json_number` when `strict`, else `tonumber`, without building a literal it doesn't need.
+pub fn scan_number(text: &[u8], strict: bool) -> Option<Token> {
+    if let Some(t) = simple_number(text) {
+        return Some(t);
     }
-    match parse_decimal(text.as_bytes(), false) {
-        Some(p) => Some(number_from(p)),
+    match parse_decimal(text, strict) {
+        Some(p) => Some(Token::Kept(number_from(p))),
         None => None,
+    }
+}
+
+fn token_number(t: Token) -> Number {
+    match t {
+        Token::Short(x) => short_number(x),
+        Token::Kept(n) => n,
     }
 }
 
@@ -442,38 +518,53 @@ pub fn from_f64(x: f64) -> Number {
 
 /// What jq prints for this number.
 pub fn format_number(n: &Number) -> String {
+    let mut out = String::new();
+    push_number(n, &mut out);
+    out
+}
+
+/// Appends `format_number(n)`.
+pub fn push_number(n: &Number, out: &mut String) {
     match &n.literal {
-        Some(lit) => {
-            if n.value.is_infinite() && lit.ends_with("Infinity") {
-                format_f64(n.value)
-            } else {
-                lit.to_string()
-            }
-        }
-        None => format_f64(n.value),
+        Some(lit) if !(n.value.is_infinite() && lit.ends_with("Infinity")) => out.push_str(lit),
+        _ => push_f64(n.value, out),
     }
 }
 
 /// What jq prints for a computed double, as jvp_dtoa_fmt does after clamping infinities.
 pub fn format_f64(x: f64) -> String {
+    let mut out = String::new();
+    push_f64(x, &mut out);
+    out
+}
+
+/// Appends `format_f64(x)`.
+pub fn push_f64(x: f64, out: &mut String) {
     if x.is_nan() {
-        return "null".to_string();
+        out.push_str("null");
+        return;
     }
     let x = x.clamp(-f64::MAX, f64::MAX);
-    let mut out = String::new();
     if x.is_sign_negative() {
         out.push('-');
     }
     if x == 0.0 {
         out.push('0');
-        return out;
+        return;
     }
-    let (mut m, mut e) = ryu::shortest(x.abs());
+    let a = x.abs();
+    let mut buf = [0u8; 20];
+    // Integers up to 2^53 have at most 16 digits, so they always print plain.
+    if a <= 9007199254740992.0 && a.fract() == 0.0 {
+        out.push_str(digits(a as u64, &mut buf));
+        return;
+    }
+    let (mut m, mut e) = ryu::shortest(a);
     while m % 10 == 0 {
         m /= 10;
         e += 1;
     }
-    let s = m.to_string();
+    let s = digits(m, &mut buf);
     let n = s.len() as i32;
     let decpt = e + n;
     if decpt <= -4 || decpt > n + 15 {
@@ -506,7 +597,19 @@ pub fn format_f64(x: f64) -> String {
         out.push('.');
         out.push_str(&s[decpt as usize..]);
     }
-    out
+}
+
+fn digits(mut m: u64, buf: &mut [u8; 20]) -> &str {
+    let mut k = buf.len();
+    loop {
+        k -= 1;
+        buf[k] = b'0' + (m % 10) as u8;
+        m /= 10;
+        if m == 0 {
+            break;
+        }
+    }
+    std::str::from_utf8(&buf[k..]).unwrap_or("0")
 }
 
 fn literal_decimal(lit: &str) -> Option<Decimal> {
