@@ -1,6 +1,7 @@
-//! glibc 2.34 `strftime` in the C locale.
+//! glibc 2.34 `strftime`.
 
 use super::civil::{CTm, is_leap};
+use super::locale::Locale;
 
 pub const WDAY_NAMES: [&str; 7] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 pub const MON_NAMES: [&str; 12] = [
@@ -115,7 +116,7 @@ fn at(f: &[u8], i: usize) -> u8 {
 }
 
 /// Formats `tm` by `fmt` into at most `max - 1` bytes; `s_value` is what `%s` prints.
-pub fn format(fmt: &[u8], tm: &CTm, s_value: i64, upcase: bool, max: usize) -> Option<Vec<u8>> {
+pub fn format(fmt: &[u8], tm: &CTm, s_value: i64, upcase: bool, max: usize, loc: &Locale) -> Option<Vec<u8>> {
     let mut out = Out { buf: Vec::new(), max };
     let hour12 = if tm.hour > 12 {
         tm.hour - 12
@@ -169,7 +170,7 @@ pub fn format(fmt: &[u8], tm: &CTm, s_value: i64, upcase: bool, max: usize) -> O
         }
         let conv = at(fmt, f);
         let mut bad = false;
-        let mut sub: &str = "";
+        let mut sub = String::new();
         let ok: bool = match conv {
             b'%' => {
                 if modifier != 0 {
@@ -191,9 +192,9 @@ pub fn format(fmt: &[u8], tm: &CTm, s_value: i64, upcase: bool, max: usize) -> O
                     let name = if tm.wday < 0 || tm.wday > 6 {
                         "?"
                     } else if conv == b'a' {
-                        &WDAY_NAMES[tm.wday as usize][..3]
+                        loc.abday[tm.wday as usize].as_str()
                     } else {
-                        WDAY_NAMES[tm.wday as usize]
+                        loc.day[tm.wday as usize].as_str()
                     };
                     out.add(name.as_bytes(), &sp)
                 }
@@ -210,9 +211,9 @@ pub fn format(fmt: &[u8], tm: &CTm, s_value: i64, upcase: bool, max: usize) -> O
                     let name = if tm.mon < 0 || tm.mon > 11 {
                         "?"
                     } else if conv == b'B' {
-                        MON_NAMES[tm.mon as usize]
+                        loc.mon[tm.mon as usize].as_str()
                     } else {
-                        &MON_NAMES[tm.mon as usize][..3]
+                        loc.abmon[tm.mon as usize].as_str()
                     };
                     out.add(name.as_bytes(), &sp)
                 }
@@ -222,9 +223,9 @@ pub fn format(fmt: &[u8], tm: &CTm, s_value: i64, upcase: bool, max: usize) -> O
                     bad = true;
                 } else {
                     sub = match conv {
-                        b'c' => "%a %b %e %H:%M:%S %Y",
-                        b'x' => "%m/%d/%y",
-                        _ => "%H:%M:%S",
+                        b'c' => loc.d_t_fmt.clone(),
+                        b'x' => loc.d_fmt.clone(),
+                        _ => loc.t_fmt.clone(),
                     };
                 }
                 true
@@ -233,20 +234,21 @@ pub fn format(fmt: &[u8], tm: &CTm, s_value: i64, upcase: bool, max: usize) -> O
                 if modifier != 0 {
                     bad = true;
                 } else {
-                    sub = if conv == b'D' { "%m/%d/%y" } else { "%Y-%m-%d" };
+                    sub = if conv == b'D' { "%m/%d/%y" } else { "%Y-%m-%d" }.to_string();
                 }
                 true
             }
             b'R' => {
-                sub = "%H:%M";
+                sub = "%H:%M".to_string();
                 true
             }
             b'T' => {
-                sub = "%H:%M:%S";
+                sub = "%H:%M:%S".to_string();
                 true
             }
             b'r' => {
-                sub = "%I:%M:%S %p";
+                // glibc falls back to the C format when the locale has none.
+                sub = if loc.t_fmt_ampm.is_empty() { "%I:%M:%S %p".to_string() } else { loc.t_fmt_ampm.clone() };
                 true
             }
             b'C' => {
@@ -322,7 +324,7 @@ pub fn format(fmt: &[u8], tm: &CTm, s_value: i64, upcase: bool, max: usize) -> O
                     sp.upper = false;
                     sp.lower = true;
                 }
-                out.add(if tm.hour > 11 { b"PM" } else { b"AM" }, &sp)
+                out.add(if tm.hour > 11 { loc.pm.as_bytes() } else { loc.am.as_bytes() }, &sp)
             }
             b's' => {
                 let neg = s_value < 0;
@@ -364,7 +366,7 @@ pub fn format(fmt: &[u8], tm: &CTm, s_value: i64, upcase: bool, max: usize) -> O
             return None;
         }
         if !sub.is_empty() {
-            let inner = format(sub.as_bytes(), tm, s_value, sp.upper, out.max - out.buf.len())?;
+            let inner = format(sub.as_bytes(), tm, s_value, sp.upper, out.max - out.buf.len(), loc)?;
             let mut s2 = sp;
             s2.lower = false;
             if !out.add(&inner, &s2) {

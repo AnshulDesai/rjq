@@ -47,6 +47,7 @@ pub struct Ctx {
     pub debug_out: Vec<String>,
     pub module_meta: Vec<(String, Value)>,
     pub ascii: bool,
+    locale: Option<Rc<time::Locale>>,
 }
 
 impl Ctx {
@@ -60,6 +61,18 @@ impl Ctx {
             debug_out: Vec::new(),
             module_meta: Vec::new(),
             ascii: false,
+            locale: None,
+        }
+    }
+
+    /// The LC_TIME locale from the environment, loaded on first use.
+    pub fn locale(&mut self) -> Rc<time::Locale> {
+        if self.locale.is_none() {
+            self.locale = Some(Rc::new(time::locale_from_env()));
+        }
+        match &self.locale {
+            Some(l) => l.clone(),
+            None => Rc::new(time::c_locale()),
         }
     }
 }
@@ -1230,7 +1243,7 @@ pub fn call(id: usize, ctx: &mut Ctx, input: Value, args: Vec<Value>) -> R {
         }
         N::StrPTime => match (&input, &a0()) {
             (Value::Str(s), Value::Str(f)) => {
-                let tm = time::strptime(s, f).map_err(time_err)?;
+                let tm = time::strptime(s, f, &ctx.locale()).map_err(time_err)?;
                 Ok(tm_to_value(&tm))
             }
             (Value::Str(_), _) => Err(type_error(&a0(), "strptime/1 requires a string format")),
@@ -1257,7 +1270,8 @@ pub fn call(id: usize, ctx: &mut Ctx, input: Value, args: Vec<Value>) -> R {
                 Value::Str(f) => f,
                 _ => return Err(msg(&format!("{}/1 requires a string format", name))),
             };
-            let out = if local { time::strflocaltime(&tm, &f) } else { time::strftime(&tm, &f) }.map_err(time_err)?;
+            let loc = ctx.locale();
+            let out = if local { time::strflocaltime(&tm, &f, &loc) } else { time::strftime(&tm, &f, &loc) }.map_err(time_err)?;
             Ok(Value::string(out))
         }
         N::MkTime => match &input {

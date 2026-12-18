@@ -1,7 +1,8 @@
-//! jq's date builtins with glibc 2.34 semantics in the C locale.
+//! jq's date builtins with glibc 2.34 semantics.
 
 mod civil;
 mod format;
+mod locale;
 mod parse;
 mod zone;
 
@@ -9,6 +10,7 @@ mod zone;
 mod tests;
 
 use civil::CTm;
+pub use locale::{c_locale, from_env as locale_from_env, Locale};
 pub use zone::TimeZone;
 use zone::{convert, mktime_internal};
 
@@ -171,7 +173,7 @@ fn c_str(s: &str) -> &[u8] {
     &b[..n]
 }
 
-fn run_format(tz: &TimeZone, tm: &Tm, fmt: &str, local: bool) -> Result<String, String> {
+fn run_format(tz: &TimeZone, tm: &Tm, fmt: &str, local: bool, loc: &Locale) -> Result<String, String> {
     let name = if local { "strflocaltime/1" } else { "strftime/1" };
     let c = match jv2tm(tz, tm, local) {
         Some(c) => c,
@@ -181,7 +183,7 @@ fn run_format(tz: &TimeZone, tm: &Tm, fmt: &str, local: bool) -> Result<String, 
     let s_value = epoch_of(tz, &c, local);
     let f = c_str(fmt);
     let fail = format!("{}: unknown system failure", name);
-    match format::format(f, &c, s_value, false, f.len() + 100) {
+    match format::format(f, &c, s_value, false, f.len() + 100, loc) {
         Some(out) => {
             if out.is_empty() && !f.is_empty() {
                 return Err(fail);
@@ -230,12 +232,12 @@ pub fn mktime_tz(tz: &TimeZone, tm: &Tm) -> Result<f64, String> {
 
 /// jq's `strftime` with glibc conversions in the C locale.
 pub fn strftime_tz(tz: &TimeZone, tm: &Tm, fmt: &str) -> Result<String, String> {
-    run_format(tz, tm, fmt, false)
+    run_format(tz, tm, fmt, false, &c_locale())
 }
 
-/// jq's `strflocaltime`: the fields are read as local time in `tz` first.
+/// jq's `strflocaltime` in the C locale: the fields are read as local time in `tz` first.
 pub fn strflocaltime_tz(tz: &TimeZone, tm: &Tm, fmt: &str) -> Result<String, String> {
-    run_format(tz, tm, fmt, true)
+    run_format(tz, tm, fmt, true, &c_locale())
 }
 
 fn set_tm_wday(c: &mut CTm) {
@@ -275,12 +277,16 @@ fn set_tm_yday(c: &mut CTm) {
 
 /// jq's `strptime`, plus any unparsed tail that starts with white space, which jq appends to the array.
 pub fn strptime_full_tz(tz: &TimeZone, text: &str, fmt: &str) -> Result<(Tm, String), String> {
+    strptime_full_loc(tz, text, fmt, &c_locale())
+}
+
+fn strptime_full_loc(tz: &TimeZone, text: &str, fmt: &str, loc: &Locale) -> Result<(Tm, String), String> {
     let input = c_str(text);
     let f = c_str(fmt);
     let mut c = CTm::zero();
     c.wday = 8;
     c.yday = 367;
-    let end = parse::strptime(input, f, &mut c, tz);
+    let end = parse::strptime(input, f, &mut c, tz, loc);
     let bad = match end {
         None => true,
         Some(e) => e < input.len() && !(input[e] == b' ' || (9..=13).contains(&input[e])),
@@ -334,19 +340,19 @@ pub fn mktime(tm: &Tm) -> Result<f64, String> {
     mktime_tz(&TimeZone::from_env(), tm)
 }
 
-/// jq's `strftime` under the zone in TZ.
-pub fn strftime(tm: &Tm, fmt: &str) -> Result<String, String> {
-    strftime_tz(&TimeZone::from_env(), tm, fmt)
+/// jq's `strftime` under the zone in TZ and the locale `loc`.
+pub fn strftime(tm: &Tm, fmt: &str, loc: &Locale) -> Result<String, String> {
+    run_format(&TimeZone::from_env(), tm, fmt, false, loc)
 }
 
-/// jq's `strflocaltime` under the zone in TZ.
-pub fn strflocaltime(tm: &Tm, fmt: &str) -> Result<String, String> {
-    strflocaltime_tz(&TimeZone::from_env(), tm, fmt)
+/// jq's `strflocaltime` under the zone in TZ and the locale `loc`.
+pub fn strflocaltime(tm: &Tm, fmt: &str, loc: &Locale) -> Result<String, String> {
+    run_format(&TimeZone::from_env(), tm, fmt, true, loc)
 }
 
-/// jq's `strptime` under the zone in TZ.
-pub fn strptime(text: &str, fmt: &str) -> Result<Tm, String> {
-    strptime_tz(&TimeZone::from_env(), text, fmt)
+/// jq's `strptime` under the zone in TZ and the locale `loc`.
+pub fn strptime(text: &str, fmt: &str, loc: &Locale) -> Result<Tm, String> {
+    strptime_full_loc(&TimeZone::from_env(), text, fmt, loc).map(|(tm, _)| tm)
 }
 
 /// Seconds since the epoch, to the microsecond like gettimeofday.

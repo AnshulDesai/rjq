@@ -1,7 +1,8 @@
-//! glibc 2.34 `strptime` in the C locale.
+//! glibc 2.34 `strptime`.
 
 use super::civil::{CTm, is_leap, mon_yday};
 use super::format::{MON_NAMES, WDAY_NAMES};
+use super::locale::Locale;
 use super::zone::{TimeZone, convert};
 
 struct St {
@@ -44,6 +45,7 @@ fn is_space(c: u8) -> bool {
 struct P<'a> {
     s: &'a [u8],
     tz: &'a TimeZone,
+    loc: &'a Locale,
 }
 
 impl<'a> P<'a> {
@@ -122,15 +124,17 @@ impl<'a> P<'a> {
             let full = WDAY_NAMES[cnt as usize];
             let abbr = &full[..3];
             if s.decided != RAW {
-                let mut k = 0;
-                while k < 2 {
-                    if let Some(e) = self.match_name(rp, if k == 0 { full } else { abbr }) {
+                let names = [(&self.loc.day[cnt as usize], full), (&self.loc.abday[cnt as usize], abbr)];
+                for (name, c_name) in names.iter() {
+                    if let Some(e) = self.match_name(rp, name) {
                         if beats(e, longest) {
                             longest = Some(e);
                             cnt_longest = cnt;
+                            if s.decided == NOT && name.as_str() != *c_name {
+                                decided_longest = LOC;
+                            }
                         }
                     }
-                    k += 1;
                 }
             }
             if s.decided != LOC {
@@ -160,6 +164,74 @@ impl<'a> P<'a> {
         let e = longest?;
         s.decided = decided_longest;
         Some((e, cnt_longest))
+    }
+
+    // %b as glibc matches it: locale names (with alternative forms), then C names.
+    fn month(&self, rp: usize, s: &mut St) -> Option<(usize, i32)> {
+        let mut longest: Option<usize> = None;
+        let mut cnt_longest = -1;
+        let mut decided_longest = s.decided;
+        let mut cnt = 0usize;
+        while cnt < 12 {
+            let full = MON_NAMES[cnt];
+            let abbr = &full[..3];
+            if s.decided != RAW {
+                let l = self.loc;
+                let names = [(&l.mon[cnt], full), (&l.abmon[cnt], abbr), (&l.altmon[cnt], full), (&l.abaltmon[cnt], abbr)];
+                for (name, c_name) in names.iter() {
+                    if let Some(e) = self.match_name(rp, name) {
+                        if beats(e, longest) {
+                            longest = Some(e);
+                            cnt_longest = cnt as i32;
+                            if s.decided == NOT && name.as_str() != *c_name {
+                                decided_longest = LOC;
+                            }
+                        }
+                    }
+                }
+            }
+            if s.decided != LOC {
+                let mut hit = None;
+                for name in [full, abbr].iter() {
+                    if let Some(e) = self.match_name(rp, name) {
+                        if hit.is_none() && beats(e, longest) {
+                            hit = Some(e);
+                        }
+                    }
+                }
+                if hit.is_some() {
+                    longest = hit;
+                    cnt_longest = cnt as i32;
+                    decided_longest = RAW;
+                }
+            }
+            cnt += 1;
+        }
+        let e = longest?;
+        s.decided = decided_longest;
+        Some((e, cnt_longest))
+    }
+
+    // %c, %x, %X, %r: try the locale's format, and fall back to the C one unless the locale was decided.
+    fn composite(&self, rp: usize, loc_fmt: &str, c_fmt: &str, tm: &mut CTm, s: &mut St) -> Option<usize> {
+        if s.decided != RAW {
+            let got = if loc_fmt.is_empty() { None } else { self.run(rp, loc_fmt.as_bytes(), tm, s) };
+            match got {
+                Some(e) => {
+                    if s.decided == NOT && loc_fmt != c_fmt {
+                        s.decided = LOC;
+                    }
+                    return Some(e);
+                }
+                None => {
+                    if s.decided == LOC {
+                        return None;
+                    }
+                }
+            }
+            s.decided = RAW;
+        }
+        self.run(rp, c_fmt.as_bytes(), tm, s)
     }
 
     fn run(&self, start: usize, fmt: &[u8], tm: &mut CTm, s: &mut St) -> Option<usize> {
@@ -238,14 +310,14 @@ impl<'a> P<'a> {
                     s.have_wday = true;
                 }
                 b'b' | b'B' | b'h' => {
-                    let (e, i) = self.longest_name(rp, &MON_NAMES)?;
+                    let (e, i) = self.month(rp, s)?;
                     rp = e;
                     tm.mon = i;
                     s.have_mon = true;
                     s.want_xday = true;
                 }
                 b'c' => {
-                    rp = self.run(rp, b"%a %b %e %H:%M:%S %Y", tm, s)?;
+                    rp = self.composite(rp, &self.loc.d_t_fmt, "%a %b %e %H:%M:%S %Y", tm, s)?;
                     s.want_xday = true;
                 }
                 b'C' => {
@@ -261,7 +333,11 @@ impl<'a> P<'a> {
                     rp = self.run(rp, b"%Y-%m-%d", tm, s)?;
                     s.want_xday = true;
                 }
-                b'x' | b'D' => {
+                b'x' => {
+                    rp = self.composite(rp, &self.loc.d_fmt, "%m/%d/%y", tm, s)?;
+                    s.want_xday = true;
+                }
+                b'D' => {
                     rp = self.run(rp, b"%m/%d/%y", tm, s)?;
                     s.want_xday = true;
                 }
@@ -285,7 +361,28 @@ impl<'a> P<'a> {
                 b'M' => tm.min = self.number(&mut rp, 0, 59, 2)?,
                 b'n' | b't' => rp = self.skip_space(rp),
                 b'p' => {
-                    if let Some(e) = self.match_name(rp, "AM") {
+                    let mut done = false;
+                    if s.decided != RAW {
+                        if let Some(e) = self.match_name(rp, &self.loc.am) {
+                            if self.loc.am != "AM" {
+                                s.decided = LOC;
+                            }
+                            rp = e;
+                            s.is_pm = false;
+                            done = true;
+                        } else if let Some(e) = self.match_name(rp, &self.loc.pm) {
+                            if self.loc.pm != "PM" {
+                                s.decided = LOC;
+                            }
+                            rp = e;
+                            s.is_pm = true;
+                            done = true;
+                        } else {
+                            s.decided = RAW;
+                        }
+                    }
+                    if done {
+                    } else if let Some(e) = self.match_name(rp, "AM") {
                         rp = e;
                         s.is_pm = false;
                     } else if let Some(e) = self.match_name(rp, "PM") {
@@ -295,7 +392,7 @@ impl<'a> P<'a> {
                         return None;
                     }
                 }
-                b'r' => rp = self.run(rp, b"%I:%M:%S %p", tm, s)?,
+                b'r' => rp = self.composite(rp, &self.loc.t_fmt_ampm, "%I:%M:%S %p", tm, s)?,
                 b'R' => rp = self.run(rp, b"%H:%M", tm, s)?,
                 b's' => {
                     if !self.at(rp).is_ascii_digit() {
@@ -311,7 +408,8 @@ impl<'a> P<'a> {
                     *tm = g;
                 }
                 b'S' => tm.sec = self.number(&mut rp, 0, 61, 2)?,
-                b'X' | b'T' => rp = self.run(rp, b"%H:%M:%S", tm, s)?,
+                b'X' => rp = self.composite(rp, &self.loc.t_fmt, "%H:%M:%S", tm, s)?,
+                b'T' => rp = self.run(rp, b"%H:%M:%S", tm, s)?,
                 b'u' => {
                     tm.wday = self.number(&mut rp, 1, 7, 1)? % 7;
                     s.have_wday = true;
@@ -431,8 +529,8 @@ fn mon_from_yday(tm: &mut CTm, s: &St) {
 }
 
 /// glibc's `strptime` on `tm`; the index where parsing stopped, or `None` on mismatch.
-pub fn strptime(input: &[u8], fmt: &[u8], tm: &mut CTm, tz: &TimeZone) -> Option<usize> {
-    let p = P { s: input, tz };
+pub fn strptime(input: &[u8], fmt: &[u8], tm: &mut CTm, tz: &TimeZone, loc: &Locale) -> Option<usize> {
+    let p = P { s: input, tz, loc };
     let mut s = St {
         have_i: false,
         have_wday: false,
