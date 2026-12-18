@@ -275,7 +275,8 @@ impl<'a> Check<'a> {
             Ast::Label(name, body) => self.with_vars(vec![format!("*label-{}", name)], body, subs),
             Ast::Break(name) => {
                 if !self.has_var(&format!("*label-{}", name)) {
-                    self.fail(format!("$*label-{} is not defined", name), name.len() + 7);
+                    let len = self.span.unwrap_or(name.len() + 7);
+                    self.fail(format!("$*label-{} is not defined", name), len);
                 }
             }
             Ast::Update(_, lhs, rhs) => {

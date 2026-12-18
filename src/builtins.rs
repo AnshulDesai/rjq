@@ -46,7 +46,8 @@ pub struct Ctx {
     pub env: Value,
     pub debug_out: Vec<String>,
     pub module_meta: Vec<(String, Value)>,
-    pub ascii: bool,
+    /// The output flags without pretty-printing, which jq's `debug` uses.
+    pub debug_style: json::Style,
     locale: Option<Rc<time::Locale>>,
 }
 
@@ -60,7 +61,7 @@ impl Ctx {
             env: env_object(),
             debug_out: Vec::new(),
             module_meta: Vec::new(),
-            ascii: false,
+            debug_style: json::Style::compact(),
             locale: None,
         }
     }
@@ -456,7 +457,7 @@ fn multiply(a: &Value, b: &Value) -> R {
             }
             let n = if d > i32::MAX as f64 { i32::MAX as usize } else { d as usize };
             let total = s.len().saturating_mul(n);
-            if total > (i32::MAX as usize) {
+            if total >= (i32::MAX as usize) {
                 return Err(msg("Repeat string result too long"));
             }
             Ok(Value::string(s.repeat(n)))
@@ -1049,7 +1050,8 @@ fn value_to_tm(v: &Value) -> Option<time::Tm> {
         Value::Arr(a) => a,
         _ => return None,
     };
-    let mut f = [0i64; 8];
+    // jq zeroes the struct tm, so a missing year is 1900.
+    let mut f = [1900i64, 0, 0, 0, 0, 0, 0, 0];
     let mut sec = 0.0;
     let mut i = 0;
     while i < 8 && i < a.len() {
@@ -1225,9 +1227,8 @@ pub fn call(id: usize, ctx: &mut Ctx, input: Value, args: Vec<Value>) -> R {
             None => Err(msg("break")),
         },
         N::Debug => {
-            let mut s = String::from("[\"DEBUG:\",");
-            json::dump(&input, &json::Style { pretty: false, indent: 0, tab: false, sort_keys: false, ascii: ctx.ascii, colors: None }, &mut s);
-            s.push(']');
+            let mut s = String::new();
+            json::dump(&Value::arr(vec![Value::str("DEBUG:"), input.clone()]), &ctx.debug_style, &mut s);
             eprintln!("{}", s);
             Ok(input)
         }
@@ -1246,8 +1247,7 @@ pub fn call(id: usize, ctx: &mut Ctx, input: Value, args: Vec<Value>) -> R {
                 let tm = time::strptime(s, f, &ctx.locale()).map_err(time_err)?;
                 Ok(tm_to_value(&tm))
             }
-            (Value::Str(_), _) => Err(type_error(&a0(), "strptime/1 requires a string format")),
-            _ => Err(type_error(&input, "strptime/1 requires string inputs and arguments")),
+            _ => Err(msg("strptime/1 requires string inputs and arguments")),
         },
         N::StrFTime | N::StrFLocalTime => {
             let local = matches!(TABLE[id].2, N::StrFLocalTime);
@@ -1256,6 +1256,9 @@ pub fn call(id: usize, ctx: &mut Ctx, input: Value, args: Vec<Value>) -> R {
                 Value::Num(_) | Value::Lit(_) => {
                     let t = input.as_f64().unwrap_or(0.0);
                     if local { time::localtime(t) } else { time::gmtime(t) }.map_err(time_err)?
+                }
+                Value::Arr(_) if !matches!(a0(), Value::Str(_)) => {
+                    return Err(msg(&format!("{}/1 requires a string format", name)));
                 }
                 Value::Arr(_) => match value_to_tm(&input) {
                     Some(tm) => {

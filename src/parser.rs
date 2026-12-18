@@ -664,7 +664,7 @@ impl<'a> Parser<'a> {
             Tok::Keyword("break") => {
                 self.bump();
                 match self.bump() {
-                    Tok::Binding(n) => Ok(Ast::Pos(pos, Box::new(Ast::Break(n)))),
+                    Tok::Binding(n) => Ok(Ast::Located(pos, self.prev_end() - pos, Box::new(Ast::Break(n)))),
                     _ => Err(ParseError { msg: "break requires a label to break to".to_string(), pos, len: 5 }),
                 }
             }

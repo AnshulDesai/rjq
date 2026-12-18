@@ -23,8 +23,10 @@ pub fn to_int(d: f64) -> i64 {
 /// Resolves `{start, end}` against a length, like jq's parse_slice.
 pub fn parse_slice(len: usize, slice: &Map) -> Result<(usize, usize), Value> {
     let len_f = len as f64;
-    let start_v = slice.get("start").cloned().unwrap_or(Value::Null);
-    let end_v = slice.get("end").cloned().unwrap_or(Value::Null);
+    // A missing key is jq's invalid value, which fails the number check below; only null defaults.
+    let bad = || err("Array/string slice indices must be integers".to_string());
+    let start_v = slice.get("start").cloned().ok_or_else(bad)?;
+    let end_v = slice.get("end").cloned().ok_or_else(bad)?;
     let start_v = if let Value::Null = start_v { Value::Num(0.0) } else { start_v };
     let end_v = if let Value::Null = end_v { Value::Num(len_f) } else { end_v };
     let (mut ds, mut de) = match (start_v.as_f64(), end_v.as_f64()) {
@@ -386,7 +388,7 @@ pub fn keys(v: &Value, sorted: bool) -> R {
             Ok(Value::arr(ks.into_iter().map(Value::Str).collect()))
         }
         Value::Arr(a) => Ok(Value::arr((0..a.len()).map(|i| Value::Num(i as f64)).collect())),
-        _ => Err(err(format!("{} ({}) has no keys", kind_name(v), crate::json::to_json_trunc(v, 11)))),
+        _ => Err(err(format!("{} ({}) has no keys", kind_name(v), crate::json::to_json_trunc(v, 15)))),
     }
 }
 
@@ -455,9 +457,9 @@ pub fn contains(a: &Value, b: &Value) -> R {
     Err(err(format!(
         "{} ({}) and {} ({}) cannot have their containment checked",
         kind_name(a),
-        crate::json::to_json_trunc(a, 11),
+        crate::json::to_json_trunc(a, 15),
         kind_name(b),
-        crate::json::to_json_trunc(b, 11)
+        crate::json::to_json_trunc(b, 15)
     )))
 }
 

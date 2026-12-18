@@ -393,7 +393,7 @@ fn run() -> i32 {
     ctx.jq_origin = Value::str(&origin);
     ctx.prog_origin = Value::str(&std::env::current_dir().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default());
     ctx.module_meta = compiled.module_meta.clone();
-    ctx.ascii = f.ascii;
+    ctx.debug_style = json::Style { pretty: false, indent: 0, tab: false, ..style.clone() };
     ctx.inputs = Some(Box::new(inputs));
     let mut machine = vm::Vm::new(compiled.prog.clone(), compiled.globals.clone(), ctx);
 
@@ -513,8 +513,9 @@ fn process<W: Write>(machine: &mut vm::Vm, input: Value, f: &Flags, style: &json
                         let _ = out.flush();
                         eprintln!("jq: error (at {}): Cannot dump a string containing NUL with --raw-output0 option", position(machine));
                         return ERROR_UNKNOWN;
-                    } else {
-                        buf.push_str(s);
+                    } else if out.write_all(s.as_bytes()).is_err() {
+                        // Written directly: copying a large string into the buffer would double memory.
+                        return ERROR_SYSTEM;
                     }
                     ret = OK;
                 } else {

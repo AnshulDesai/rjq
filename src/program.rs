@@ -65,9 +65,7 @@ pub fn compile(src: &str, vars: &[(String, Value)], opts: &Options) -> Result<Co
     let mut data_vars: Vec<(String, Value)> = Vec::new();
     let mut loaded: Vec<(String, Module)> = Vec::new();
     if let Err(e) = load_imports(&module, &opts.prog_dir, opts, &mut loaded, &mut data_vars, &mut meta, 0) {
-        // jq's linker ends this message with a newline of its own, so a blank line follows it.
-        let msg = if e.starts_with("module not found") { e + "\n" } else { e };
-        return Err(vec![CompileError { msg, pos: None, len: 0 }]);
+        return Err(vec![CompileError { msg: e, pos: None, len: 0 }]);
     }
     for (n, v) in &data_vars {
         names.push(n.clone());
@@ -219,6 +217,7 @@ fn expand(dir: &str, origin: &str) -> Result<String, String> {
 
 /// Finds `rel` (without extension) the way jq does: `rel.ext`, `rel/jq/main.ext`, then `rel/last.ext`.
 fn find_module(rel: &str, ext: &str, search: &Search) -> Result<String, String> {
+    validate_relpath(rel)?;
     let last = rel.rsplit('/').next().unwrap_or(rel);
     for dir in &search.dirs {
         if dir.is_empty() {
@@ -234,6 +233,23 @@ fn find_module(rel: &str, ext: &str, search: &Search) -> Result<String, String> 
         Some(e) => format!("module not found: {} ({})", rel, e),
         None => format!("module not found: {}", rel),
     })
+}
+
+// jq's validate_relpath.
+fn validate_relpath(rel: &str) -> Result<(), String> {
+    if rel.contains('\\') {
+        return Err(format!("Modules must be named by relative paths using '/', not '\\' ({})", rel));
+    }
+    let parts: Vec<&str> = rel.split('/').collect();
+    for (i, p) in parts.iter().enumerate() {
+        if *p == ".." {
+            return Err(format!("Relative paths to modules may not traverse to parent directories ({})", rel));
+        }
+        if i > 0 && parts[i - 1] == *p {
+            return Err(format!("module names must not have equal consecutive components: {}", rel));
+        }
+    }
+    Ok(())
 }
 
 /// A module search path, and the last path in it that couldn't be expanded.
@@ -307,6 +323,11 @@ fn load_imports(
     Ok(())
 }
 
+// jq's linker ends its messages with a newline of its own, so a blank line follows them.
+fn linker(e: String) -> String {
+    e + "\n"
+}
+
 fn load_one(
     imp: &crate::ast::Import,
     here: &str,
@@ -321,7 +342,7 @@ fn load_one(
         None => module_search(&None, here, opts),
     };
     if imp.is_data {
-        let path = find_module(&imp.path, "json", &search)?;
+        let path = find_module(&imp.path, "json", &search).map_err(linker)?;
         let bytes = crate::io::read_file(&path)?;
         let text = json::utf8_lossy(bytes);
         let mut p = json::Parser::new(false, false, false);
@@ -339,7 +360,7 @@ fn load_one(
         data.push((name, Value::arr(vals)));
         return Ok(());
     }
-    let path = find_module(&imp.path, "jq", &search)?;
+    let path = find_module(&imp.path, "jq", &search).map_err(linker)?;
     let bytes = crate::io::read_file(&path)?;
     let text = json::utf8_lossy(bytes);
     let sub = parser::parse_library(&text).map_err(|e| format!("{}: {}", path, e.msg))?;
