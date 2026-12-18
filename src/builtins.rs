@@ -191,6 +191,7 @@ enum N {
     Modf,
     LGammaR,
     Significand,
+    AddAll,
 }
 
 macro_rules! table {
@@ -346,6 +347,7 @@ table! {
     "_ascii_case_up", 0 => N::AsciiCase(true);
     "_ltrimstr", 1 => N::TrimStr(true);
     "_rtrimstr", 1 => N::TrimStr(false);
+    "_add", 0 => N::AddAll;
     "_tracking", 0 => N::Tracking;
 }
 
@@ -413,6 +415,25 @@ fn join(input: Value, sep: &Value) -> R {
         Value::Null | Value::False => Ok(Value::str("")),
         v => Ok(v),
     }
+}
+
+// builtin.jq's add, `reduce .[] as $x (null; . + $x)`, as one loop.
+fn add_all(input: &Value) -> R {
+    let mut acc = Value::Null;
+    match input {
+        Value::Arr(a) => {
+            for x in a.iter() {
+                acc = plus(acc, x.clone())?;
+            }
+        }
+        Value::Obj(m) => {
+            for (_, x) in m.entries() {
+                acc = plus(acc, x.clone())?;
+            }
+        }
+        other => return Err(msg(&format!("Cannot iterate over {} ({})", other.type_name(), json::to_json_trunc(other, 15)))),
+    }
+    Ok(acc)
 }
 
 pub fn plus(a: Value, b: Value) -> R {
@@ -1467,6 +1488,7 @@ pub fn call(id: usize, ctx: &mut Ctx, input: Value, args: Vec<Value>) -> R {
         N::Has => ops::has(&input, &a0()).map_err(Raise::Error),
         N::Contains => ops::contains(&input, &a0()).map_err(Raise::Error),
         N::Length => length(&input),
+        N::AddAll => add_all(&input),
         N::Utf8ByteLength => match &input {
             Value::Str(s) => Ok(Value::Num(s.len() as f64)),
             _ => Err(type_error(&input, "only strings have UTF-8 byte length")),
