@@ -883,9 +883,10 @@ pub fn constant(a: &Ast) -> Option<Value> {
     match a {
         Ast::Pos(_, inner) => constant(inner),
         Ast::Literal(v) => Some(v.clone()),
+        // Folded as _negate runs, so `-0` on a literal stays 0 as in jq.
         Ast::Neg(x) => match constant(x)? {
             Value::Num(n) => Some(Value::Num(-n)),
-            Value::Lit(n) => Some(Value::Num(-n.value)),
+            Value::Lit(n) => Some(crate::json::number_value(crate::num::negate(&n))),
             _ => None,
         },
         Ast::Array(None) => Some(Value::arr(Vec::new())),

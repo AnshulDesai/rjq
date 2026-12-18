@@ -18,7 +18,103 @@ use std::cmp::Ordering;
 #[derive(Clone, Debug, PartialEq)]
 pub struct Number {
     pub value: f64,
-    pub literal: Option<String>,
+    pub literal: Option<LitText>,
+}
+
+/// A literal's text, kept inline when short so a parsed number costs one allocation.
+#[derive(Clone)]
+pub enum LitText {
+    Inline(u8, [u8; 22]),
+    Heap(Box<str>),
+}
+
+impl LitText {
+    pub fn new(s: &str) -> LitText {
+        if s.len() <= 22 {
+            let mut b = [0u8; 22];
+            b[..s.len()].copy_from_slice(s.as_bytes());
+            LitText::Inline(s.len() as u8, b)
+        } else {
+            LitText::Heap(s.into())
+        }
+    }
+}
+
+impl From<String> for LitText {
+    fn from(s: String) -> LitText {
+        LitText::new(&s)
+    }
+}
+
+impl std::ops::Deref for LitText {
+    type Target = str;
+    fn deref(&self) -> &str {
+        match self {
+            // Built only from &str, so the bytes are UTF-8.
+            LitText::Inline(n, b) => std::str::from_utf8(&b[..*n as usize]).unwrap_or(""),
+            LitText::Heap(s) => s,
+        }
+    }
+}
+
+impl PartialEq for LitText {
+    fn eq(&self, other: &LitText) -> bool {
+        **self == **other
+    }
+}
+
+impl std::fmt::Debug for LitText {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        write!(f, "{:?}", &**self)
+    }
+}
+
+/// `-?(0|[1-9][0-9]*)(\.[0-9]+)?` with at most 17 significant digits and no exponent, whose
+/// canonical decNumber text is the token itself: parsed without building a Decimal.
+fn simple_number(t: &[u8]) -> Option<Number> {
+    let mut i = 0;
+    if t.first() == Some(&b'-') {
+        i = 1;
+    }
+    let int_start = i;
+    while i < t.len() && t[i].is_ascii_digit() {
+        i += 1;
+    }
+    let int_len = i - int_start;
+    if int_len == 0 || (int_len > 1 && t[int_start] == b'0') {
+        return None;
+    }
+    let mut frac_len = 0;
+    if i < t.len() {
+        if t[i] != b'.' {
+            return None;
+        }
+        i += 1;
+        let f = i;
+        while i < t.len() && t[i].is_ascii_digit() {
+            i += 1;
+        }
+        frac_len = i - f;
+        if frac_len == 0 || i != t.len() {
+            return None;
+        }
+    }
+    // Significant digits, and the adjusted exponent decNumber uses to choose plain notation.
+    let digits = &t[int_start..];
+    let first = digits.iter().position(|c| *c != b'0' && *c != b'.');
+    let (sig, ae) = match first {
+        Some(k) => {
+            let sig = digits[k..].iter().filter(|c| c.is_ascii_digit()).count();
+            (sig, sig as i64 - frac_len as i64 - 1)
+        }
+        None => (1, -(frac_len as i64)),
+    };
+    if sig > 17 || ae < -6 {
+        return None;
+    }
+    let text = std::str::from_utf8(t).ok()?;
+    let value = text.parse::<f64>().ok()?;
+    Some(Number { value, literal: Some(LitText::new(text)) })
 }
 
 // jq's decContext: DEC_INIT_BASE with digits cut so exponent arithmetic can't overflow 32 bits.
@@ -313,12 +409,15 @@ fn decimal_to_f64(d: &Decimal) -> f64 {
 fn number_from(p: Parsed) -> Number {
     match p {
         Parsed::Nan => Number { value: f64::NAN, literal: None },
-        Parsed::Num(d) => Number { value: decimal_to_f64(&d), literal: Some(decimal_to_string(&d)) },
+        Parsed::Num(d) => Number { value: decimal_to_f64(&d), literal: Some(LitText::from(decimal_to_string(&d))) },
     }
 }
 
 /// Parses a JSON number token: JSON's grammar plus jq's NaN and Infinity extensions.
 pub fn parse_json_number(text: &str) -> Option<Number> {
+    if let Some(n) = simple_number(text.as_bytes()) {
+        return Some(n);
+    }
     match parse_decimal(text.as_bytes(), true) {
         Some(p) => Some(number_from(p)),
         None => None,
@@ -327,6 +426,9 @@ pub fn parse_json_number(text: &str) -> Option<Number> {
 
 /// Parses a string the way jq's `tonumber` and program literals do (decNumber's full grammar).
 pub fn tonumber(text: &str) -> Option<Number> {
+    if let Some(n) = simple_number(text.as_bytes()) {
+        return Some(n);
+    }
     match parse_decimal(text.as_bytes(), false) {
         Some(p) => Some(number_from(p)),
         None => None,
@@ -345,7 +447,7 @@ pub fn format_number(n: &Number) -> String {
             if n.value.is_infinite() && lit.ends_with("Infinity") {
                 format_f64(n.value)
             } else {
-                lit.clone()
+                lit.to_string()
             }
         }
         None => format_f64(n.value),
@@ -529,13 +631,13 @@ pub fn negate(n: &Number) -> Number {
     match &n.literal {
         Some(lit) => {
             if lit_is_zero(lit) {
-                return Number { value: 0.0, literal: Some(lit.trim_start_matches('-').to_string()) };
+                return Number { value: 0.0, literal: Some(LitText::new(lit.trim_start_matches('-')))};
             }
             let text = match lit.strip_prefix('-') {
                 Some(rest) => rest.to_string(),
-                None => format!("-{}", lit),
+                None => format!("-{}", &**lit),
             };
-            Number { value: -n.value, literal: Some(text) }
+            Number { value: -n.value, literal: Some(LitText::from(text)) }
         }
         None => Number { value: -n.value, literal: None },
     }
@@ -544,7 +646,7 @@ pub fn negate(n: &Number) -> Number {
 /// jv_number_abs, used by `length`: a kept literal stays exact without its sign.
 pub fn abs(n: &Number) -> Number {
     match &n.literal {
-        Some(lit) => Number { value: n.value.abs(), literal: Some(lit.trim_start_matches('-').to_string()) },
+        Some(lit) => Number { value: n.value.abs(), literal: Some(LitText::new(lit.trim_start_matches('-')))},
         None => Number { value: n.value.abs(), literal: None },
     }
 }

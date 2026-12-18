@@ -18,6 +18,40 @@ impl Reader {
             Reader::File(r) => fgets(r, buf),
         }
     }
+
+    // Appends up to one block of input.
+    fn read_block(&mut self, buf: &mut Vec<u8>) -> std::io::Result<usize> {
+        let old = buf.len();
+        buf.resize(old + BLOCK, 0);
+        let r = loop {
+            let r = match self {
+                Reader::Stdin(r) => r.read(&mut buf[old..]),
+                Reader::File(r) => r.read(&mut buf[old..]),
+            };
+            match r {
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                other => break other,
+            }
+        };
+        buf.truncate(old + *r.as_ref().unwrap_or(&0));
+        r
+    }
+}
+
+// Where the last whole fgets chunk in `b` ends: chunks end after a newline or 4095 bytes.
+fn chunk_boundary(b: &[u8]) -> usize {
+    let mut pos = 0;
+    let mut end = 0;
+    while pos < b.len() {
+        let lim = (pos + CHUNK).min(b.len());
+        match b[pos..lim].iter().position(|c| *c == b'\n') {
+            Some(k) => pos += k + 1,
+            None if lim - pos == CHUNK => pos = lim,
+            None => break,
+        }
+        end = pos;
+    }
+    end
 }
 
 // jq reads with fgets into 4096 bytes: through a newline or 4095 bytes. A --stream-errors parse
@@ -63,7 +97,16 @@ pub struct Inputs {
     acc: Vec<Value>,
     pub failures: u32,
     eof: bool,
+    // Block mode feeds the parser 64 KiB at a time, cut where jq's fgets chunks end, and works out
+    // line numbers when asked. --stream-errors needs real chunks, since an error drops the rest of one.
+    block: bool,
+    pending: Vec<u8>,
+    new_file: bool,
+    /// Where each file starts in the fed data: offset, newlines before it, and name.
+    files_at: Vec<(u64, u64, String)>,
 }
+
+const BLOCK: usize = 1 << 16;
 
 impl Inputs {
     pub fn new(files: Vec<String>, raw: bool, slurp: bool, stream: bool, seq: bool, stream_errors: bool, strict: bool) -> Inputs {
@@ -71,7 +114,114 @@ impl Inputs {
         if let Some(p) = parser.as_mut() {
             p.strict = strict;
         }
-        Inputs { files, next_file: 0, cur: None, filename: None, line: 0, parser, raw, slurp, slurped: false, acc: Vec::new(), failures: 0, eof: false }
+        let block = !raw && !stream_errors;
+        Inputs {
+            files,
+            next_file: 0,
+            cur: None,
+            filename: None,
+            line: 0,
+            parser,
+            raw,
+            slurp,
+            slurped: false,
+            acc: Vec::new(),
+            failures: 0,
+            eof: false,
+            block,
+            pending: Vec::new(),
+            new_file: false,
+            files_at: Vec::new(),
+        }
+    }
+
+    fn open_next(&mut self) -> bool {
+        while self.cur.is_none() {
+            if self.next_file >= self.files.len() {
+                return false;
+            }
+            let f = self.files[self.next_file].clone();
+            self.next_file += 1;
+            self.line = 0;
+            self.new_file = true;
+            if f == "-" {
+                self.cur = Some(Reader::Stdin(BufReader::with_capacity(BLOCK, std::io::stdin())));
+                self.filename = Some("<stdin>".to_string());
+            } else {
+                self.filename = Some(f.clone());
+                match File::open(&f) {
+                    Ok(file) => self.cur = Some(Reader::File(BufReader::with_capacity(BLOCK, file))),
+                    Err(e) => {
+                        eprintln!("jq: error: Could not open {}: {}", f, os_error_text(&e));
+                        self.failures += 1;
+                    }
+                }
+            }
+        }
+        true
+    }
+
+    /// The next run of whole fgets chunks from the current file, or `None` at the end of all input.
+    fn read_block(&mut self) -> Option<Vec<u8>> {
+        loop {
+            if self.cur.is_none() && !self.open_next() {
+                return None;
+            }
+            let r = match self.cur.as_mut() {
+                Some(r) => r.read_block(&mut self.pending),
+                None => continue,
+            };
+            match r {
+                Ok(0) => {
+                    // End of file ends a chunk; the next file starts a new one.
+                    self.cur = None;
+                    if !self.pending.is_empty() {
+                        return Some(std::mem::take(&mut self.pending));
+                    }
+                }
+                Ok(_) => {
+                    let end = chunk_boundary(&self.pending);
+                    if end > 0 {
+                        let rest = self.pending.split_off(end);
+                        return Some(std::mem::replace(&mut self.pending, rest));
+                    }
+                }
+                Err(e) => {
+                    eprintln!("jq: error: {}", os_error_text(&e));
+                    self.failures += 1;
+                    self.cur = None;
+                    if !self.pending.is_empty() {
+                        return Some(std::mem::take(&mut self.pending));
+                    }
+                }
+            }
+        }
+    }
+
+    // The file holding the last byte parsed, with its start and newline count.
+    fn current_file(&self) -> Option<&(u64, u64, String)> {
+        let p = self.parser.as_ref()?;
+        let at = p.consumed().saturating_sub(1);
+        self.files_at.iter().rev().find(|f| f.0 <= at)
+    }
+
+    fn line_now(&self) -> u64 {
+        if !self.block {
+            return self.line;
+        }
+        match (self.parser.as_ref(), self.current_file()) {
+            (Some(p), Some(f)) => p.chunk_line(f.0, f.1),
+            _ => 0,
+        }
+    }
+
+    fn filename_now(&self) -> Option<&str> {
+        if self.block {
+            if let Some(f) = self.current_file() {
+                return Some(&f.2);
+            }
+        }
+        self.filename.as_deref()
     }
 
     /// Reads the next line, opening files in turn. `None` at the end of all input.
@@ -169,9 +319,15 @@ impl Inputs {
             if self.eof {
                 break;
             }
-            match self.read_more() {
+            let more = if self.block { self.read_block() } else { self.read_more() };
+            match more {
                 Some(b) => {
                     if let Some(p) = self.parser.as_mut() {
+                        if self.new_file {
+                            self.new_file = false;
+                            let (at, nl) = p.fed();
+                            self.files_at.push((at, nl, self.filename.clone().unwrap_or_default()));
+                        }
                         p.feed(&b, false);
                     }
                 }
@@ -198,19 +354,19 @@ impl InputSource for Inputs {
     }
 
     fn filename(&self) -> Value {
-        match &self.filename {
+        match self.filename_now() {
             Some(f) => Value::str(f),
             None => Value::Null,
         }
     }
 
     fn line(&self) -> Value {
-        Value::Num(self.line as f64)
+        Value::Num(self.line_now() as f64)
     }
 
     fn position(&self) -> String {
-        match &self.filename {
-            Some(f) => format!("{}:{}", f, self.line),
+        match self.filename_now() {
+            Some(f) => format!("{}:{}", f, self.line_now()),
             None => "<unknown>".to_string(),
         }
     }

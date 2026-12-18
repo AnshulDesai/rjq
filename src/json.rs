@@ -1,7 +1,10 @@
 //! JSON reading and writing, following jq's jv_parse.c and jv_print.c.
 
+mod fast;
+
 use crate::num;
 use crate::value::{Map, Value};
+use fast::{Fast, KeyCache};
 use std::rc::Rc;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -56,6 +59,13 @@ pub struct Parser {
     pos: usize,
     eof: bool,
     dead: bool,
+    /// Where the fast path stopped in a value cut off by the end of the buffer.
+    resume: Option<fast::Resume>,
+    keys: KeyCache,
+    /// Absolute offset of buf[0], and the newlines and last line start before it.
+    base: u64,
+    base_nl: u64,
+    base_line_start: u64,
 }
 
 const BOM: [u8; 3] = [0xEF, 0xBB, 0xBF];
@@ -84,12 +94,23 @@ impl Parser {
             pos: 0,
             eof: false,
             dead: false,
+            resume: None,
+            keys: KeyCache::new(),
+            base: 0,
+            base_nl: 0,
+            base_line_start: 0,
         }
     }
 
     /// Adds input. `last` marks the end of all input.
     pub fn feed(&mut self, data: &[u8], last: bool) {
         if self.pos > 0 {
+            let gone = &self.buf[..self.pos];
+            self.base_nl += gone.iter().filter(|c| **c == b'\n').count() as u64;
+            if let Some(i) = gone.iter().rposition(|c| *c == b'\n') {
+                self.base_line_start = self.base + i as u64 + 1;
+            }
+            self.base += self.pos as u64;
             self.buf.drain(0..self.pos);
             self.pos = 0;
         }
@@ -153,6 +174,13 @@ impl Parser {
         if self.streaming {
             if let Some(v) = self.stream_done() {
                 return Some(Parsed::Value(v));
+            }
+        }
+        if !self.streaming && !self.seq && self.st == State::Normal && self.stack.is_empty() && self.token.is_empty() && self.next.is_none() {
+            match self.fast() {
+                Fast::Done(v) => return Some(Parsed::Value(v)),
+                Fast::NeedMore => return None,
+                Fast::Fallback => {}
             }
         }
         let mut ch = 0u8;

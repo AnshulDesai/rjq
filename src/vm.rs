@@ -188,8 +188,10 @@ impl Vm {
     /// Starts the program on a new input.
     pub fn start(&mut self, input: Value) {
         self.cps.clear();
-        let frame = self.st.frame.clone();
-        let root = frame_at(&frame, 1000);
+        let mut root = self.st.frame.clone();
+        while let Some(p) = root.parent.clone() {
+            root = p;
+        }
         self.st = State { func: self.prog.main, pc: 0, stack: None, frame: root, calls: None, track: None, subexp: 0, saved: None };
         push(&mut self.st.stack, input);
         self.done = false;
