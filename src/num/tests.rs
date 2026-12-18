@@ -172,7 +172,7 @@ fn short_tokens_print_as_doubles() {
             Some(Token::Kept(n)) => {
                 assert_eq!(n.value, s.parse::<f64>().unwrap_or(0.0), "{}", s);
                 let lit = n.literal.as_ref().map(|l| l.to_string()).unwrap_or_default();
-                assert!(n.value == 0.0 || format_f64(n.value) != lit, "{}", s);
+                assert!(format_f64(n.value) != lit, "{}", s);
             }
             None => panic!("{}", s),
         }

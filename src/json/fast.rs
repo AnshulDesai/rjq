@@ -12,9 +12,17 @@ pub enum Fast {
     Fallback,
 }
 
+// Open containers keep their members in `Scratch` from these offsets, so each is allocated once at its exact size.
 enum Frame {
-    Arr(Vec<Value>),
-    Obj(Map, Option<Rc<String>>),
+    Arr(usize),
+    Obj(usize, Option<Rc<String>>),
+}
+
+/// Members of the containers the fast path has open, innermost last.
+#[derive(Default)]
+pub struct Scratch {
+    vals: Vec<Value>,
+    ents: Vec<(Rc<String>, Value)>,
 }
 
 #[derive(Clone, Copy)]
@@ -89,6 +97,21 @@ fn is_literal_byte(c: u8) -> bool {
 
 impl Parser {
     pub(super) fn fast(&mut self) -> Fast {
+        let mut sc = std::mem::take(&mut self.scratch);
+        if self.resume.is_none() {
+            sc.vals.clear();
+            sc.ents.clear();
+        }
+        let r = self.fast_in(&mut sc);
+        if matches!(r, Fast::Fallback) {
+            sc.vals.clear();
+            sc.ents.clear();
+        }
+        self.scratch = sc;
+        r
+    }
+
+    fn fast_in(&mut self, sc: &mut Scratch) -> Fast {
         let (mut stack, mut phase, mut i, mut top) = match self.resume.take() {
             Some(r) => (r.stack, r.phase, self.pos + r.at, r.top),
             None => {
@@ -112,7 +135,7 @@ impl Parser {
                             b'"' => match self.fast_string(i) {
                                 Some((v, end)) => {
                                     i = end;
-                                    top = attach(&mut stack, v);
+                                    top = attach(&mut stack, sc, v);
                                     phase = Phase::After;
                                     None
                                 }
@@ -120,13 +143,13 @@ impl Parser {
                             },
                             b'[' | b'{' if stack.len() >= MAX_DEPTH => Some(Stop::Fallback),
                             b'[' => {
-                                stack.push(Frame::Arr(Vec::new()));
+                                stack.push(Frame::Arr(sc.vals.len()));
                                 i += 1;
                                 phase = Phase::ArrStart;
                                 None
                             }
                             b'{' => {
-                                stack.push(Frame::Obj(Map::new(), None));
+                                stack.push(Frame::Obj(sc.ents.len(), None));
                                 i += 1;
                                 phase = Phase::ObjStart;
                                 None
@@ -149,7 +172,7 @@ impl Parser {
                                             if at_top && i < len {
                                                 i += 1;
                                             }
-                                            top = attach(&mut stack, v);
+                                            top = attach(&mut stack, sc, v);
                                             phase = Phase::After;
                                             None
                                         }
@@ -167,7 +190,7 @@ impl Parser {
                     } else if self.buf[i] == b']' {
                         i += 1;
                         stack.pop();
-                        top = attach(&mut stack, Value::arr(Vec::new()));
+                        top = attach(&mut stack, sc, Value::arr(Vec::new()));
                         phase = Phase::After;
                         None
                     } else {
@@ -182,7 +205,7 @@ impl Parser {
                     } else if self.buf[i] == b'}' {
                         i += 1;
                         stack.pop();
-                        top = attach(&mut stack, Value::obj(Map::new()));
+                        top = attach(&mut stack, sc, Value::obj(Map::new()));
                         phase = Phase::After;
                         None
                     } else {
@@ -225,11 +248,17 @@ impl Parser {
                             (true, b']') | (false, b'}') => {
                                 i += 1;
                                 let v = match stack.pop() {
-                                    Some(Frame::Arr(a)) => Value::arr(a),
-                                    Some(Frame::Obj(m, _)) => Value::obj(m),
+                                    Some(Frame::Arr(start)) => Value::arr(take_from(&mut sc.vals, start, stack.is_empty())),
+                                    Some(Frame::Obj(start, _)) => {
+                                        let mut m = Map::with_capacity(sc.ents.len() - start);
+                                        for (k, v) in sc.ents.drain(start..) {
+                                            m.insert(k, v);
+                                        }
+                                        Value::obj(m)
+                                    }
                                     None => Value::Null,
                                 };
-                                top = attach(&mut stack, v);
+                                top = attach(&mut stack, sc, v);
                                 None
                             }
                             _ => Some(Stop::Fallback),
@@ -414,18 +443,27 @@ impl Parser {
 }
 
 // Adds a finished value to the open container, or returns it when it is the whole value.
-fn attach(stack: &mut Vec<Frame>, v: Value) -> Option<Value> {
+fn attach(stack: &mut Vec<Frame>, sc: &mut Scratch, v: Value) -> Option<Value> {
     match stack.last_mut() {
-        Some(Frame::Arr(a)) => {
-            a.push(v);
+        Some(Frame::Arr(_)) => {
+            sc.vals.push(v);
             None
         }
-        Some(Frame::Obj(m, key)) => {
+        Some(Frame::Obj(_, key)) => {
             if let Some(k) = key.take() {
-                m.insert(k, v);
+                sc.ents.push((k, v));
             }
             None
         }
         None => Some(v),
+    }
+}
+
+// The members from `start` on; the outermost array takes the buffer itself rather than a copy.
+fn take_from(vals: &mut Vec<Value>, start: usize, outermost: bool) -> Vec<Value> {
+    if outermost {
+        std::mem::take(vals)
+    } else {
+        vals.split_off(start)
     }
 }

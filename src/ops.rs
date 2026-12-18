@@ -393,86 +393,176 @@ pub fn keys(v: &Value, sorted: bool) -> R {
 }
 
 pub fn sort_values(v: &mut Vec<Value>) {
-    let items = std::mem::take(v);
-    *v = msort(items, &|a: &Value, b: &Value| compare(a, b));
+    let order = sorted_order(&SortKeys::new(v));
+    let mut out = Vec::with_capacity(v.len());
+    for i in order {
+        out.push(std::mem::replace(&mut v[i], Value::Null));
+    }
+    *v = out;
+}
+
+/// Sort keys in the cheapest form that compares the same: one-element arrays unwrapped, then all
+/// strings or all plain doubles when they are.
+enum SortKeys<'a> {
+    Strs(Vec<&'a [u8]>),
+    Nums(Vec<f64>),
+    Any(Vec<&'a Value>),
+}
+
+impl<'a> SortKeys<'a> {
+    fn new(keys: &'a [Value]) -> SortKeys<'a> {
+        let mut single = true;
+        for k in keys {
+            if !matches!(k, Value::Arr(a) if a.len() == 1) {
+                single = false;
+                break;
+            }
+        }
+        let mut inner: Vec<&Value> = Vec::with_capacity(keys.len());
+        let (mut strs, mut nums) = (true, true);
+        for k in keys {
+            let k = match k {
+                Value::Arr(a) if single => &a[0],
+                _ => k,
+            };
+            strs &= matches!(k, Value::Str(_));
+            nums &= matches!(k, Value::Num(_) | Value::Short(..));
+            inner.push(k);
+        }
+        if strs {
+            let mut v = Vec::with_capacity(inner.len());
+            for k in &inner {
+                v.push(k.as_str().unwrap_or("").as_bytes());
+            }
+            SortKeys::Strs(v)
+        } else if nums {
+            let mut v = Vec::with_capacity(inner.len());
+            for k in &inner {
+                v.push(k.as_f64().unwrap_or(0.0));
+            }
+            SortKeys::Nums(v)
+        } else {
+            SortKeys::Any(inner)
+        }
+    }
+
+    fn len(&self) -> usize {
+        match self {
+            SortKeys::Strs(v) => v.len(),
+            SortKeys::Nums(v) => v.len(),
+            SortKeys::Any(v) => v.len(),
+        }
+    }
+
+    fn cmp(&self, i: usize, j: usize) -> Ordering {
+        match self {
+            SortKeys::Strs(v) => v[i].cmp(v[j]),
+            SortKeys::Nums(v) => crate::value::compare_f64(v[i], v[j]),
+            SortKeys::Any(v) => compare(v[i], v[j]),
+        }
+    }
 }
 
 // glibc 2.34's qsort (msort): top-down merge, left first unless it compares greater. NaN makes jq's
 // order inconsistent, so only this exact merge gives jq's results.
-fn msort<T>(v: Vec<T>, cmp: &dyn Fn(&T, &T) -> Ordering) -> Vec<T> {
-    if v.len() <= 1 {
-        return v;
+fn sorted_order(keys: &SortKeys) -> Vec<usize> {
+    let n = keys.len();
+    let mut order: Vec<usize> = Vec::with_capacity(n);
+    for i in 0..n {
+        order.push(i);
     }
-    let mut left = v;
-    let right = left.split_off(left.len() / 2);
-    let left = msort(left, cmp);
-    let right = msort(right, cmp);
-    let mut out = Vec::with_capacity(left.len() + right.len());
-    let mut l = left.into_iter().peekable();
-    let mut r = right.into_iter().peekable();
-    loop {
-        let take_left = match (l.peek(), r.peek()) {
-            (Some(a), Some(b)) => cmp(a, b) != Ordering::Greater,
-            (Some(_), None) => true,
-            (None, Some(_)) => false,
-            (None, None) => break,
-        };
-        if take_left {
-            out.extend(l.next());
+    let mut tmp = vec![0usize; n];
+    msort(&mut order, &mut tmp, keys);
+    order
+}
+
+fn msort(v: &mut [usize], tmp: &mut [usize], keys: &SortKeys) {
+    let n = v.len();
+    if n <= 1 {
+        return;
+    }
+    let n1 = n / 2;
+    {
+        let (l, r) = v.split_at_mut(n1);
+        let (tl, tr) = tmp.split_at_mut(n1);
+        msort(l, tl, keys);
+        msort(r, tr, keys);
+    }
+    let (mut i, mut j, mut k) = (0, n1, 0);
+    while i < n1 && j < n {
+        if keys.cmp(v[i], v[j]) != Ordering::Greater {
+            tmp[k] = v[i];
+            i += 1;
         } else {
-            out.extend(r.next());
+            tmp[k] = v[j];
+            j += 1;
         }
+        k += 1;
+    }
+    while i < n1 {
+        tmp[k] = v[i];
+        i += 1;
+        k += 1;
+    }
+    while j < n {
+        tmp[k] = v[j];
+        j += 1;
+        k += 1;
+    }
+    v.copy_from_slice(&tmp[..n]);
+}
+
+/// Stable sort of items by their keys, as jq's sort_items.
+pub fn sort_by_keys(items: &[Value], keys: &[Value]) -> Vec<Value> {
+    let n = items.len().min(keys.len());
+    let order = sorted_order(&SortKeys::new(&keys[..n]));
+    let mut out = Vec::with_capacity(n);
+    for i in order {
+        out.push(items[i].clone());
     }
     out
 }
 
-/// Stable sort of items by their keys, as jq's sort_items.
-pub fn sort_by_keys(items: &[Value], keys: &[Value]) -> Vec<(Value, Value)> {
-    let mut pairs: Vec<(Value, Value)> = Vec::with_capacity(items.len());
-    let mut i = 0;
-    while i < items.len() && i < keys.len() {
-        pairs.push((items[i].clone(), keys[i].clone()));
-        i += 1;
-    }
-    msort(pairs, &|a: &(Value, Value), b: &(Value, Value)| compare(&a.1, &b.1))
-}
-
 pub fn group(items: &[Value], keys: &[Value]) -> Value {
-    let pairs = sort_by_keys(items, keys);
+    let n = items.len().min(keys.len());
+    let sk = SortKeys::new(&keys[..n]);
+    let order = sorted_order(&sk);
     let mut out = Vec::new();
     let mut cur: Vec<Value> = Vec::new();
-    let mut cur_key: Option<Value> = None;
-    for (item, key) in pairs {
-        let same = match &cur_key {
-            Some(k) => equal(k, &key),
+    let mut first: Option<usize> = None;
+    for i in order {
+        let same = match first {
+            Some(f) => sk.cmp(f, i) == Ordering::Equal,
             None => false,
         };
-        if !same && cur_key.is_some() {
+        if !same && first.is_some() {
             out.push(Value::arr(std::mem::take(&mut cur)));
         }
         if !same {
-            cur_key = Some(key);
+            first = Some(i);
         }
-        cur.push(item);
+        cur.push(items[i].clone());
     }
-    if cur_key.is_some() {
+    if first.is_some() {
         out.push(Value::arr(cur));
     }
     Value::arr(out)
 }
 
 pub fn unique(items: &[Value], keys: &[Value]) -> Value {
-    let pairs = sort_by_keys(items, keys);
+    let n = items.len().min(keys.len());
+    let sk = SortKeys::new(&keys[..n]);
+    let order = sorted_order(&sk);
     let mut out = Vec::new();
-    let mut cur_key: Option<Value> = None;
-    for (item, key) in pairs {
-        let same = match &cur_key {
-            Some(k) => equal(k, &key),
+    let mut first: Option<usize> = None;
+    for i in order {
+        let same = match first {
+            Some(f) => sk.cmp(f, i) == Ordering::Equal,
             None => false,
         };
         if !same {
-            cur_key = Some(key);
-            out.push(item);
+            first = Some(i);
+            out.push(items[i].clone());
         }
     }
     Value::arr(out)

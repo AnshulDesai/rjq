@@ -123,6 +123,9 @@ fn simple_number(t: &[u8]) -> Option<Token> {
     }
     if sig == 0 {
         let value = if neg { -0.0 } else { 0.0 };
+        if frac_len == 0 {
+            return Some(Token::Short(value));
+        }
         return Some(Token::Kept(Number { value, literal: Some(LitText::new(std::str::from_utf8(t).ok()?)) }));
     }
     // Exact operands, so the one division rounds correctly.

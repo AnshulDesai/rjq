@@ -36,6 +36,10 @@ impl Map {
         Map { entries: Vec::new(), index: None }
     }
 
+    pub fn with_capacity(n: usize) -> Map {
+        Map { entries: Vec::with_capacity(n), index: None }
+    }
+
     pub fn len(&self) -> usize {
         self.entries.len()
     }
@@ -154,9 +158,14 @@ impl Value {
         Value::Num(x)
     }
 
-    /// A fresh parsed literal that prints as `format_f64(x)`; never zero, so negation stays exact.
+    /// A fresh parsed literal that prints as `format_f64(x)`.
     pub fn short(x: f64) -> Value {
         Value::Short(SHORT_IDS.fetch_add(1, AtomicOrdering::Relaxed), x)
+    }
+
+    /// Unary minus on a `Short`: jq negates literal zeros to plain `0`.
+    pub fn short_negated(x: f64) -> Value {
+        Value::short(if x == 0.0 { 0.0 } else { -x })
     }
 
     pub fn is_truthy(&self) -> bool {
@@ -280,21 +289,23 @@ fn compare_numbers(a: &Value, b: &Value) -> Ordering {
         (Value::Lit(x), Value::Lit(y)) => num::compare(x, y),
         (Value::Lit(x), Value::Short(_, y)) => num::compare(x, &num::short_number(*y)),
         (Value::Short(_, x), Value::Lit(y)) => num::compare(&num::short_number(*x), y),
-        _ => {
-            let (x, y) = (a.as_f64().unwrap_or(0.0), b.as_f64().unwrap_or(0.0));
-            // jq orders NaN below every number, itself included.
-            if x.is_nan() {
-                Ordering::Less
-            } else if y.is_nan() {
-                Ordering::Greater
-            } else if x < y {
-                Ordering::Less
-            } else if x > y {
-                Ordering::Greater
-            } else {
-                Ordering::Equal
-            }
-        }
+        _ => compare_f64(a.as_f64().unwrap_or(0.0), b.as_f64().unwrap_or(0.0)),
+    }
+}
+
+/// jq's order on numbers without kept literals.
+pub fn compare_f64(x: f64, y: f64) -> Ordering {
+    // jq orders NaN below every number, itself included.
+    if x.is_nan() {
+        Ordering::Less
+    } else if y.is_nan() {
+        Ordering::Greater
+    } else if x < y {
+        Ordering::Less
+    } else if x > y {
+        Ordering::Greater
+    } else {
+        Ordering::Equal
     }
 }
 

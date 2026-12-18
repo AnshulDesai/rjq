@@ -587,7 +587,7 @@ fn negate(v: Value) -> R {
     match v {
         Value::Num(x) => Ok(Value::Num(-x)),
         Value::Lit(n) => Ok(json::number_value(num::negate(&n))),
-        Value::Short(_, x) => Ok(Value::short(-x)),
+        Value::Short(_, x) => Ok(Value::short_negated(x)),
         other => Err(type_error(&other, "cannot be negated")),
     }
 }
@@ -1483,7 +1483,7 @@ pub fn call(id: usize, ctx: &mut Ctx, input: Value, args: Vec<Value>) -> R {
         },
         N::SortByImpl => {
             let (a, k) = sort_args(&input, &a0())?;
-            Ok(Value::arr(ops::sort_by_keys(&a, &k).into_iter().map(|p| p.0).collect()))
+            Ok(Value::arr(ops::sort_by_keys(&a, &k)))
         }
         N::GroupByImpl => {
             let (a, k) = sort_args(&input, &a0())?;

@@ -63,6 +63,7 @@ pub struct Parser {
     /// Where the fast path stopped in a value cut off by the end of the buffer.
     resume: Option<fast::Resume>,
     keys: KeyCache,
+    scratch: fast::Scratch,
     /// Absolute offset of buf[0], and the newlines and last line start before it.
     base: u64,
     base_nl: u64,
@@ -101,6 +102,7 @@ impl Parser {
             dead: false,
             resume: None,
             keys,
+            scratch: fast::Scratch::default(),
             base: 0,
             base_nl: 0,
             base_line_start: 0,
