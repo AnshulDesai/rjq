@@ -51,6 +51,7 @@ pub struct Ctx {
     locale: Option<Rc<time::Locale>>,
     /// Recently compiled regexes by pattern and flags; jq compiles one on every call.
     regexes: Vec<(Rc<String>, String, Rc<regex::Regex>)>,
+    keys: json::KeyCache,
 }
 
 impl Ctx {
@@ -66,6 +67,7 @@ impl Ctx {
             debug_style: json::Style::compact(),
             locale: None,
             regexes: Vec::new(),
+            keys: json::KeyCache::new(),
         }
     }
 
@@ -668,7 +670,7 @@ fn count_chars(b: &[u8]) -> usize {
     n
 }
 
-fn length(v: &Value) -> R {
+pub fn length(v: &Value) -> R {
     match v {
         Value::Arr(a) => Ok(Value::Num(a.len() as f64)),
         Value::Obj(m) => Ok(Value::Num(m.len() as f64)),
@@ -1403,7 +1405,7 @@ pub fn call(id: usize, ctx: &mut Ctx, input: Value, args: Vec<Value>) -> R {
         N::Negate => negate(input),
         N::ToJson => Ok(Value::string(json::to_json(&input))),
         N::FromJson => match &input {
-            Value::Str(s) => json::parse_one(s).map_err(|e| Raise::Error(Value::string(e))),
+            Value::Str(s) => json::parse_one_keys(s, &mut ctx.keys).map_err(|e| Raise::Error(Value::string(e))),
             _ => Err(type_error(&input, "only strings can be parsed")),
         },
         N::ToNumber => match &input {

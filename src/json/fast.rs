@@ -54,8 +54,13 @@ impl KeyCache {
         KeyCache { slots: vec![None; 512] }
     }
 
+    /// A cache that holds nothing until swapped for a real one.
+    pub fn empty() -> KeyCache {
+        KeyCache { slots: Vec::new() }
+    }
+
     fn get(&mut self, b: &[u8]) -> Option<Rc<String>> {
-        if b.len() > 32 {
+        if b.len() > 32 || self.slots.is_empty() {
             return None;
         }
         let mut h: u32 = 2166136261;

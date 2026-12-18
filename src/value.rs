@@ -101,6 +101,11 @@ impl Map {
         &self.entries
     }
 
+    /// The value of entry `i`, in insertion order.
+    pub fn value_at_mut(&mut self, i: usize) -> &mut Value {
+        &mut self.entries[i].1
+    }
+
     pub fn get_mut(&mut self, key: &str) -> Option<&mut Value> {
         match self.position(key) {
             Some(i) => Some(&mut self.entries[i].1),

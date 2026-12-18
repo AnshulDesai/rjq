@@ -4,7 +4,8 @@ mod fast;
 
 use crate::num;
 use crate::value::{Map, Value};
-use fast::{Fast, KeyCache};
+pub use fast::KeyCache;
+use fast::Fast;
 use std::rc::Rc;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -804,7 +805,13 @@ fn replace_bad(b: &[u8]) -> String {
 
 /// Parses exactly one JSON value, as jq's `fromjson` and `--argjson` do.
 pub fn parse_one(text: &str) -> Result<Value, String> {
+    parse_one_keys(text, &mut KeyCache::empty())
+}
+
+/// `parse_one` with a key cache kept across calls, so `fromjson` shares repeated keys.
+pub fn parse_one_keys(text: &str, keys: &mut KeyCache) -> Result<Value, String> {
     let mut p = Parser::new(false, false, false);
+    std::mem::swap(&mut p.keys, keys);
     p.feed(text.as_bytes(), true);
     let first = p.next();
     let r = match first {
@@ -816,6 +823,7 @@ pub fn parse_one(text: &str) -> Result<Value, String> {
         Some(Parsed::Error(e)) => Err(err_text(e)),
         None => Err("Expected JSON value".to_string()),
     };
+    std::mem::swap(&mut p.keys, keys);
     match r {
         Ok(v) => Ok(v),
         Err(m) => Err(format!("{} (while parsing '{}')", m, text)),

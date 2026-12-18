@@ -2,7 +2,7 @@
 //! heap-allocated, so no jq program can overflow the native stack.
 
 use crate::builtins::{self, Ctx, Raise};
-use crate::compile::{Arg, Insn, Program};
+use crate::compile::{Arg, Insn, Program, MOD_SLOTS};
 use crate::json;
 use crate::ops;
 use crate::value::{equal, Map, Value};
@@ -155,6 +155,131 @@ fn path_to_value(p: &PathList) -> Value {
     }
     keys.reverse();
     Value::arr(keys)
+}
+
+const M_IDX: usize = 1;
+const M_DELS: usize = 2;
+const M_DEPTH: usize = 3;
+const M_ODD: usize = 4;
+const M_TAKEN: usize = 5;
+const M_LABEL: usize = 6;
+const M_KEYS: usize = 7;
+
+fn iterate_error(c: &Value) -> Value {
+    Value::string(format!("Cannot iterate over {} ({})", c.type_name(), json::to_json_trunc(c, 15)))
+}
+
+/// `getpath(p)`, moving a one-key value out of the root so the update can change it in place.
+fn take_at(root: Value, p: &Value) -> Result<(Value, Value), Value> {
+    if let Value::Arr(keys) = p {
+        if keys.len() == 1 {
+            let mut root = root;
+            if let Some(v) = take_key(&mut root, &keys[0]) {
+                return Ok((root, v));
+            }
+            let v = ops::getpath(&root, p)?;
+            return Ok((root, v));
+        }
+    }
+    let v = ops::getpath(&root, p)?;
+    Ok((root, v))
+}
+
+fn take_key(root: &mut Value, k: &Value) -> Option<Value> {
+    match (root, k) {
+        (Value::Obj(m), Value::Str(key)) => {
+            if !m.contains_key(key) {
+                return None;
+            }
+            Rc::make_mut(m).get_mut(key).map(|v| std::mem::replace(v, Value::Null))
+        }
+        (Value::Arr(a), Value::Num(x)) => {
+            let n = a.len() as f64;
+            let i = if *x < 0.0 { *x + n } else { *x };
+            if i < 0.0 || i >= n {
+                return None;
+            }
+            Some(std::mem::replace(&mut Rc::make_mut(a)[i as usize], Value::Null))
+        }
+        _ => None,
+    }
+}
+
+fn take_elem(c: &mut Value, idx: usize) -> Option<Value> {
+    match c {
+        Value::Arr(a) if idx < a.len() => Some(std::mem::replace(&mut Rc::make_mut(a)[idx], Value::Null)),
+        Value::Obj(m) if idx < m.len() => Some(std::mem::replace(Rc::make_mut(m).value_at_mut(idx), Value::Null)),
+        _ => None,
+    }
+}
+
+fn put_elem(c: &mut Value, idx: usize, v: Value) {
+    match c {
+        Value::Arr(a) => Rc::make_mut(a)[idx] = v,
+        Value::Obj(m) => *Rc::make_mut(m).value_at_mut(idx) = v,
+        _ => {}
+    }
+}
+
+fn clear_slots(vars: &mut Vec<Value>, slot: usize, root: Value, idx: Value) {
+    let mut i = 0;
+    while i < MOD_SLOTS {
+        vars[slot + i] = Value::Null;
+        i += 1;
+    }
+    vars[slot] = root;
+    vars[slot + M_IDX] = idx;
+}
+
+fn each_key_at(vars: &Vec<Value>, slot: usize) -> Option<Value> {
+    let idx = vars[slot + M_IDX].as_f64().unwrap_or(0.0) as usize;
+    match (&vars[slot + M_KEYS], &vars[slot]) {
+        (Value::Arr(ks), _) => ks.get(idx).cloned(),
+        (_, Value::Arr(a)) if idx < a.len() => Some(Value::Num(idx as f64)),
+        (_, Value::Obj(m)) if idx < m.len() => Some(Value::Str(m.entries()[idx].0.clone())),
+        _ => None,
+    }
+}
+
+/// The current path: `p`, or `[key]` for `.[]`.
+fn path_of(vars: &Vec<Value>, slot: usize, p: &Value) -> Value {
+    match p {
+        Value::Null => Value::arr(vec![each_key_at(vars, slot).unwrap_or(Value::Null)]),
+        _ => p.clone(),
+    }
+}
+
+fn prepend(k: f64, p: &Value) -> Value {
+    let mut keys = vec![Value::Num(k)];
+    if let Value::Arr(a) = p {
+        keys.extend(a.iter().cloned());
+    }
+    Value::arr(keys)
+}
+
+/// Leaves the normal state: keeps the keys `.[]` still has to visit, drops the rest.
+fn go_odd(vars: &mut Vec<Value>, slot: usize) {
+    if matches!(vars[slot + M_IDX], Value::Num(_)) && matches!(vars[slot + M_KEYS], Value::Null) {
+        let mut keys = Vec::new();
+        match &vars[slot] {
+            Value::Arr(a) => {
+                let mut i = 0;
+                while i < a.len() {
+                    keys.push(Value::Num(i as f64));
+                    i += 1;
+                }
+            }
+            Value::Obj(m) => {
+                for (k, _) in m.entries() {
+                    keys.push(Value::Str(k.clone()));
+                }
+            }
+            _ => {}
+        }
+        vars[slot + M_KEYS] = Value::arr(keys);
+    }
+    vars[slot] = Value::Null;
+    vars[slot + M_DELS] = Value::Null;
 }
 
 fn frame_at(f: &Rc<Frame>, level: usize) -> Rc<Frame> {
@@ -362,11 +487,7 @@ impl Vm {
                             if *opt {
                                 backtracking = true;
                             } else {
-                                raising = Some(Value::string(format!(
-                                    "Cannot iterate over {} ({})",
-                                    c.type_name(),
-                                    json::to_json_trunc(&c, 15)
-                                )));
+                                raising = Some(iterate_error(&c));
                             }
                         }
                     }
@@ -569,8 +690,197 @@ impl Vm {
                     return Some(Step::Out(v));
                 }
                 Insn::Empty => backtracking = true,
+                Insn::ModGet(p, slot, none) => {
+                    let root = pop(&mut self.st.stack);
+                    clear_slots(&mut self.st.frame.vars.borrow_mut(), *slot, root, Value::Null);
+                    match self.mod_begin(*slot, p, *none) {
+                        Ok(v) => push(&mut self.st.stack, v),
+                        Err(e) => raising = Some(e),
+                    }
+                }
+                Insn::EachModStart(slot) => {
+                    let c = pop(&mut self.st.stack);
+                    if !matches!(c, Value::Arr(_) | Value::Obj(_)) {
+                        raising = Some(iterate_error(&c));
+                        continue;
+                    }
+                    clear_slots(&mut self.st.frame.vars.borrow_mut(), *slot, c, Value::Num(0.0));
+                }
+                Insn::EachModNext(slot, done, none) => match self.each_key(*slot) {
+                    Some(_) => match self.mod_begin(*slot, &Value::Null, *none) {
+                        Ok(v) => push(&mut self.st.stack, v),
+                        Err(e) => raising = Some(e),
+                    },
+                    None => self.st.pc = *done,
+                },
+                Insn::ModPut(p, slot, next) => {
+                    let v = pop(&mut self.st.stack);
+                    match self.mod_put(*slot, p, v) {
+                        Ok(true) => {}
+                        Ok(false) => self.mod_next(*slot, *next),
+                        Err(e) => raising = Some(e),
+                    }
+                }
+                Insn::ModDel(p, slot, next) => match self.mod_del(*slot, p) {
+                    Ok(()) => self.mod_next(*slot, *next),
+                    Err(e) => raising = Some(e),
+                },
+                Insn::ModEnd(slot) => match self.mod_end(*slot) {
+                    Ok(v) => push(&mut self.st.stack, v),
+                    Err(e) => raising = Some(e),
+                },
             }
         }
+    }
+
+    // A fast `|=` runs builtin.jq's `_modify` as a state machine; its `[root, dels]` lives in two
+    // slots, or as a real value in M_ODD once a `?//` in `f` catches the label break (jq quirk).
+
+    /// Starts one path: jq's `label $out` and `$dot[0] | getpath($p)`. `p` is null for `.[]`.
+    fn mod_begin(&mut self, slot: usize, p: &Value, none: usize) -> Result<Value, Value> {
+        let v = {
+            let mut vars = self.st.frame.vars.borrow_mut();
+            let v = if !matches!(vars[slot + M_ODD], Value::Null) {
+                let first = ops::get(&vars[slot + M_ODD], &Value::Num(0.0))?;
+                ops::getpath(&first, &path_of(&vars, slot, p))?
+            } else if matches!(p, Value::Null) {
+                let idx = vars[slot + M_IDX].as_f64().unwrap_or(0.0) as usize;
+                take_elem(&mut vars[slot], idx).unwrap_or(Value::Null)
+            } else {
+                let root = std::mem::replace(&mut vars[slot], Value::Null);
+                let (root, v) = take_at(root, p)?;
+                vars[slot] = root;
+                v
+            };
+            vars[slot + M_TAKEN] = Value::False;
+            vars[slot + M_LABEL] = Value::Num(self.labels);
+            vars[slot + M_DEPTH] = Value::Num(self.cps.len() as f64);
+            v
+        };
+        self.labels += 1.0;
+        self.save(Kind::Fork, none);
+        Ok(v)
+    }
+
+    /// The key of the next `.[]` element, or `None` when all are done.
+    fn each_key(&self, slot: usize) -> Option<Value> {
+        let vars = self.st.frame.vars.borrow();
+        each_key_at(&vars, slot)
+    }
+
+    /// An output of `f`: jq's `setpath([0] + $p; $v)` on `$$$$dot`, then `break $out`.
+    /// `Ok(true)` when that break was caught inside `f`, which then runs on.
+    fn mod_put(&mut self, slot: usize, p: &Value, v: Value) -> Result<bool, Value> {
+        let depth = {
+            let mut vars = self.st.frame.vars.borrow_mut();
+            let taken = matches!(vars[slot + M_TAKEN], Value::True);
+            vars[slot + M_TAKEN] = Value::True;
+            let normal = matches!(vars[slot + M_ODD], Value::Null);
+            if normal && !taken && matches!(p, Value::Null) {
+                let idx = vars[slot + M_IDX].as_f64().unwrap_or(0.0) as usize;
+                put_elem(&mut vars[slot], idx, v);
+            } else if normal && !taken {
+                let root = std::mem::replace(&mut vars[slot], Value::Null);
+                vars[slot] = ops::setpath(root, p, v)?;
+            } else {
+                let path = path_of(&vars, slot, p);
+                let dot = if taken { Value::Null } else { std::mem::replace(&mut vars[slot + M_ODD], Value::Null) };
+                let odd = ops::setpath(dot, &prepend(0.0, &path), v)?;
+                go_odd(&mut vars, slot);
+                vars[slot + M_ODD] = odd;
+            }
+            vars[slot + M_DEPTH].as_f64().unwrap_or(0.0) as usize
+        };
+        Ok(self.break_to(depth, slot))
+    }
+
+    /// `f` had no output: jq's `$$$$dot | setpath([1, (.[1] | length)]; $p)`.
+    fn mod_del(&mut self, slot: usize, p: &Value) -> Result<(), Value> {
+        let mut vars = self.st.frame.vars.borrow_mut();
+        let path = path_of(&vars, slot, p);
+        let taken = matches!(vars[slot + M_TAKEN], Value::True);
+        if matches!(vars[slot + M_ODD], Value::Null) && !taken {
+            let dels = std::mem::replace(&mut vars[slot + M_DELS], Value::Null);
+            vars[slot + M_DELS] = match dels {
+                Value::Arr(mut d) => {
+                    Rc::make_mut(&mut d).push(path);
+                    Value::Arr(d)
+                }
+                _ => Value::arr(vec![path]),
+            };
+            return Ok(());
+        }
+        let dot = if taken { Value::Null } else { std::mem::replace(&mut vars[slot + M_ODD], Value::Null) };
+        let n = match builtins::length(&ops::get(&dot, &Value::Num(1.0))?) {
+            Ok(n) => n.as_f64().unwrap_or(0.0),
+            Err(Raise::Error(e)) => return Err(e),
+            Err(_) => 0.0,
+        };
+        let odd = ops::setpath(dot, &Value::arr(vec![Value::Num(1.0), Value::Num(n)]), path)?;
+        go_odd(&mut vars, slot);
+        vars[slot + M_ODD] = odd;
+        Ok(())
+    }
+
+    fn mod_next(&mut self, slot: usize, next: usize) {
+        let mut vars = self.st.frame.vars.borrow_mut();
+        let idx = vars[slot + M_IDX].as_f64().unwrap_or(0.0);
+        vars[slot + M_IDX] = Value::Num(idx + 1.0);
+        self.st.pc = next;
+    }
+
+    /// The reduce's result: `$dot[0] | delpaths($dot[1])`.
+    fn mod_end(&mut self, slot: usize) -> Result<Value, Value> {
+        let mut vars = self.st.frame.vars.borrow_mut();
+        let root = std::mem::replace(&mut vars[slot], Value::Null);
+        let dels = std::mem::replace(&mut vars[slot + M_DELS], Value::Null);
+        let odd = std::mem::replace(&mut vars[slot + M_ODD], Value::Null);
+        vars[slot + M_KEYS] = Value::Null;
+        if !matches!(odd, Value::Null) {
+            let first = ops::get(&odd, &Value::Num(0.0))?;
+            return ops::delpaths(first, &ops::get(&odd, &Value::Num(1.0))?);
+        }
+        match dels {
+            Value::Null => Ok(root),
+            d => ops::delpaths(root, &d),
+        }
+    }
+
+    /// Unwinds `break $out` down to the path's start, as `unwind` would. `true` if caught.
+    fn break_to(&mut self, depth: usize, slot: usize) -> bool {
+        let mut exits = 0usize;
+        while self.cps.len() > depth {
+            let cp = match self.cps.pop() {
+                Some(cp) => cp,
+                None => break,
+            };
+            match cp.kind {
+                Kind::TryExit => exits += 1,
+                Kind::Try => {
+                    if exits > 0 {
+                        exits -= 1;
+                        continue;
+                    }
+                    let id = self.st.frame.vars.borrow()[slot + M_LABEL].clone();
+                    let mut m = Map::new();
+                    m.insert(Rc::new("__jq".to_string()), id);
+                    self.st = cp.st;
+                    pop(&mut self.st.stack);
+                    push(&mut self.st.stack, Value::obj(m));
+                    return true;
+                }
+                Kind::Alt => {
+                    if exits > 0 {
+                        continue;
+                    }
+                    self.st = cp.st;
+                    return true;
+                }
+                Kind::NullVar(f, s) => f.vars.borrow_mut()[s] = Value::Null,
+                _ => {}
+            }
+        }
+        false
     }
 
     fn enter(&mut self, func: usize, env: Rc<Frame>, args: Vec<Closure>) {

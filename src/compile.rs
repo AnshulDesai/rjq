@@ -41,6 +41,16 @@ pub enum Insn {
     DestructureAlt(usize),
     Output,
     Empty,
+    /// `p |= f` for a constant path `p`: path, slots, delete arm. See `Vm::mod_put`.
+    ModGet(Value, usize, usize),
+    /// `.[] |= f`: checks the container, then `EachModNext` starts each element.
+    EachModStart(usize),
+    EachModNext(usize, usize, usize),
+    /// First output of `f`: path (null for `.[]`), slots, where to go next.
+    ModPut(Value, usize, usize),
+    /// `f` had no output: path, slots, where to go next.
+    ModDel(Value, usize, usize),
+    ModEnd(usize),
 }
 
 /// A filter argument: a lambda in the caller's frame, or a parameter passed through.
@@ -91,13 +101,15 @@ pub struct Compiler {
     pub err_at: Option<(usize, usize)>,
     pub builtin_list: Value,
     user_from: usize,
+    /// builtin.jq's `_modify`, which `|=` on simple paths skips.
+    modify_fn: Option<usize>,
 }
 
 pub type CResult<T> = Result<T, String>;
 
 impl Compiler {
     pub fn new() -> Compiler {
-        Compiler { funcs: Vec::new(), scopes: Vec::new(), file: "<top-level>".to_string(), src: String::new(), cur_pos: None, err_at: None, builtin_list: Value::arr(Vec::new()), user_from: 0 }
+        Compiler { funcs: Vec::new(), scopes: Vec::new(), file: "<top-level>".to_string(), src: String::new(), cur_pos: None, err_at: None, builtin_list: Value::arr(Vec::new()), user_from: 0, modify_fn: None }
     }
 
     fn fail(&mut self, msg: String, len: usize) -> String {
@@ -248,6 +260,9 @@ impl Compiler {
 
     fn funcdef(&mut self, d: &FuncDef) -> CResult<()> {
         let f = self.new_func(&d.name, d.params.len());
+        if d.name == "_modify" && d.params.len() == 2 && self.modify_fn.is_none() {
+            self.modify_fn = Some(f);
+        }
         self.cur().defs.push(Def { name: d.name.clone(), arity: d.params.len(), func: f });
         let mut params = Vec::new();
         for p in &d.params {
@@ -349,6 +364,13 @@ impl Compiler {
     }
 
     fn call_func(&mut self, name: &str, args: &[Ast]) -> CResult<()> {
+        if name == "_modify" && args.len() == 2 {
+            if let Some(Resolved::Func(f, level)) = self.resolve(name, 2) {
+                if Some(f) == self.modify_fn && self.fast_modify(&args[0], &args[1], level)? {
+                    return Ok(());
+                }
+            }
+        }
         match self.resolve(name, args.len()) {
             Some(Resolved::Param(level, idx)) => {
                 self.emit(Insn::CallParam(level, idx));
@@ -367,6 +389,55 @@ impl Compiler {
             }
             None => self.special(name, args),
         }
+    }
+
+    /// `lhs |= rhs` without builtin.jq's `_modify` when `lhs` is `.[]` or a constant path.
+    /// Inside `path(...)` it still runs `_modify`, so path errors match jq.
+    fn fast_modify(&mut self, lhs: &Ast, rhs: &Ast, level: usize) -> CResult<bool> {
+        let each = matches!(strip(lhs), Ast::Each(t) if matches!(strip(t), Ast::Identity));
+        let path = if each { None } else { const_path(lhs) };
+        if !each && path.is_none() {
+            return Ok(false);
+        }
+        let tracking = builtins::lookup("_tracking", 0).ok_or("_tracking/0 is not defined")?;
+        self.emit(Insn::Dup);
+        self.emit(Insn::Native(tracking, 0));
+        let jf = self.emit(Insn::JumpF(0));
+        self.emit(Insn::Pop);
+        let f = self.modify_fn.unwrap_or(0);
+        let cargs = vec![self.lambda(lhs)?, self.lambda(rhs)?];
+        self.emit(Insn::Call(f, level, Rc::new(cargs)));
+        let j = self.emit(Insn::Jump(0));
+        let fast = self.here();
+        self.patch(jf, fast);
+        self.emit(Insn::Pop);
+        let slot = self.fresh_var();
+        let mut i = 1;
+        while i < MOD_SLOTS {
+            self.fresh_var();
+            i += 1;
+        }
+        let (start, key) = match path {
+            Some(p) => (self.emit(Insn::ModGet(p.clone(), slot, 0)), p),
+            None => {
+                self.emit(Insn::EachModStart(slot));
+                (self.emit(Insn::EachModNext(slot, 0, 0)), Value::Null)
+            }
+        };
+        self.compile(rhs)?;
+        let put = self.emit(Insn::ModPut(key.clone(), slot, 0));
+        let none = self.emit(Insn::ModDel(key.clone(), slot, 0));
+        let fin = self.emit(Insn::ModEnd(slot));
+        let next = if each { start } else { fin };
+        self.code()[put] = Insn::ModPut(key.clone(), slot, next);
+        self.code()[none] = Insn::ModDel(key.clone(), slot, next);
+        self.code()[start] = match key {
+            Value::Null => Insn::EachModNext(slot, fin, none),
+            p => Insn::ModGet(p, slot, none),
+        };
+        let end = self.here();
+        self.patch(j, end);
+        Ok(true)
     }
 
     fn special(&mut self, name: &str, args: &[Ast]) -> CResult<()> {
@@ -911,6 +982,41 @@ impl Compiler {
 enum Resolved {
     Func(usize, usize),
     Param(usize, usize),
+}
+
+/// Frame slots a fast `|=` uses; see `Vm::mod_put`.
+pub const MOD_SLOTS: usize = 8;
+
+fn strip(a: &Ast) -> &Ast {
+    match a {
+        Ast::Pos(_, inner) | Ast::Located(_, _, inner) => strip(inner),
+        other => other,
+    }
+}
+
+/// The keys of `.a.b[0]`-style paths: string or whole-number literal keys only.
+fn const_path(a: &Ast) -> Option<Value> {
+    let mut keys = Vec::new();
+    let mut cur = strip(a);
+    loop {
+        match cur {
+            Ast::Identity => break,
+            Ast::Index(t, k) => {
+                match strip(k) {
+                    Ast::Literal(Value::Str(s)) => keys.push(Value::Str(s.clone())),
+                    Ast::Literal(Value::Num(x)) if x.fract() == 0.0 && x.abs() < 1e9 => keys.push(Value::Num(*x)),
+                    _ => return None,
+                }
+                cur = strip(t);
+            }
+            _ => return None,
+        }
+    }
+    if keys.is_empty() {
+        return None;
+    }
+    keys.reverse();
+    Some(Value::arr(keys))
 }
 
 fn is_special(name: &str, arity: usize) -> bool {
