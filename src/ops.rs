@@ -393,7 +393,37 @@ pub fn keys(v: &Value, sorted: bool) -> R {
 }
 
 pub fn sort_values(v: &mut Vec<Value>) {
-    v.sort_by(compare);
+    let items = std::mem::take(v);
+    *v = msort(items, &|a: &Value, b: &Value| compare(a, b));
+}
+
+// glibc 2.34's qsort (msort): top-down merge, left first unless it compares greater. NaN makes jq's
+// order inconsistent, so only this exact merge gives jq's results.
+fn msort<T>(v: Vec<T>, cmp: &dyn Fn(&T, &T) -> Ordering) -> Vec<T> {
+    if v.len() <= 1 {
+        return v;
+    }
+    let mut left = v;
+    let right = left.split_off(left.len() / 2);
+    let left = msort(left, cmp);
+    let right = msort(right, cmp);
+    let mut out = Vec::with_capacity(left.len() + right.len());
+    let mut l = left.into_iter().peekable();
+    let mut r = right.into_iter().peekable();
+    loop {
+        let take_left = match (l.peek(), r.peek()) {
+            (Some(a), Some(b)) => cmp(a, b) != Ordering::Greater,
+            (Some(_), None) => true,
+            (None, Some(_)) => false,
+            (None, None) => break,
+        };
+        if take_left {
+            out.extend(l.next());
+        } else {
+            out.extend(r.next());
+        }
+    }
+    out
 }
 
 /// Stable sort of items by their keys, as jq's sort_items.
@@ -404,8 +434,7 @@ pub fn sort_by_keys(items: &[Value], keys: &[Value]) -> Vec<(Value, Value)> {
         pairs.push((items[i].clone(), keys[i].clone()));
         i += 1;
     }
-    pairs.sort_by(|a, b| compare(&a.1, &b.1));
-    pairs
+    msort(pairs, &|a: &(Value, Value), b: &(Value, Value)| compare(&a.1, &b.1))
 }
 
 pub fn group(items: &[Value], keys: &[Value]) -> Value {

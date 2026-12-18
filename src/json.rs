@@ -191,7 +191,12 @@ impl Parser {
             let e = self.error(format!("{} at line {}, column {}", m, self.line, self.column));
             self.reset();
             if !self.seq {
-                self.dead = true;
+                if self.stream_errors {
+                    // jq throws the rest of this buffer away and goes on with the next one.
+                    self.pos = self.buf.len();
+                } else {
+                    self.dead = true;
+                }
             }
             return Some(e);
         }
@@ -952,7 +957,15 @@ pub fn dump(v: &Value, style: &Style, out: &mut String) {
                     Value::Null => out.push_str("null"),
                     Value::False => out.push_str("false"),
                     Value::True => out.push_str("true"),
-                    Value::Num(_) | Value::Lit(_) => dump_number(x, out),
+                    Value::Num(_) | Value::Lit(_) => match &style.colors {
+                        // jq prints NaN by dumping null, colors and all, inside the number's color.
+                        Some(c) if x.as_f64().map(|n| n.is_nan()).unwrap_or(false) => {
+                            out.push_str(&c.by_kind[color_index(&Value::Null)]);
+                            out.push_str("null");
+                            out.push_str(COLRESET);
+                        }
+                        _ => dump_number(x, out),
+                    },
                     Value::Str(s) => dump_string(s, style.ascii, out),
                     Value::Arr(a) => {
                         if a.is_empty() {

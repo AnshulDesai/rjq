@@ -839,14 +839,21 @@ impl Compiler {
     }
 
     fn pattern(&mut self, p: &Pattern) -> CResult<()> {
-        self.pattern_with(p, false)
+        self.pattern_with(p, false, &mut Vec::new())
     }
 
     fn pattern_reuse(&mut self, p: &Pattern) -> CResult<()> {
-        self.pattern_with(p, true)
+        self.pattern_with(p, true, &mut Vec::new())
     }
 
-    fn store(&mut self, name: &str, reuse: bool) {
+    // jq binds a repeated name to its first store, so later ones go to a slot nothing reads.
+    fn store(&mut self, name: &str, reuse: bool, seen: &mut Vec<String>) {
+        if seen.iter().any(|s| s == name) {
+            let slot = self.fresh_var();
+            self.emit(Insn::StoreV(slot));
+            return;
+        }
+        seen.push(name.to_string());
         let slot = if reuse {
             match self.lookup_var(name) {
                 Some((0, s)) => s,
@@ -858,19 +865,20 @@ impl Compiler {
         self.emit(if reuse { Insn::StoreVN(slot) } else { Insn::StoreV(slot) });
     }
 
-    fn pattern_with(&mut self, p: &Pattern, reuse: bool) -> CResult<()> {
+    fn pattern_with(&mut self, p: &Pattern, reuse: bool, seen: &mut Vec<String>) -> CResult<()> {
         match p {
             Pattern::Var(n) => {
-                self.store(n, reuse);
+                self.store(n, reuse, seen);
             }
             Pattern::Array(items) => {
-                let mut i = 0;
-                while i < items.len() {
+                // Like jq's gen_array_matcher, the last element is matched first.
+                let mut i = items.len();
+                while i > 0 {
+                    i -= 1;
                     self.emit(Insn::Dup);
                     self.subexp(&Ast::Literal(Value::Num(i as f64)))?;
                     self.emit(Insn::Index(false));
-                    self.pattern_with(&items[i], reuse)?;
-                    i += 1;
+                    self.pattern_with(&items[i], reuse, seen)?;
                 }
                 self.emit(Insn::Pop);
             }
@@ -884,10 +892,10 @@ impl Compiler {
                         if sub.is_some() {
                             self.emit(Insn::Dup);
                         }
-                        self.store(n, reuse);
+                        self.store(n, reuse, seen);
                     }
                     if let Some(sp) = sub {
-                        self.pattern_with(sp, reuse)?;
+                        self.pattern_with(sp, reuse, seen)?;
                     }
                 }
                 self.emit(Insn::Pop);

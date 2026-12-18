@@ -14,10 +14,39 @@ enum Reader {
 impl Reader {
     fn read_line(&mut self, buf: &mut Vec<u8>) -> std::io::Result<usize> {
         match self {
-            Reader::Stdin(r) => r.read_until(b'\n', buf),
-            Reader::File(r) => r.read_until(b'\n', buf),
+            Reader::Stdin(r) => fgets(r, buf),
+            Reader::File(r) => fgets(r, buf),
         }
     }
+}
+
+// jq reads with fgets into 4096 bytes: through a newline or 4095 bytes. A --stream-errors parse
+// error drops the rest of the current chunk, so chunks must end where jq's do.
+const CHUNK: usize = 4095;
+
+fn fgets<R: BufRead>(r: &mut R, buf: &mut Vec<u8>) -> std::io::Result<usize> {
+    while buf.len() < CHUNK {
+        let avail = match r.fill_buf() {
+            Ok(b) => b,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e),
+        };
+        if avail.is_empty() {
+            break;
+        }
+        let room = CHUNK - buf.len();
+        let take = avail.len().min(room);
+        let (n, done) = match avail[..take].iter().position(|b| *b == b'\n') {
+            Some(i) => (i + 1, true),
+            None => (take, false),
+        };
+        buf.extend_from_slice(&avail[..n]);
+        r.consume(n);
+        if done {
+            break;
+        }
+    }
+    Ok(buf.len())
 }
 
 pub struct Inputs {

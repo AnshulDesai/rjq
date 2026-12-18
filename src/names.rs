@@ -139,7 +139,7 @@ impl<'a> Check<'a> {
         match p {
             Pattern::Var(_) => {}
             Pattern::Array(items) => {
-                for q in items {
+                for q in items.iter().rev() {
                     self.pattern(q, subs);
                 }
             }

@@ -15,3 +15,4 @@ rjq matches jq 1.8.1 by default. It differs only where jq is clearly wrong or li
 | `@urid` on non-ASCII text | turns each byte into U+FFFD (`"é" \| @urid` gives `"��"`) | leaves text without `%` escapes as is | Only `%XX` escapes are decoded |
 | Empty regex matches in non-ASCII text | matches inside a character's bytes (`"日本" \| [match(""; "g").offset]` gives `[0,1,1,1,2,2,2]`) | one match per character boundary (`[0,1,2]`) | Affects `match`, `gsub`, `splits` and the like with empty matches |
 | Results and errors sent to the same file (`> out 2>&1`) | errors can come before earlier results, because stdout is buffered | in the order they happen | Each stream on its own is identical |
+| NUL bytes in JSON input | accepted inside a number and cut there (`1\u0000.5` reads as `1`); without a trailing newline the rest of the line is dropped | a parse error | jq reads input as C strings |
