@@ -1,0 +1,284 @@
+use crate::num::{self, Number};
+use std::cmp::Ordering;
+use std::collections::BTreeMap;
+use std::rc::Rc;
+
+/// A jq value. Containers are shared and copied on write.
+#[derive(Clone, Debug)]
+pub enum Value {
+    Null,
+    False,
+    True,
+    Num(f64),
+    /// A number that keeps its source literal, as jq 1.8 does.
+    Lit(Rc<Number>),
+    Str(Rc<String>),
+    Arr(Rc<Vec<Value>>),
+    Obj(Rc<Map>),
+}
+
+/// An object: keys in insertion order, with an index once it grows.
+#[derive(Clone, Debug, Default)]
+pub struct Map {
+    entries: Vec<(Rc<String>, Value)>,
+    index: Option<BTreeMap<String, usize>>,
+}
+
+const INDEX_AT: usize = 12;
+
+impl Map {
+    pub fn new() -> Map {
+        Map { entries: Vec::new(), index: None }
+    }
+
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    fn position(&self, key: &str) -> Option<usize> {
+        match &self.index {
+            Some(ix) => ix.get(key).copied(),
+            None => {
+                let mut i = 0;
+                while i < self.entries.len() {
+                    if self.entries[i].0.as_str() == key {
+                        return Some(i);
+                    }
+                    i += 1;
+                }
+                None
+            }
+        }
+    }
+
+    pub fn get(&self, key: &str) -> Option<&Value> {
+        match self.position(key) {
+            Some(i) => Some(&self.entries[i].1),
+            None => None,
+        }
+    }
+
+    pub fn contains_key(&self, key: &str) -> bool {
+        self.position(key).is_some()
+    }
+
+    pub fn insert(&mut self, key: Rc<String>, value: Value) {
+        match self.position(&key) {
+            Some(i) => self.entries[i].1 = value,
+            None => {
+                let at = self.entries.len();
+                if let Some(ix) = &mut self.index {
+                    ix.insert(key.as_str().to_string(), at);
+                }
+                self.entries.push((key, value));
+                if self.index.is_none() && self.entries.len() > INDEX_AT {
+                    self.reindex();
+                }
+            }
+        }
+    }
+
+    pub fn remove(&mut self, key: &str) -> Option<Value> {
+        let i = self.position(key)?;
+        let (_, v) = self.entries.remove(i);
+        if self.index.is_some() {
+            self.reindex();
+        }
+        Some(v)
+    }
+
+    fn reindex(&mut self) {
+        let mut ix = BTreeMap::new();
+        let mut i = 0;
+        while i < self.entries.len() {
+            ix.insert(self.entries[i].0.as_str().to_string(), i);
+            i += 1;
+        }
+        self.index = Some(ix);
+    }
+
+    pub fn entries(&self) -> &Vec<(Rc<String>, Value)> {
+        &self.entries
+    }
+
+    pub fn get_mut(&mut self, key: &str) -> Option<&mut Value> {
+        match self.position(key) {
+            Some(i) => Some(&mut self.entries[i].1),
+            None => None,
+        }
+    }
+
+    /// Keys in sorted (codepoint) order.
+    pub fn sorted_keys(&self) -> Vec<Rc<String>> {
+        let mut keys = Vec::with_capacity(self.entries.len());
+        for (k, _) in &self.entries {
+            keys.push(k.clone());
+        }
+        keys.sort();
+        keys
+    }
+}
+
+impl Value {
+    pub fn from_bool(b: bool) -> Value {
+        if b { Value::True } else { Value::False }
+    }
+
+    pub fn str(s: &str) -> Value {
+        Value::Str(Rc::new(s.to_string()))
+    }
+
+    pub fn string(s: String) -> Value {
+        Value::Str(Rc::new(s))
+    }
+
+    pub fn arr(v: Vec<Value>) -> Value {
+        Value::Arr(Rc::new(v))
+    }
+
+    pub fn obj(m: Map) -> Value {
+        Value::Obj(Rc::new(m))
+    }
+
+    pub fn num(x: f64) -> Value {
+        Value::Num(x)
+    }
+
+    pub fn is_truthy(&self) -> bool {
+        !matches!(self, Value::Null | Value::False)
+    }
+
+    pub fn kind(&self) -> Kind {
+        match self {
+            Value::Null => Kind::Null,
+            Value::False => Kind::False,
+            Value::True => Kind::True,
+            Value::Num(_) | Value::Lit(_) => Kind::Number,
+            Value::Str(_) => Kind::String,
+            Value::Arr(_) => Kind::Array,
+            Value::Obj(_) => Kind::Object,
+        }
+    }
+
+    pub fn type_name(&self) -> &'static str {
+        match self.kind() {
+            Kind::Null => "null",
+            Kind::False | Kind::True => "boolean",
+            Kind::Number => "number",
+            Kind::String => "string",
+            Kind::Array => "array",
+            Kind::Object => "object",
+        }
+    }
+
+    pub fn as_f64(&self) -> Option<f64> {
+        match self {
+            Value::Num(x) => Some(*x),
+            Value::Lit(n) => Some(n.value),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(&self) -> Option<&str> {
+        match self {
+            Value::Str(s) => Some(s.as_str()),
+            _ => None,
+        }
+    }
+
+    /// Drops a kept literal, as any arithmetic does.
+    pub fn plain(self) -> Value {
+        match self {
+            Value::Lit(n) => Value::Num(n.value),
+            v => v,
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub enum Kind {
+    Null,
+    False,
+    True,
+    Number,
+    String,
+    Array,
+    Object,
+}
+
+/// jq's total order on values.
+pub fn compare(a: &Value, b: &Value) -> Ordering {
+    let (ka, kb) = (a.kind(), b.kind());
+    if ka != kb {
+        return ka.cmp(&kb);
+    }
+    match (a, b) {
+        (Value::Str(x), Value::Str(y)) => x.as_bytes().cmp(y.as_bytes()),
+        (Value::Arr(x), Value::Arr(y)) => {
+            let mut i = 0;
+            while i < x.len() && i < y.len() {
+                let c = compare(&x[i], &y[i]);
+                if c != Ordering::Equal {
+                    return c;
+                }
+                i += 1;
+            }
+            x.len().cmp(&y.len())
+        }
+        (Value::Obj(x), Value::Obj(y)) => {
+            let kx = x.sorted_keys();
+            let ky = y.sorted_keys();
+            let mut i = 0;
+            while i < kx.len() && i < ky.len() {
+                let c = kx[i].as_bytes().cmp(ky[i].as_bytes());
+                if c != Ordering::Equal {
+                    return c;
+                }
+                i += 1;
+            }
+            let c = kx.len().cmp(&ky.len());
+            if c != Ordering::Equal {
+                return c;
+            }
+            for k in &kx {
+                let c = compare(x.get(k).unwrap_or(&Value::Null), y.get(k).unwrap_or(&Value::Null));
+                if c != Ordering::Equal {
+                    return c;
+                }
+            }
+            Ordering::Equal
+        }
+        _ => {
+            if ka == Kind::Number {
+                compare_numbers(a, b)
+            } else {
+                Ordering::Equal
+            }
+        }
+    }
+}
+
+fn compare_numbers(a: &Value, b: &Value) -> Ordering {
+    match (a, b) {
+        (Value::Lit(x), Value::Lit(y)) => num::compare(x, y),
+        _ => {
+            let (x, y) = (a.as_f64().unwrap_or(0.0), b.as_f64().unwrap_or(0.0));
+            // jq orders NaN below every number, itself included.
+            if x.is_nan() {
+                Ordering::Less
+            } else if y.is_nan() {
+                Ordering::Greater
+            } else if x < y {
+                Ordering::Less
+            } else if x > y {
+                Ordering::Greater
+            } else {
+                Ordering::Equal
+            }
+        }
+    }
+}
+
+pub fn equal(a: &Value, b: &Value) -> bool {
+    compare(a, b) == Ordering::Equal
+}

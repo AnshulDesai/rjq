@@ -1,0 +1,143 @@
+use super::*;
+
+fn show(text: &str) -> String {
+    match parse_json_number(text) {
+        Some(n) => format_number(&n),
+        None => "error".to_string(),
+    }
+}
+
+fn shown_value(text: &str) -> String {
+    match tonumber(text) {
+        Some(n) => format_f64(n.value),
+        None => "error".to_string(),
+    }
+}
+
+#[test]
+fn literals_print_like_jq() {
+    let cases = [
+        ("1.000", "1.000"),
+        ("100000000000000000000", "100000000000000000000"),
+        ("1E2", "1E+2"),
+        ("1e1000", "1E+1000"),
+        ("-0", "-0"),
+        ("0.1", "0.1"),
+        ("3.0", "3.0"),
+        ("0.0000001", "1E-7"),
+        ("0.000001", "0.000001"),
+        ("0.00", "0.00"),
+        ("0e10", "0E+10"),
+        ("0E-10", "0E-10"),
+        ("-0.0", "-0.0"),
+        ("123e-2", "1.23"),
+        ("1.0e+1", "10"),
+        ("1.5e300", "1.5E+300"),
+        ("nan", "null"),
+        ("-nan", "null"),
+        ("NaN0", "null"),
+        ("Infinity", "1.7976931348623157e+308"),
+        ("-inf", "-1.7976931348623157e+308"),
+        ("1e1000000000", "1.7976931348623157e+308"),
+        ("1e999999999", "1E+999999999"),
+        ("1e-2000000000", "0E-1147483646"),
+        ("1e-1147483646", "1E-1147483646"),
+        ("0e1000000000", "0E+999999999"),
+    ];
+    for (input, want) in cases {
+        assert_eq!(show(input), want, "input {}", input);
+    }
+}
+
+#[test]
+fn json_grammar_is_strict() {
+    for bad in ["01", ".5", "5.", "+5", "1e", "1e+", "-", "", "1_0", "0x10", "NaN1", "infinit", "1.2.3", "-.5"] {
+        assert!(parse_json_number(bad).is_none(), "accepted {:?}", bad);
+    }
+    for good in ["01", ".5", "5.", "+5", "+.5e-3", "00.5"] {
+        assert!(tonumber(good).is_some(), "rejected {:?}", good);
+    }
+    assert!(tonumber(" 1").is_none());
+    assert!(tonumber("1 ").is_none());
+}
+
+#[test]
+fn literal_values_round_like_jq() {
+    assert_eq!(shown_value("12345678901234567890123"), "12345678901234568000000");
+    assert_eq!(shown_value("9007199254740993"), "9007199254740992");
+    assert_eq!(shown_value("0.30000000000000004441"), "0.30000000000000004");
+    assert_eq!(shown_value("1e-1000"), "0");
+    assert_eq!(shown_value("1e1000"), "1.7976931348623157e+308");
+    assert_eq!(shown_value("9007199254740992.5000000001"), "9007199254740992");
+}
+
+#[test]
+fn doubles_print_like_jq() {
+    let cases = [
+        (0.0, "0"),
+        (-0.0, "-0"),
+        (1e17, "1e+17"),
+        (1e16, "1e+16"),
+        (1e15, "1000000000000000"),
+        (1e-5, "1e-05"),
+        (0.0001, "0.0001"),
+        (1.5e300, "1.5e+300"),
+        (f64::NAN, "null"),
+        (f64::INFINITY, "1.7976931348623157e+308"),
+        (5e-324, "5e-324"),
+        (123456.789, "123456.789"),
+    ];
+    for (x, want) in cases {
+        assert_eq!(format_f64(x), want);
+    }
+}
+
+#[test]
+fn literal_comparison_is_exact() {
+    let a = tonumber("100000000000000000001").unwrap_or(from_f64(0.0));
+    let b = tonumber("100000000000000000000").unwrap_or(from_f64(0.0));
+    assert_eq!(compare(&a, &b), Ordering::Greater);
+    let inf = tonumber("Infinity").unwrap_or(from_f64(0.0));
+    let big = tonumber("1e1000").unwrap_or(from_f64(0.0));
+    assert_eq!(compare(&inf, &big), Ordering::Greater);
+    let one = tonumber("1.000").unwrap_or(from_f64(0.0));
+    assert!(equal(&one, &from_f64(1.0)));
+    let nan = from_f64(f64::NAN);
+    assert_eq!(compare(&nan, &nan), Ordering::Less);
+    assert!(!equal(&nan, &nan));
+}
+
+#[test]
+fn negation_keeps_literals() {
+    let n = tonumber("1.000").unwrap_or(from_f64(0.0));
+    assert_eq!(format_number(&negate(&n)), "-1.000");
+    let z = tonumber("-0.00").unwrap_or(from_f64(0.0));
+    assert_eq!(format_number(&negate(&z)), "0.00");
+    assert_eq!(format_number(&abs(&tonumber("-1.50").unwrap_or(from_f64(0.0)))), "1.50");
+}
+
+#[test]
+fn indexes_truncate() {
+    assert_eq!(to_i64_for_index(-0.5), Some(0));
+    assert_eq!(to_i64_for_index(2.9), Some(2));
+    assert_eq!(to_i64_for_index(-1.1), Some(-1));
+    assert_eq!(to_i64_for_index(1e300), Some(i32::MAX as i64));
+    assert_eq!(to_i64_for_index(f64::NAN), None);
+}
+
+#[test]
+fn libm_edges() {
+    assert_eq!(ldexp(1.0, 1e10), 0.0);
+    assert_eq!(ldexp(3.0, 2.9), 12.0);
+    assert_eq!(frexp(-1.5), (-0.75, 1));
+    assert_eq!(logb(5e-324), -1074.0);
+    assert_eq!(significand(5e-324), 1.0);
+    assert_eq!(modf(-3.5), (-0.5, -3.0));
+    assert_eq!(drem(5.0, 2.0), 1.0);
+    assert_eq!(drem(-5.0, 2.0), -1.0);
+    assert_eq!(exp10(3.0), 1000.0000000000001);
+    assert_eq!(lgamma_r(-2.5), (-0.056243716497674054, -1.0));
+    assert_eq!(yn(-1.0, 1.0), 0.7812128213002887);
+    assert_eq!(jn(2.9, 1.0), 0.11490348493190049);
+    assert!(jn(-2147483648.0, 1.0).is_nan());
+}

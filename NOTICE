@@ -1,0 +1,13 @@
+rjq includes material from other projects:
+
+- src/builtin.jq and tests/upstream/ come from jq 1.8.1
+  (https://github.com/jqlang/jq), Copyright (C) 2012 Stephen Dolan,
+  under the MIT license. src/usage.txt is adapted from jq's --help text.
+
+- Number formatting and some math functions are ported from public
+  algorithms (Ryu; FreeBSD msun and musl libm). Each ported file names its
+  source and license at the top.
+
+- rjq is built with Rattle (https://github.com/anthropics/rattle),
+  Copyright 2026 Anthropic PBC, under the Apache License 2.0. Rattle is not
+  part of this repository.

@@ -1,0 +1,1317 @@
+//! Native builtins, after jq's builtin.c. jq-defined builtins live in builtin.jq.
+
+use crate::json;
+use crate::num;
+use crate::ops::{self, err};
+use crate::regex;
+use crate::time;
+use crate::value::{compare, equal, Kind, Map, Value};
+use std::cmp::Ordering;
+use std::rc::Rc;
+
+pub const BUILTIN_JQ: &str = include_str!("builtin.jq");
+
+/// Extra jq-defined builtins that jq 1.8 compiles to bytecode.
+pub const EXTRA_JQ: &str = "def not: if . then false else true end;\ndef last(f): reduce f as $x ([]; [$x]) | .[];\n";
+
+pub enum Raise {
+    Error(Value),
+    Empty,
+    Halt(i32, Option<Value>),
+}
+
+impl From<Value> for Raise {
+    fn from(v: Value) -> Raise {
+        Raise::Error(v)
+    }
+}
+
+type R = Result<Value, Raise>;
+
+/// Where `input` reads from, and what `input_filename` reports.
+pub trait InputSource {
+    fn next_input(&mut self) -> Option<Result<Value, Value>>;
+    fn filename(&self) -> Value;
+    fn line(&self) -> Value;
+    /// `file:line` for error messages.
+    fn position(&self) -> String;
+    fn failures(&self) -> u32;
+}
+
+pub struct Ctx {
+    pub inputs: Option<Box<dyn InputSource>>,
+    pub search_list: Vec<String>,
+    pub prog_origin: Value,
+    pub jq_origin: Value,
+    pub env: Value,
+    pub debug_out: Vec<String>,
+    pub module_meta: Vec<(String, Value)>,
+    pub ascii: bool,
+}
+
+impl Ctx {
+    pub fn new() -> Ctx {
+        Ctx {
+            inputs: None,
+            search_list: Vec::new(),
+            prog_origin: Value::Null,
+            jq_origin: Value::Null,
+            env: env_object(),
+            debug_out: Vec::new(),
+            module_meta: Vec::new(),
+            ascii: false,
+        }
+    }
+}
+
+pub fn env_object() -> Value {
+    let mut m = Map::new();
+    for (k, v) in std::env::vars_os() {
+        let k = k.to_string_lossy().into_owned();
+        let v = v.to_string_lossy().into_owned();
+        m.insert(Rc::new(k), Value::string(v));
+    }
+    Value::obj(m)
+}
+
+#[derive(Clone, Copy)]
+enum N {
+    Plus,
+    Minus,
+    Multiply,
+    Divide,
+    Mod,
+    Equal,
+    NotEqual,
+    Less,
+    LessEq,
+    Greater,
+    GreaterEq,
+    Negate,
+    ToJson,
+    FromJson,
+    ToNumber,
+    ToBoolean,
+    ToString,
+    Keys,
+    KeysUnsorted,
+    StartsWith,
+    EndsWith,
+    Split,
+    Explode,
+    Implode,
+    StrIndices,
+    Trim,
+    LTrim,
+    RTrim,
+    SetPath,
+    GetPath,
+    DelPaths,
+    Has,
+    Contains,
+    Length,
+    Utf8ByteLength,
+    Type,
+    IsInfinite,
+    IsNan,
+    IsNormal,
+    Infinite,
+    Nan,
+    Sort,
+    SortByImpl,
+    GroupByImpl,
+    Unique,
+    UniqueByImpl,
+    BSearch,
+    Min,
+    Max,
+    MinByImpl,
+    MaxByImpl,
+    Error,
+    Format,
+    Env,
+    Halt,
+    HaltError,
+    GetSearchList,
+    GetProgOrigin,
+    GetJqOrigin,
+    MatchImpl,
+    ModuleMeta,
+    Input,
+    Debug,
+    Stderr,
+    StrPTime,
+    StrFTime,
+    StrFLocalTime,
+    MkTime,
+    GmTime,
+    LocalTime,
+    Now,
+    InputFilename,
+    InputLineNumber,
+    HaveDecnum,
+    HaveLiteralNumbers,
+    Math1(fn(f64) -> f64),
+    Math2(fn(f64, f64) -> f64),
+    Math3(fn(f64, f64, f64) -> f64),
+    Frexp,
+    Modf,
+    LGammaR,
+    Significand,
+}
+
+macro_rules! table {
+    ($($name:expr, $n:expr => $v:expr;)*) => {
+        const TABLE: &[(&str, usize, N)] = &[$(($name, $n, $v)),*];
+    };
+}
+
+table! {
+    "_plus", 2 => N::Plus;
+    "_minus", 2 => N::Minus;
+    "_multiply", 2 => N::Multiply;
+    "_divide", 2 => N::Divide;
+    "_mod", 2 => N::Mod;
+    "_equal", 2 => N::Equal;
+    "_notequal", 2 => N::NotEqual;
+    "_less", 2 => N::Less;
+    "_lesseq", 2 => N::LessEq;
+    "_greater", 2 => N::Greater;
+    "_greatereq", 2 => N::GreaterEq;
+    "_negate", 0 => N::Negate;
+    "tojson", 0 => N::ToJson;
+    "fromjson", 0 => N::FromJson;
+    "tonumber", 0 => N::ToNumber;
+    "toboolean", 0 => N::ToBoolean;
+    "tostring", 0 => N::ToString;
+    "keys", 0 => N::Keys;
+    "keys_unsorted", 0 => N::KeysUnsorted;
+    "startswith", 1 => N::StartsWith;
+    "endswith", 1 => N::EndsWith;
+    "split", 1 => N::Split;
+    "explode", 0 => N::Explode;
+    "implode", 0 => N::Implode;
+    "_strindices", 1 => N::StrIndices;
+    "trim", 0 => N::Trim;
+    "ltrim", 0 => N::LTrim;
+    "rtrim", 0 => N::RTrim;
+    "setpath", 2 => N::SetPath;
+    "getpath", 1 => N::GetPath;
+    "delpaths", 1 => N::DelPaths;
+    "has", 1 => N::Has;
+    "contains", 1 => N::Contains;
+    "length", 0 => N::Length;
+    "utf8bytelength", 0 => N::Utf8ByteLength;
+    "type", 0 => N::Type;
+    "isinfinite", 0 => N::IsInfinite;
+    "isnan", 0 => N::IsNan;
+    "isnormal", 0 => N::IsNormal;
+    "infinite", 0 => N::Infinite;
+    "nan", 0 => N::Nan;
+    "sort", 0 => N::Sort;
+    "_sort_by_impl", 1 => N::SortByImpl;
+    "_group_by_impl", 1 => N::GroupByImpl;
+    "unique", 0 => N::Unique;
+    "_unique_by_impl", 1 => N::UniqueByImpl;
+    "bsearch", 1 => N::BSearch;
+    "min", 0 => N::Min;
+    "max", 0 => N::Max;
+    "_min_by_impl", 1 => N::MinByImpl;
+    "_max_by_impl", 1 => N::MaxByImpl;
+    "error", 0 => N::Error;
+    "format", 1 => N::Format;
+    "env", 0 => N::Env;
+    "halt", 0 => N::Halt;
+    "halt_error", 1 => N::HaltError;
+    "get_search_list", 0 => N::GetSearchList;
+    "get_prog_origin", 0 => N::GetProgOrigin;
+    "get_jq_origin", 0 => N::GetJqOrigin;
+    "_match_impl", 3 => N::MatchImpl;
+    "modulemeta", 0 => N::ModuleMeta;
+    "input", 0 => N::Input;
+    "debug", 0 => N::Debug;
+    "stderr", 0 => N::Stderr;
+    "strptime", 1 => N::StrPTime;
+    "strftime", 1 => N::StrFTime;
+    "strflocaltime", 1 => N::StrFLocalTime;
+    "mktime", 0 => N::MkTime;
+    "gmtime", 0 => N::GmTime;
+    "localtime", 0 => N::LocalTime;
+    "now", 0 => N::Now;
+    "input_filename", 0 => N::InputFilename;
+    "input_line_number", 0 => N::InputLineNumber;
+    "have_decnum", 0 => N::HaveDecnum;
+    "have_literal_numbers", 0 => N::HaveLiteralNumbers;
+    "acos", 0 => N::Math1(f64::acos);
+    "acosh", 0 => N::Math1(f64::acosh);
+    "asin", 0 => N::Math1(f64::asin);
+    "asinh", 0 => N::Math1(f64::asinh);
+    "atan", 0 => N::Math1(f64::atan);
+    "atanh", 0 => N::Math1(f64::atanh);
+    "cbrt", 0 => N::Math1(f64::cbrt);
+    "cos", 0 => N::Math1(f64::cos);
+    "cosh", 0 => N::Math1(f64::cosh);
+    "exp", 0 => N::Math1(f64::exp);
+    "exp2", 0 => N::Math1(f64::exp2);
+    "floor", 0 => N::Math1(f64::floor);
+    "j0", 0 => N::Math1(num::j0);
+    "j1", 0 => N::Math1(num::j1);
+    "log", 0 => N::Math1(f64::ln);
+    "log10", 0 => N::Math1(f64::log10);
+    "log2", 0 => N::Math1(f64::log2);
+    "sin", 0 => N::Math1(f64::sin);
+    "sinh", 0 => N::Math1(f64::sinh);
+    "sqrt", 0 => N::Math1(f64::sqrt);
+    "tan", 0 => N::Math1(f64::tan);
+    "tanh", 0 => N::Math1(f64::tanh);
+    "tgamma", 0 => N::Math1(num::tgamma);
+    "y0", 0 => N::Math1(num::y0);
+    "y1", 0 => N::Math1(num::y1);
+    "ceil", 0 => N::Math1(f64::ceil);
+    "erf", 0 => N::Math1(num::erf);
+    "erfc", 0 => N::Math1(num::erfc);
+    "exp10", 0 => N::Math1(num::exp10);
+    "expm1", 0 => N::Math1(f64::exp_m1);
+    "fabs", 0 => N::Math1(f64::abs);
+    "gamma", 0 => N::Math1(num::lgamma);
+    "lgamma", 0 => N::Math1(num::lgamma);
+    "log1p", 0 => N::Math1(f64::ln_1p);
+    "logb", 0 => N::Math1(num::logb);
+    "nearbyint", 0 => N::Math1(num::nearbyint);
+    "rint", 0 => N::Math1(num::rint);
+    "round", 0 => N::Math1(num::round);
+    "significand", 0 => N::Significand;
+    "trunc", 0 => N::Math1(f64::trunc);
+    "atan2", 2 => N::Math2(f64::atan2);
+    "hypot", 2 => N::Math2(f64::hypot);
+    "pow", 2 => N::Math2(f64::powf);
+    "remainder", 2 => N::Math2(num::remainder);
+    "jn", 2 => N::Math2(num::jn);
+    "yn", 2 => N::Math2(num::yn);
+    "copysign", 2 => N::Math2(f64::copysign);
+    "drem", 2 => N::Math2(num::drem);
+    "fdim", 2 => N::Math2(num::fdim);
+    "fmax", 2 => N::Math2(f64::max);
+    "fmin", 2 => N::Math2(f64::min);
+    "fmod", 2 => N::Math2(num::fmod);
+    "nextafter", 2 => N::Math2(num::nextafter);
+    "nexttoward", 2 => N::Math2(num::nexttoward);
+    "scalb", 2 => N::Math2(num::scalb);
+    "scalbln", 2 => N::Math2(num::scalbln);
+    "ldexp", 2 => N::Math2(num::ldexp);
+    "fma", 3 => N::Math3(num::fma);
+    "frexp", 0 => N::Frexp;
+    "modf", 0 => N::Modf;
+    "lgamma_r", 0 => N::LGammaR;
+}
+
+pub const GETPATH: usize = 29;
+
+pub fn lookup(name: &str, arity: usize) -> Option<usize> {
+    let mut i = 0;
+    while i < TABLE.len() {
+        if TABLE[i].0 == name && TABLE[i].1 == arity {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}
+
+pub fn names() -> Vec<String> {
+    TABLE.iter().filter(|e| !e.0.starts_with('_')).map(|e| format!("{}/{}", e.0, e.1)).collect()
+}
+
+/// A value as jq shows it inside error messages.
+pub fn trunc(v: &Value) -> String {
+    json::to_json_trunc(v, 15)
+}
+
+fn type_error(v: &Value, msg: &str) -> Raise {
+    Raise::Error(err(format!("{} ({}) {}", v.type_name(), trunc(v), msg)))
+}
+
+fn type_error2(a: &Value, b: &Value, msg: &str) -> Raise {
+    Raise::Error(err(format!("{} ({}) and {} ({}) {}", a.type_name(), trunc(a), b.type_name(), trunc(b), msg)))
+}
+
+fn msg(m: &str) -> Raise {
+    Raise::Error(err(m.to_string()))
+}
+
+fn num_of(v: &Value) -> Option<f64> {
+    v.as_f64()
+}
+
+pub fn plus(a: Value, b: Value) -> R {
+    match (a, b) {
+        (Value::Null, b) => Ok(b),
+        (a, Value::Null) => Ok(a),
+        (a, b) => match (&a, &b) {
+            (Value::Num(_) | Value::Lit(_), Value::Num(_) | Value::Lit(_)) => Ok(Value::Num(num_of(&a).unwrap_or(0.0) + num_of(&b).unwrap_or(0.0))),
+            (Value::Str(x), Value::Str(y)) => {
+                let mut s = String::with_capacity(x.len() + y.len());
+                s.push_str(x);
+                s.push_str(y);
+                Ok(Value::string(s))
+            }
+            (Value::Arr(_), Value::Arr(y)) => {
+                let y = y.clone();
+                if let Value::Arr(mut x) = a {
+                    Rc::make_mut(&mut x).extend(y.iter().cloned());
+                    return Ok(Value::Arr(x));
+                }
+                Ok(Value::Null)
+            }
+            (Value::Obj(_), Value::Obj(y)) => {
+                let y = y.clone();
+                if let Value::Obj(mut x) = a {
+                    let m = Rc::make_mut(&mut x);
+                    for (k, v) in y.entries() {
+                        m.insert(k.clone(), v.clone());
+                    }
+                    return Ok(Value::Obj(x));
+                }
+                Ok(Value::Null)
+            }
+            _ => Err(type_error2(&a, &b, "cannot be added")),
+        },
+    }
+}
+
+fn minus(a: &Value, b: &Value) -> R {
+    match (a, b) {
+        (Value::Num(_) | Value::Lit(_), Value::Num(_) | Value::Lit(_)) => Ok(Value::Num(num_of(a).unwrap_or(0.0) - num_of(b).unwrap_or(0.0))),
+        (Value::Arr(x), Value::Arr(y)) => {
+            let mut out = Vec::new();
+            for e in x.iter() {
+                let mut keep = true;
+                for f in y.iter() {
+                    if equal(e, f) {
+                        keep = false;
+                        break;
+                    }
+                }
+                if keep {
+                    out.push(e.clone());
+                }
+            }
+            Ok(Value::arr(out))
+        }
+        _ => Err(type_error2(a, b, "cannot be subtracted")),
+    }
+}
+
+fn merge_recursive(a: &Map, b: &Map) -> Map {
+    let mut out = a.clone();
+    for (k, bv) in b.entries() {
+        let merged = match (out.get(k), bv) {
+            (Some(Value::Obj(x)), Value::Obj(y)) => Value::obj(merge_recursive(x, y)),
+            _ => bv.clone(),
+        };
+        out.insert(k.clone(), merged);
+    }
+    out
+}
+
+fn multiply(a: &Value, b: &Value) -> R {
+    match (a, b) {
+        (Value::Num(_) | Value::Lit(_), Value::Num(_) | Value::Lit(_)) => Ok(Value::Num(num_of(a).unwrap_or(0.0) * num_of(b).unwrap_or(0.0))),
+        (Value::Str(s), Value::Num(_) | Value::Lit(_)) | (Value::Num(_) | Value::Lit(_), Value::Str(s)) => {
+            let d = if let Value::Str(_) = a { num_of(b) } else { num_of(a) }.unwrap_or(0.0);
+            if d < 0.0 || d.is_nan() {
+                return Ok(Value::Null);
+            }
+            let n = if d > i32::MAX as f64 { i32::MAX as usize } else { d as usize };
+            let total = s.len().saturating_mul(n);
+            if total > (i32::MAX as usize) {
+                return Err(msg("Repeat string result too long"));
+            }
+            Ok(Value::string(s.repeat(n)))
+        }
+        (Value::Obj(x), Value::Obj(y)) => Ok(Value::obj(merge_recursive(x, y))),
+        _ => Err(type_error2(a, b, "cannot be multiplied")),
+    }
+}
+
+fn divide(a: &Value, b: &Value) -> R {
+    match (a, b) {
+        (Value::Num(_) | Value::Lit(_), Value::Num(_) | Value::Lit(_)) => {
+            let d = num_of(b).unwrap_or(0.0);
+            if d == 0.0 {
+                return Err(type_error2(a, b, "cannot be divided because the divisor is zero"));
+            }
+            Ok(Value::Num(num_of(a).unwrap_or(0.0) / d))
+        }
+        (Value::Str(x), Value::Str(y)) => Ok(split_str(x, y)),
+        _ => Err(type_error2(a, b, "cannot be divided")),
+    }
+}
+
+fn dtoi(n: f64) -> i64 {
+    if n < i64::MIN as f64 {
+        i64::MIN
+    } else if -n < i64::MIN as f64 {
+        i64::MAX
+    } else {
+        n as i64
+    }
+}
+
+fn modulo(a: &Value, b: &Value) -> R {
+    match (a, b) {
+        (Value::Num(_) | Value::Lit(_), Value::Num(_) | Value::Lit(_)) => {
+            let (na, nb) = (num_of(a).unwrap_or(0.0), num_of(b).unwrap_or(0.0));
+            if na.is_nan() || nb.is_nan() {
+                return Ok(Value::Num(f64::NAN));
+            }
+            let bi = dtoi(nb);
+            if bi == 0 {
+                return Err(type_error2(a, b, "cannot be divided (remainder) because the divisor is zero"));
+            }
+            let r = if bi == -1 { 0 } else { dtoi(na) % bi };
+            Ok(Value::Num(r as f64))
+        }
+        _ => Err(type_error2(a, b, "cannot be divided (remainder)")),
+    }
+}
+
+/// Splits on a literal separator; an empty separator splits into characters, like jq.
+pub fn split_str(s: &str, sep: &str) -> Value {
+    let mut out = Vec::new();
+    if s.is_empty() {
+        return Value::arr(out);
+    }
+    if sep.is_empty() {
+        for c in s.chars() {
+            out.push(Value::string(c.to_string()));
+        }
+        return Value::arr(out);
+    }
+    for part in s.split(sep) {
+        out.push(Value::str(part));
+    }
+    Value::arr(out)
+}
+
+fn negate(v: Value) -> R {
+    match v {
+        Value::Num(x) => Ok(Value::Num(-x)),
+        Value::Lit(n) => Ok(json::number_value(num::negate(&n))),
+        other => Err(type_error(&other, "cannot be negated")),
+    }
+}
+
+fn is_ws(c: char) -> bool {
+    matches!(c as u32, 0x09..=0x0d | 0x20 | 0x85 | 0xa0 | 0x1680 | 0x2000..=0x200a | 0x2028 | 0x2029 | 0x202f | 0x205f | 0x3000)
+}
+
+fn trim(v: &Value, left: bool, right: bool) -> R {
+    let s = match v {
+        Value::Str(s) => s,
+        _ => return Err(msg("trim input must be a string")),
+    };
+    let mut t: &str = s;
+    if left {
+        t = t.trim_start_matches(is_ws);
+    }
+    if right {
+        t = t.trim_end_matches(is_ws);
+    }
+    if t.len() == s.len() {
+        return Ok(v.clone());
+    }
+    Ok(Value::str(t))
+}
+
+fn explode(s: &str) -> Value {
+    Value::arr(s.chars().map(|c| Value::Num(c as u32 as f64)).collect())
+}
+
+fn implode(v: &Value) -> R {
+    let a = match v {
+        Value::Arr(a) => a,
+        _ => return Err(msg("implode input must be an array")),
+    };
+    let mut s = String::with_capacity(a.len());
+    for n in a.iter() {
+        let d = match n.as_f64() {
+            Some(d) if !d.is_nan() => d,
+            _ => return Err(type_error(n, "can't be imploded, unicode codepoint needs to be numeric")),
+        };
+        let cp = ops::to_int(d);
+        let c = if cp < 0 || cp > 0x10FFFF || (0xD800..=0xDFFF).contains(&cp) { '\u{FFFD}' } else { char::from_u32(cp as u32).unwrap_or('\u{FFFD}') };
+        s.push(c);
+    }
+    Ok(Value::string(s))
+}
+
+/// Byte offsets of each match of `needle`, as codepoint offsets like jq's _strindices.
+fn strindices(h: &Value, n: &Value) -> R {
+    let (hs, ns) = match (h, n) {
+        (Value::Str(a), Value::Str(b)) => (a, b),
+        _ => return Err(msg("_strindices requires string inputs")),
+    };
+    let mut out = Vec::new();
+    if ns.is_empty() {
+        return Ok(Value::arr(out));
+    }
+    let hb = hs.as_bytes();
+    let nb = ns.as_bytes();
+    let mut i = 0;
+    let mut cp = 0usize;
+    let mut last = 0usize;
+    while i + nb.len() <= hb.len() {
+        if &hb[i..i + nb.len()] == nb {
+            cp += count_chars(&hb[last..i]);
+            last = i;
+            out.push(Value::Num(cp as f64));
+        }
+        i += 1;
+    }
+    Ok(Value::arr(out))
+}
+
+fn count_chars(b: &[u8]) -> usize {
+    let mut n = 0;
+    for &c in b {
+        if c & 0xC0 != 0x80 {
+            n += 1;
+        }
+    }
+    n
+}
+
+fn length(v: &Value) -> R {
+    match v {
+        Value::Arr(a) => Ok(Value::Num(a.len() as f64)),
+        Value::Obj(m) => Ok(Value::Num(m.len() as f64)),
+        Value::Str(s) => Ok(Value::Num(s.chars().count() as f64)),
+        Value::Num(x) => Ok(Value::Num(x.abs())),
+        Value::Lit(n) => Ok(json::number_value(num::abs(n))),
+        Value::Null => Ok(Value::Num(0.0)),
+        _ => Err(type_error(v, "has no length")),
+    }
+}
+
+pub fn tostring(v: &Value) -> Value {
+    match v {
+        Value::Str(_) => v.clone(),
+        _ => Value::string(json::to_json(v)),
+    }
+}
+
+fn minmax(values: &Value, keys: &Value, is_min: bool) -> R {
+    let (vs, ks) = match (values, keys) {
+        (Value::Arr(v), Value::Arr(k)) => (v, k),
+        _ => return Err(type_error2(values, keys, "cannot be iterated over")),
+    };
+    if vs.len() != ks.len() {
+        return Err(type_error2(values, keys, "have wrong length"));
+    }
+    if vs.is_empty() {
+        return Ok(Value::Null);
+    }
+    let mut ret = 0;
+    let mut i = 1;
+    while i < vs.len() {
+        let c = compare(&ks[i], &ks[ret]);
+        if (c == Ordering::Less) == is_min {
+            ret = i;
+        }
+        i += 1;
+    }
+    Ok(vs[ret].clone())
+}
+
+fn sort_args(input: &Value, keys: &Value) -> Result<(Rc<Vec<Value>>, Rc<Vec<Value>>), Raise> {
+    match (input, keys) {
+        (Value::Arr(a), Value::Arr(k)) if a.len() == k.len() => Ok((a.clone(), k.clone())),
+        _ => Err(type_error2(input, keys, "cannot be sorted, as they are not both arrays")),
+    }
+}
+
+fn format(input: &Value, fmt: &Value) -> R {
+    let f = match fmt {
+        Value::Str(f) => f.as_str(),
+        _ => return Err(type_error(fmt, "is not a valid format")),
+    };
+    match f {
+        "json" => Ok(Value::string(json::to_json(input))),
+        "text" => Ok(tostring(input)),
+        "csv" | "tsv" => {
+            let a = match input {
+                Value::Arr(a) => a,
+                _ => {
+                    return Err(type_error(input, if f == "csv" { "cannot be csv-formatted, only array" } else { "cannot be tsv-formatted, only array" }));
+                }
+            };
+            let mut line = String::new();
+            let mut first = true;
+            for x in a.iter() {
+                if !first {
+                    line.push_str(if f == "csv" { "," } else { "\t" });
+                }
+                first = false;
+                match x {
+                    Value::Null => {}
+                    Value::True | Value::False => line.push_str(&json::to_json(x)),
+                    Value::Num(_) | Value::Lit(_) => {
+                        if !x.as_f64().unwrap_or(0.0).is_nan() {
+                            line.push_str(&json::to_json(x));
+                        }
+                    }
+                    Value::Str(s) => {
+                        if f == "csv" {
+                            line.push('"');
+                            line.push_str(&s.replace('"', "\"\""));
+                            line.push('"');
+                        } else {
+                            for c in s.chars() {
+                                match c {
+                                    '\t' => line.push_str("\\t"),
+                                    '\r' => line.push_str("\\r"),
+                                    '\n' => line.push_str("\\n"),
+                                    '\\' => line.push_str("\\\\"),
+                                    '\0' => line.push_str("\\0"),
+                                    _ => line.push(c),
+                                }
+                            }
+                        }
+                    }
+                    _ => return Err(type_error(x, "is not valid in a csv row")),
+                }
+            }
+            Ok(Value::string(line))
+        }
+        "html" => {
+            let s = tostring(input);
+            let mut out = String::new();
+            for c in s.as_str().unwrap_or("").chars() {
+                match c {
+                    '&' => out.push_str("&amp;"),
+                    '<' => out.push_str("&lt;"),
+                    '>' => out.push_str("&gt;"),
+                    '\'' => out.push_str("&apos;"),
+                    '"' => out.push_str("&quot;"),
+                    '\0' => out.push_str("\\0"),
+                    _ => out.push(c),
+                }
+            }
+            Ok(Value::string(out))
+        }
+        "uri" => {
+            let s = tostring(input);
+            let mut out = String::new();
+            for b in s.as_str().unwrap_or("").bytes() {
+                if b.is_ascii_alphanumeric() || b == b'-' || b == b'_' || b == b'.' || b == b'~' {
+                    out.push(b as char);
+                } else {
+                    out.push_str(&format!("%{:02X}", b));
+                }
+            }
+            Ok(Value::string(out))
+        }
+        "urid" => {
+            let s = tostring(input);
+            let st = s.as_str().unwrap_or("");
+            match uri_decode(st) {
+                Some(d) => Ok(Value::string(d)),
+                None => Err(type_error(&s, "is not a valid uri encoding")),
+            }
+        }
+        "sh" => {
+            let items: Vec<Value> = match input {
+                Value::Arr(a) => a.as_ref().clone(),
+                v => vec![v.clone()],
+            };
+            let mut line = String::new();
+            let mut first = true;
+            for x in &items {
+                if !first {
+                    line.push(' ');
+                }
+                first = false;
+                match x {
+                    Value::Str(s) => {
+                        line.push('\'');
+                        line.push_str(&s.replace('\'', "'\\''"));
+                        line.push('\'');
+                    }
+                    Value::Arr(_) | Value::Obj(_) => return Err(type_error(x, "can not be escaped for shell")),
+                    _ => line.push_str(&json::to_json(x)),
+                }
+            }
+            Ok(Value::string(line))
+        }
+        "base64" => {
+            let s = tostring(input);
+            Ok(Value::string(base64_encode(s.as_str().unwrap_or("").as_bytes())))
+        }
+        "base64d" => {
+            let s = tostring(input);
+            match base64_decode(s.as_str().unwrap_or("").as_bytes()) {
+                Ok(bytes) => Ok(Value::string(json::utf8_lossy(bytes))),
+                Err(m) => Err(type_error(&s, m)),
+            }
+        }
+        "base32" => {
+            let s = tostring(input);
+            Ok(Value::string(base32_encode(s.as_str().unwrap_or("").as_bytes())))
+        }
+        "base32d" => {
+            let s = tostring(input);
+            match base32_decode(s.as_str().unwrap_or("").as_bytes()) {
+                Some(bytes) => Ok(Value::string(json::utf8_lossy(bytes))),
+                None => Err(type_error(&s, "is not valid base32 data")),
+            }
+        }
+        _ => Err(msg(&format!("{} is not a valid format", f))),
+    }
+}
+
+fn hexval(c: u8) -> Option<u8> {
+    match c {
+        b'0'..=b'9' => Some(c - b'0'),
+        b'a'..=b'f' => Some(c - b'a' + 10),
+        b'A'..=b'F' => Some(c - b'A' + 10),
+        _ => None,
+    }
+}
+
+fn uri_decode(s: &str) -> Option<String> {
+    let b = s.as_bytes();
+    let mut out: Vec<u8> = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] != b'%' {
+            out.push(b[i]);
+            i += 1;
+            continue;
+        }
+        let hi = hexval(*b.get(i + 1)?)?;
+        let lo = hexval(*b.get(i + 2)?)?;
+        out.push(hi * 16 + lo);
+        i += 3;
+    }
+    String::from_utf8(out).ok()
+}
+
+const B64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+fn base64_encode(data: &[u8]) -> String {
+    let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
+    let mut i = 0;
+    while i < data.len() {
+        let n = (data.len() - i).min(3);
+        let mut code: u32 = 0;
+        for j in 0..3 {
+            code <<= 8;
+            if j < n {
+                code |= data[i + j] as u32;
+            }
+        }
+        let mut buf = [0u8; 4];
+        for j in 0..4 {
+            buf[j] = B64[((code >> (18 - j * 6)) & 0x3f) as usize];
+        }
+        if n < 3 {
+            buf[3] = b'=';
+        }
+        if n < 2 {
+            buf[2] = b'=';
+        }
+        for c in buf {
+            out.push(c as char);
+        }
+        i += 3;
+    }
+    out
+}
+
+fn b64_val(c: u8) -> Option<u32> {
+    match c {
+        b'A'..=b'Z' => Some((c - b'A') as u32),
+        b'a'..=b'z' => Some((c - b'a' + 26) as u32),
+        b'0'..=b'9' => Some((c - b'0' + 52) as u32),
+        b'+' => Some(62),
+        b'/' => Some(63),
+        _ => None,
+    }
+}
+
+fn base64_decode(data: &[u8]) -> Result<Vec<u8>, &'static str> {
+    let mut out = Vec::with_capacity(data.len() * 3 / 4 + 1);
+    let mut code: u32 = 0;
+    let mut n = 0;
+    for &c in data {
+        if c == b'=' {
+            break;
+        }
+        let v = b64_val(c).ok_or("is not valid base64 data")?;
+        code = (code << 6) | v;
+        n += 1;
+        if n == 4 {
+            out.push((code >> 16) as u8);
+            out.push((code >> 8) as u8);
+            out.push(code as u8);
+            n = 0;
+            code = 0;
+        }
+    }
+    match n {
+        3 => {
+            out.push((code >> 10) as u8);
+            out.push((code >> 2) as u8);
+        }
+        2 => out.push((code >> 4) as u8),
+        1 => return Err("trailing base64 byte found"),
+        _ => {}
+    }
+    Ok(out)
+}
+
+const B32: &[u8; 32] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+
+fn base32_encode(data: &[u8]) -> String {
+    let mut out = String::new();
+    let mut i = 0;
+    while i < data.len() {
+        let n = (data.len() - i).min(5);
+        let mut code: u64 = 0;
+        for j in 0..5 {
+            code <<= 8;
+            if j < n {
+                code |= data[i + j] as u64;
+            }
+        }
+        let chars = match n {
+            1 => 2,
+            2 => 4,
+            3 => 5,
+            4 => 7,
+            _ => 8,
+        };
+        for j in 0..8 {
+            if j < chars {
+                out.push(B32[((code >> (35 - j * 5)) & 31) as usize] as char);
+            } else {
+                out.push('=');
+            }
+        }
+        i += 5;
+    }
+    out
+}
+
+fn base32_decode(data: &[u8]) -> Option<Vec<u8>> {
+    let mut out = Vec::new();
+    let mut buf: u64 = 0;
+    let mut bits = 0;
+    for &c in data {
+        if c == b'=' {
+            break;
+        }
+        let v = match c {
+            b'A'..=b'Z' => c - b'A',
+            b'2'..=b'7' => c - b'2' + 26,
+            _ => return None,
+        } as u64;
+        buf = (buf << 5) | v;
+        bits += 5;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((buf >> bits) as u8);
+            buf &= (1 << bits) - 1;
+        }
+    }
+    Some(out)
+}
+
+fn match_impl(input: &Value, re: &Value, flags: &Value, test: &Value) -> R {
+    let s = match input {
+        Value::Str(s) => s,
+        _ => return Err(type_error(input, "cannot be matched, as it is not a string")),
+    };
+    let pat = match re {
+        Value::Str(p) => p,
+        _ => return Err(type_error(re, "is not a string")),
+    };
+    let mut global = false;
+    let mut fl = String::new();
+    match flags {
+        Value::Str(f) => {
+            for c in f.chars() {
+                match c {
+                    'g' => global = true,
+                    'i' | 'x' | 'm' | 's' | 'p' | 'l' | 'n' => fl.push(c),
+                    _ => return Err(msg(&format!("{} is not a valid modifier string", f))),
+                }
+            }
+        }
+        Value::Null => {}
+        _ => return Err(type_error(flags, "is not a string")),
+    }
+    let testmode = equal(test, &Value::True);
+    let compiled = regex::compile(pat, &fl).map_err(|e| Raise::Error(Value::string(e)))?;
+    let found = regex::find(&compiled, s, global && !testmode).map_err(|e| Raise::Error(Value::string(e)))?;
+    if testmode {
+        return Ok(Value::from_bool(!found.is_empty()));
+    }
+    let mut out = Vec::with_capacity(found.len());
+    for m in found {
+        let mut caps = Vec::with_capacity(m.captures.len());
+        for c in m.captures {
+            let mut cm = Map::new();
+            let name = match c.name {
+                Some(n) => Value::string(n),
+                None => Value::Null,
+            };
+            let string = match c.string {
+                Some(s) => Value::string(s),
+                None => Value::Null,
+            };
+            // jq builds empty and missing captures with a different key order.
+            if c.length == 0 {
+                cm.insert(key("offset"), Value::Num(c.offset as f64));
+                cm.insert(key("string"), string);
+                cm.insert(key("length"), Value::Num(0.0));
+            } else {
+                cm.insert(key("offset"), Value::Num(c.offset as f64));
+                cm.insert(key("length"), Value::Num(c.length as f64));
+                cm.insert(key("string"), string);
+            }
+            cm.insert(key("name"), name);
+            caps.push(Value::obj(cm));
+        }
+        let mut mm = Map::new();
+        mm.insert(key("offset"), Value::Num(m.offset as f64));
+        mm.insert(key("length"), Value::Num(m.length as f64));
+        mm.insert(key("string"), Value::string(m.string));
+        mm.insert(key("captures"), Value::arr(caps));
+        out.push(Value::obj(mm));
+    }
+    Ok(Value::arr(out))
+}
+
+pub fn key(s: &str) -> Rc<String> {
+    Rc::new(s.to_string())
+}
+
+fn tm_to_value(tm: &time::Tm) -> Value {
+    Value::arr(vec![
+        Value::Num(tm.year as f64),
+        Value::Num(tm.mon as f64),
+        Value::Num(tm.mday as f64),
+        Value::Num(tm.hour as f64),
+        Value::Num(tm.min as f64),
+        Value::Num(tm.sec),
+        Value::Num(tm.wday as f64),
+        Value::Num(tm.yday as f64),
+    ])
+}
+
+/// jq's jv2tm: reads up to 8 numbers; `None` if one isn't a number.
+fn value_to_tm(v: &Value) -> Option<time::Tm> {
+    let a = match v {
+        Value::Arr(a) => a,
+        _ => return None,
+    };
+    let mut f = [0i64; 8];
+    let mut sec = 0.0;
+    let mut i = 0;
+    while i < 8 && i < a.len() {
+        let d = a[i].as_f64()?;
+        if d.is_nan() {
+            return None;
+        }
+        let d = if i == 0 { d - 1900.0 } else { d };
+        let n = if d < i32::MIN as f64 { i32::MIN as i64 } else if d > i32::MAX as f64 { i32::MAX as i64 } else { d as i64 };
+        f[i] = if i == 0 { n + 1900 } else { n };
+        if i == 5 {
+            sec = n as f64;
+        }
+        i += 1;
+    }
+    Some(time::Tm { year: f[0], mon: f[1], mday: f[2], hour: f[3], min: f[4], sec, wday: f[6], yday: f[7], gmtoff: 0, zone: "UTC".to_string() })
+}
+
+fn time_err(e: String) -> Raise {
+    Raise::Error(Value::string(e))
+}
+
+pub fn call(id: usize, ctx: &mut Ctx, input: Value, args: Vec<Value>) -> R {
+    let a0 = || args.first().cloned().unwrap_or(Value::Null);
+    let a1 = || args.get(1).cloned().unwrap_or(Value::Null);
+    let a2 = || args.get(2).cloned().unwrap_or(Value::Null);
+    match TABLE[id].2 {
+        N::Plus => plus(a0(), a1()),
+        N::Minus => minus(&a0(), &a1()),
+        N::Multiply => multiply(&a0(), &a1()),
+        N::Divide => divide(&a0(), &a1()),
+        N::Mod => modulo(&a0(), &a1()),
+        N::Equal => Ok(Value::from_bool(equal(&a0(), &a1()))),
+        N::NotEqual => Ok(Value::from_bool(!equal(&a0(), &a1()))),
+        N::Less => Ok(Value::from_bool(compare(&a0(), &a1()) == Ordering::Less)),
+        N::LessEq => Ok(Value::from_bool(compare(&a0(), &a1()) != Ordering::Greater)),
+        N::Greater => Ok(Value::from_bool(compare(&a0(), &a1()) == Ordering::Greater)),
+        N::GreaterEq => Ok(Value::from_bool(compare(&a0(), &a1()) != Ordering::Less)),
+        N::Negate => negate(input),
+        N::ToJson => Ok(Value::string(json::to_json(&input))),
+        N::FromJson => match &input {
+            Value::Str(s) => json::parse_one(s).map_err(|e| Raise::Error(Value::string(e))),
+            _ => Err(type_error(&input, "only strings can be parsed")),
+        },
+        N::ToNumber => match &input {
+            Value::Num(_) | Value::Lit(_) => Ok(input),
+            Value::Str(s) => match num::tonumber(s) {
+                Some(n) => Ok(json::number_value(n)),
+                None => Err(type_error(&input, "cannot be parsed as a number")),
+            },
+            _ => Err(type_error(&input, "cannot be parsed as a number")),
+        },
+        N::ToBoolean => match &input {
+            Value::True | Value::False => Ok(input),
+            Value::Str(s) if s.as_str() == "true" => Ok(Value::True),
+            Value::Str(s) if s.as_str() == "false" => Ok(Value::False),
+            _ => Err(type_error(&input, "cannot be parsed as a boolean")),
+        },
+        N::ToString => Ok(tostring(&input)),
+        N::Keys | N::KeysUnsorted => match &input {
+            Value::Obj(_) | Value::Arr(_) => ops::keys(&input, matches!(TABLE[id].2, N::Keys)).map_err(Raise::Error),
+            _ => Err(type_error(&input, "has no keys")),
+        },
+        N::StartsWith => match (&input, &a0()) {
+            (Value::Str(a), Value::Str(b)) => Ok(Value::from_bool(a.starts_with(b.as_str()))),
+            _ => Err(msg("startswith() requires string inputs")),
+        },
+        N::EndsWith => match (&input, &a0()) {
+            (Value::Str(a), Value::Str(b)) => Ok(Value::from_bool(a.ends_with(b.as_str()))),
+            _ => Err(msg("endswith() requires string inputs")),
+        },
+        N::Split => match (&input, &a0()) {
+            (Value::Str(a), Value::Str(b)) => Ok(split_str(a, b)),
+            _ => Err(msg("split input and separator must be strings")),
+        },
+        N::Explode => match &input {
+            Value::Str(s) => Ok(explode(s)),
+            _ => Err(msg("explode input must be a string")),
+        },
+        N::Implode => implode(&input),
+        N::StrIndices => strindices(&input, &a0()),
+        N::Trim => trim(&input, true, true),
+        N::LTrim => trim(&input, true, false),
+        N::RTrim => trim(&input, false, true),
+        N::SetPath => ops::setpath(input, &a0(), a1()).map_err(Raise::Error),
+        N::GetPath => ops::getpath(&input, &a0()).map_err(Raise::Error),
+        N::DelPaths => ops::delpaths(input, &a0()).map_err(Raise::Error),
+        N::Has => ops::has(&input, &a0()).map_err(Raise::Error),
+        N::Contains => ops::contains(&input, &a0()).map_err(Raise::Error),
+        N::Length => length(&input),
+        N::Utf8ByteLength => match &input {
+            Value::Str(s) => Ok(Value::Num(s.len() as f64)),
+            _ => Err(type_error(&input, "only strings have UTF-8 byte length")),
+        },
+        N::Type => Ok(Value::str(input.type_name())),
+        N::IsInfinite => Ok(Value::from_bool(input.as_f64().map(|x| x.is_infinite()).unwrap_or(false))),
+        N::IsNan => Ok(Value::from_bool(input.as_f64().map(|x| x.is_nan()).unwrap_or(false))),
+        N::IsNormal => Ok(Value::from_bool(input.as_f64().map(|x| x.is_normal()).unwrap_or(false))),
+        N::Infinite => Ok(Value::Num(f64::INFINITY)),
+        N::Nan => Ok(Value::Num(f64::NAN)),
+        N::Sort => match &input {
+            Value::Arr(a) => {
+                let mut v = a.as_ref().clone();
+                ops::sort_values(&mut v);
+                Ok(Value::arr(v))
+            }
+            _ => Err(type_error(&input, "cannot be sorted, as it is not an array")),
+        },
+        N::SortByImpl => {
+            let (a, k) = sort_args(&input, &a0())?;
+            Ok(Value::arr(ops::sort_by_keys(&a, &k).into_iter().map(|p| p.0).collect()))
+        }
+        N::GroupByImpl => {
+            let (a, k) = sort_args(&input, &a0())?;
+            Ok(ops::group(&a, &k))
+        }
+        N::Unique => match &input {
+            Value::Arr(a) => Ok(ops::unique(a, a)),
+            _ => Err(type_error(&input, "cannot be sorted, as it is not an array")),
+        },
+        N::UniqueByImpl => {
+            let (a, k) = sort_args(&input, &a0())?;
+            Ok(ops::unique(&a, &k))
+        }
+        N::BSearch => match &input {
+            Value::Arr(a) => {
+                let t = a0();
+                let (mut lo, mut hi) = (0usize, a.len());
+                while lo < hi {
+                    let mid = lo + (hi - lo) / 2;
+                    match compare(&t, &a[mid]) {
+                        Ordering::Equal => return Ok(Value::Num(mid as f64)),
+                        Ordering::Less => hi = mid,
+                        Ordering::Greater => lo = mid + 1,
+                    }
+                }
+                Ok(Value::Num(-1.0 - lo as f64))
+            }
+            _ => Err(type_error(&input, "cannot be searched from")),
+        },
+        N::Min => minmax(&input, &input, true),
+        N::Max => minmax(&input, &input, false),
+        N::MinByImpl => minmax(&input, &a0(), true),
+        N::MaxByImpl => minmax(&input, &a0(), false),
+        N::Error => Err(Raise::Error(input)),
+        N::Format => format(&input, &a0()),
+        N::Env => Ok(ctx.env.clone()),
+        N::Halt => Err(Raise::Halt(0, None)),
+        N::HaltError => match a0().as_f64() {
+            Some(code) => Err(Raise::Halt(code as i32, Some(input))),
+            None => Err(type_error(&input, "halt_error/1: number required")),
+        },
+        N::GetSearchList => Ok(Value::arr(ctx.search_list.iter().map(|s| Value::str(s)).collect())),
+        N::GetProgOrigin => Ok(ctx.prog_origin.clone()),
+        N::GetJqOrigin => Ok(ctx.jq_origin.clone()),
+        N::MatchImpl => match_impl(&input, &a0(), &a1(), &a2()),
+        N::ModuleMeta => match &input {
+            Value::Str(name) => {
+                let origin = match &ctx.jq_origin {
+                    Value::Str(o) => o.as_str().to_string(),
+                    _ => String::new(),
+                };
+                crate::program::module_meta(name, &ctx.search_list, &origin).map_err(|e| Raise::Error(Value::string(e)))
+            }
+            _ => Err(msg("modulemeta input module name must be a string")),
+        },
+        N::Input => match ctx.inputs.as_mut() {
+            Some(src) => match src.next_input() {
+                Some(Ok(v)) => Ok(v),
+                Some(Err(e)) => Err(Raise::Error(e)),
+                None => Err(msg("break")),
+            },
+            None => Err(msg("break")),
+        },
+        N::Debug => {
+            let mut s = String::from("[\"DEBUG:\",");
+            json::dump(&input, &json::Style { indent: 0, tab: false, sort_keys: false, ascii: ctx.ascii, colors: None }, &mut s);
+            s.push(']');
+            eprintln!("{}", s);
+            Ok(input)
+        }
+        N::Stderr => {
+            use std::io::Write;
+            let s = json::to_json(&input);
+            let _ = std::io::stderr().write_all(s.as_bytes());
+            Ok(input)
+        }
+        N::StrPTime => match (&input, &a0()) {
+            (Value::Str(s), Value::Str(f)) => {
+                let tm = time::strptime(s, f).map_err(time_err)?;
+                Ok(tm_to_value(&tm))
+            }
+            (Value::Str(_), _) => Err(type_error(&a0(), "strptime/1 requires a string format")),
+            _ => Err(type_error(&input, "strptime/1 requires string inputs and arguments")),
+        },
+        N::StrFTime | N::StrFLocalTime => {
+            let local = matches!(TABLE[id].2, N::StrFLocalTime);
+            let name = if local { "strflocaltime" } else { "strftime" };
+            let tm = match &input {
+                Value::Num(_) | Value::Lit(_) => {
+                    let t = input.as_f64().unwrap_or(0.0);
+                    if local { time::localtime(t) } else { time::gmtime(t) }.map_err(time_err)?
+                }
+                Value::Arr(_) => match value_to_tm(&input) {
+                    Some(tm) => {
+                        let t = time::mktime(&tm).map_err(time_err)?;
+                        if local { time::localtime(t) } else { time::gmtime(t) }.map_err(time_err)?
+                    }
+                    None => return Err(msg(&format!("{}/1 requires parsed datetime inputs", name))),
+                },
+                _ => return Err(msg(&format!("{}/1 requires parsed datetime inputs", name))),
+            };
+            let f = match a0() {
+                Value::Str(f) => f,
+                _ => return Err(msg(&format!("{}/1 requires a string format", name))),
+            };
+            let out = if local { time::strflocaltime(&tm, &f) } else { time::strftime(&tm, &f) }.map_err(time_err)?;
+            Ok(Value::string(out))
+        }
+        N::MkTime => match &input {
+            Value::Arr(_) => match value_to_tm(&input) {
+                Some(tm) => Ok(Value::Num(time::mktime(&tm).map_err(time_err)?)),
+                None => Err(msg("mktime requires parsed datetime inputs")),
+            },
+            _ => Err(msg("mktime requires array inputs")),
+        },
+        N::GmTime | N::LocalTime => match input.as_f64() {
+            Some(t) => {
+                let local = matches!(TABLE[id].2, N::LocalTime);
+                let tm = if local { time::localtime(t) } else { time::gmtime(t) }.map_err(time_err)?;
+                Ok(tm_to_value(&tm))
+            }
+            None => Err(msg(if matches!(TABLE[id].2, N::LocalTime) { "localtime() requires numeric inputs" } else { "gmtime() requires numeric inputs" })),
+        },
+        N::Now => Ok(Value::Num(time::now())),
+        N::InputFilename => Ok(match &ctx.inputs {
+            Some(src) => src.filename(),
+            None => Value::Null,
+        }),
+        N::InputLineNumber => Ok(match &ctx.inputs {
+            Some(src) => src.line(),
+            None => Value::Num(0.0),
+        }),
+        N::HaveDecnum => Ok(Value::True),
+        N::HaveLiteralNumbers => Ok(Value::True),
+        N::Math1(f) => match input.as_f64() {
+            Some(x) => Ok(Value::Num(f(x))),
+            None => Err(type_error(&input, "number required")),
+        },
+        N::Significand => match input.as_f64() {
+            Some(x) => Ok(Value::Num(num::significand(x))),
+            None => Err(type_error(&input, "number required")),
+        },
+        N::Math2(f) => {
+            let (x, y) = (a0(), a1());
+            match (x.as_f64(), y.as_f64()) {
+                (Some(a), Some(b)) => Ok(Value::Num(f(a, b))),
+                (None, _) => Err(type_error(&x, "number required")),
+                _ => Err(type_error(&y, "number required")),
+            }
+        }
+        N::Math3(f) => {
+            let (x, y, z) = (a0(), a1(), a2());
+            match (x.as_f64(), y.as_f64(), z.as_f64()) {
+                (Some(a), Some(b), Some(c)) => Ok(Value::Num(f(a, b, c))),
+                (None, _, _) => Err(type_error(&x, "number required")),
+                (_, None, _) => Err(type_error(&y, "number required")),
+                _ => Err(type_error(&z, "number required")),
+            }
+        }
+        N::Frexp => match input.as_f64() {
+            Some(x) => {
+                let (m, e) = num::frexp(x);
+                Ok(Value::arr(vec![Value::Num(m), Value::Num(e as f64)]))
+            }
+            None => Err(type_error(&input, "number required")),
+        },
+        N::Modf => match input.as_f64() {
+            Some(x) => {
+                let (f, i) = num::modf(x);
+                Ok(Value::arr(vec![Value::Num(f), Value::Num(i)]))
+            }
+            None => Err(type_error(&input, "number required")),
+        },
+        N::LGammaR => match input.as_f64() {
+            Some(x) => {
+                let (v, sign) = num::lgamma_r(x);
+                Ok(Value::arr(vec![Value::Num(v), Value::Num(sign)]))
+            }
+            None => Err(type_error(&input, "number required")),
+        },
+    }
+}
+
+pub fn kind_of(v: &Value) -> Kind {
+    v.kind()
+}

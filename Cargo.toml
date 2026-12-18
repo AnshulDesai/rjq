@@ -1,0 +1,13 @@
+# Dev build with stock Rust, for fast iteration. The release build is Rattle (BUILD.bazel).
+[package]
+name = "rjq"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+[[bin]]
+name = "rjq"
+path = "src/main.rs"
+
+[profile.release]
+debug = false

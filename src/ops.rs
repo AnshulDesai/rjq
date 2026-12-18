@@ -1,0 +1,521 @@
+//! Indexing, paths and sorting, after jq's jv_aux.c.
+
+use crate::value::{compare, equal, Map, Value};
+use std::cmp::Ordering;
+use std::rc::Rc;
+
+pub type R = Result<Value, Value>;
+
+pub fn err(msg: String) -> Value {
+    Value::string(msg)
+}
+
+fn kind_name(v: &Value) -> &'static str {
+    v.type_name()
+}
+
+/// Converts an index the way C's `(int)` cast of a clamped double does.
+pub fn to_int(d: f64) -> i64 {
+    let d = if d < i32::MIN as f64 { i32::MIN as f64 } else if d > i32::MAX as f64 { i32::MAX as f64 } else { d };
+    d as i64
+}
+
+/// Resolves `{start, end}` against a length, like jq's parse_slice.
+pub fn parse_slice(len: usize, slice: &Map) -> Result<(usize, usize), Value> {
+    let len_f = len as f64;
+    let start_v = slice.get("start").cloned().unwrap_or(Value::Null);
+    let end_v = slice.get("end").cloned().unwrap_or(Value::Null);
+    let start_v = if let Value::Null = start_v { Value::Num(0.0) } else { start_v };
+    let end_v = if let Value::Null = end_v { Value::Num(len_f) } else { end_v };
+    let (mut ds, mut de) = match (start_v.as_f64(), end_v.as_f64()) {
+        (Some(a), Some(b)) => (a, b),
+        _ => return Err(err("Array/string slice indices must be integers".to_string())),
+    };
+    if ds.is_nan() {
+        ds = 0.0;
+    }
+    if ds < 0.0 {
+        ds += len_f;
+    }
+    if ds < 0.0 {
+        ds = 0.0;
+    }
+    if ds > len_f {
+        ds = len_f;
+    }
+    let start = if ds > i32::MAX as f64 { i32::MAX as i64 } else { ds as i64 };
+    if de.is_nan() {
+        de = len_f;
+    }
+    if de < 0.0 {
+        de += len_f;
+    }
+    if de < 0.0 {
+        de = start as f64;
+    }
+    let mut end = if de > i32::MAX as f64 { i32::MAX as i64 } else { de as i64 };
+    if end > len as i64 {
+        end = len as i64;
+    }
+    if end < len as i64 && (end as f64) < de {
+        end += 1;
+    }
+    if end < start {
+        end = start;
+    }
+    Ok((start as usize, end as usize))
+}
+
+pub fn char_len(s: &str) -> usize {
+    s.chars().count()
+}
+
+/// Substring by codepoint offsets.
+pub fn str_slice(s: &str, start: usize, end: usize) -> String {
+    let mut out = String::new();
+    let mut i = 0;
+    for c in s.chars() {
+        if i >= end {
+            break;
+        }
+        if i >= start {
+            out.push(c);
+        }
+        i += 1;
+    }
+    out
+}
+
+pub fn get(t: &Value, k: &Value) -> R {
+    match (t, k) {
+        (Value::Obj(m), Value::Str(s)) => Ok(m.get(s).cloned().unwrap_or(Value::Null)),
+        (Value::Arr(a), Value::Num(_)) | (Value::Arr(a), Value::Lit(_)) => {
+            let d = k.as_f64().unwrap_or(0.0);
+            if d.is_nan() {
+                return Ok(Value::Null);
+            }
+            let mut idx = to_int(d);
+            if idx < 0 {
+                idx += a.len() as i64;
+            }
+            if idx < 0 || idx as usize >= a.len() {
+                return Ok(Value::Null);
+            }
+            Ok(a[idx as usize].clone())
+        }
+        (Value::Arr(a), Value::Obj(sl)) => {
+            let (s, e) = parse_slice(a.len(), sl)?;
+            Ok(Value::arr(a[s..e].to_vec()))
+        }
+        (Value::Str(st), Value::Obj(sl)) => {
+            let (s, e) = parse_slice(char_len(st), sl)?;
+            Ok(Value::string(str_slice(st, s, e)))
+        }
+        (Value::Arr(a), Value::Arr(b)) => Ok(indexes(a, b)),
+        (Value::Null, Value::Str(_)) | (Value::Null, Value::Num(_)) | (Value::Null, Value::Lit(_)) | (Value::Null, Value::Obj(_)) => Ok(Value::Null),
+        _ => {
+            if let Value::Str(s) = k {
+                if s.len() < 30 {
+                    return Err(err(format!("Cannot index {} with string \"{}\"", kind_name(t), s)));
+                }
+            }
+            Err(err(format!("Cannot index {} with {}", kind_name(t), kind_name(k))))
+        }
+    }
+}
+
+pub fn indexes(a: &[Value], b: &[Value]) -> Value {
+    let mut res = Vec::new();
+    if b.is_empty() {
+        return Value::arr(res);
+    }
+    let mut ai = 0;
+    while ai < a.len() {
+        let mut ok = true;
+        let mut bi = 0;
+        while bi < b.len() {
+            if ai + bi >= a.len() || !equal(&a[ai + bi], &b[bi]) {
+                ok = false;
+                break;
+            }
+            bi += 1;
+        }
+        if ok {
+            res.push(Value::Num(ai as f64));
+        }
+        ai += 1;
+    }
+    Value::arr(res)
+}
+
+const MAX_INDEX: i64 = (i32::MAX >> 2) as i64;
+
+pub fn array_set(mut a: Rc<Vec<Value>>, idx: i64, v: Value) -> R {
+    let len = a.len() as i64;
+    let idx = if idx < 0 { len + idx } else { idx };
+    if idx < 0 {
+        return Err(err("Out of bounds negative array index".to_string()));
+    }
+    if idx > MAX_INDEX {
+        return Err(err("Array index too large".to_string()));
+    }
+    let vec = Rc::make_mut(&mut a);
+    let i = idx as usize;
+    if i >= vec.len() {
+        vec.resize(i + 1, Value::Null);
+    }
+    vec[i] = v;
+    Ok(Value::Arr(a))
+}
+
+pub fn set(t: Value, k: &Value, v: Value) -> R {
+    let isnull = matches!(t, Value::Null);
+    match k {
+        Value::Str(key) if isnull || matches!(t, Value::Obj(_)) => {
+            let mut m = match t {
+                Value::Obj(m) => m,
+                _ => Rc::new(Map::new()),
+            };
+            Rc::make_mut(&mut m).insert(key.clone(), v);
+            Ok(Value::Obj(m))
+        }
+        Value::Num(_) | Value::Lit(_) if isnull || matches!(t, Value::Arr(_)) => {
+            let d = k.as_f64().unwrap_or(0.0);
+            if d.is_nan() {
+                return Err(err("Cannot set array element at NaN index".to_string()));
+            }
+            let a = match t {
+                Value::Arr(a) => a,
+                _ => Rc::new(Vec::new()),
+            };
+            array_set(a, to_int(d), v)
+        }
+        Value::Obj(sl) if isnull || matches!(t, Value::Arr(_)) => {
+            let mut a = match t {
+                Value::Arr(a) => a,
+                _ => Rc::new(Vec::new()),
+            };
+            let (s, e) = parse_slice(a.len(), sl)?;
+            match v {
+                Value::Arr(ins) => {
+                    let vec = Rc::make_mut(&mut a);
+                    let tail: Vec<Value> = vec.split_off(e);
+                    vec.truncate(s);
+                    vec.extend(ins.iter().cloned());
+                    vec.extend(tail);
+                    Ok(Value::Arr(a))
+                }
+                _ => Err(err("A slice of an array can only be assigned another array".to_string())),
+            }
+        }
+        Value::Obj(_) if matches!(t, Value::Str(_)) => Err(err("Cannot update string slices".to_string())),
+        _ => Err(err(format!("Cannot update field at {} index of {}", kind_name(k), kind_name(&t)))),
+    }
+}
+
+pub fn has(t: &Value, k: &Value) -> R {
+    match (t, k) {
+        (Value::Null, _) => Ok(Value::False),
+        (Value::Obj(m), Value::Str(s)) => Ok(Value::from_bool(m.contains_key(s))),
+        (Value::Arr(a), Value::Num(_)) | (Value::Arr(a), Value::Lit(_)) => {
+            let d = k.as_f64().unwrap_or(0.0);
+            if d.is_nan() {
+                return Ok(Value::False);
+            }
+            let i = d as i64;
+            Ok(Value::from_bool(i >= 0 && (i as usize) < a.len()))
+        }
+        _ => Err(err(format!("Cannot check whether {} has a {} key", kind_name(t), kind_name(k)))),
+    }
+}
+
+fn dels(t: Value, keys: &[Value]) -> R {
+    if keys.is_empty() {
+        return Ok(t);
+    }
+    match t {
+        Value::Null => Ok(Value::Null),
+        Value::Arr(a) => {
+            let len = a.len();
+            let mut del = vec![false; len];
+            for key in keys {
+                match key {
+                    Value::Num(_) | Value::Lit(_) => {
+                        let mut i = key.as_f64().unwrap_or(0.0) as i64;
+                        if i < 0 {
+                            i += len as i64;
+                        }
+                        if i >= 0 && (i as usize) < len {
+                            del[i as usize] = true;
+                        }
+                    }
+                    Value::Obj(sl) => {
+                        let (s, e) = parse_slice(len, sl)?;
+                        let mut i = s;
+                        while i < e {
+                            del[i] = true;
+                            i += 1;
+                        }
+                    }
+                    _ => return Err(err(format!("Cannot delete {} element of array", kind_name(key)))),
+                }
+            }
+            let mut out = Vec::with_capacity(len);
+            let mut i = 0;
+            while i < len {
+                if !del[i] {
+                    out.push(a[i].clone());
+                }
+                i += 1;
+            }
+            Ok(Value::arr(out))
+        }
+        Value::Obj(mut m) => {
+            for key in keys {
+                match key {
+                    Value::Str(s) => {
+                        Rc::make_mut(&mut m).remove(s);
+                    }
+                    _ => return Err(err(format!("Cannot delete {} field of object", kind_name(key)))),
+                }
+            }
+            Ok(Value::Obj(m))
+        }
+        other => Err(err(format!("Cannot delete fields from {}", kind_name(&other)))),
+    }
+}
+
+pub fn getpath(root: &Value, path: &Value) -> R {
+    let p = match path {
+        Value::Arr(p) => p,
+        _ => return Err(err("Path must be specified as an array".to_string())),
+    };
+    let mut cur = root.clone();
+    for k in p.iter() {
+        if let Value::Null = cur {
+            return Ok(Value::Null);
+        }
+        cur = get(&cur, k)?;
+    }
+    Ok(cur)
+}
+
+/// Sets a value at a path, mutating in place where nothing else shares the data.
+pub fn setpath(root: Value, path: &Value, v: Value) -> R {
+    let p = match path {
+        Value::Arr(p) => p.clone(),
+        _ => return Err(err("Path must be specified as an array".to_string())),
+    };
+    setpath_from(root, &p, 0, v)
+}
+
+fn setpath_from(root: Value, p: &[Value], i: usize, v: Value) -> R {
+    if i == p.len() {
+        return Ok(v);
+    }
+    let key = &p[i];
+    if let Value::Obj(_) = key {
+        let sub = get(&root, key)?;
+        let newsub = setpath_from(sub, p, i + 1, v)?;
+        return set(root, key, newsub);
+    }
+    let sub = get(&root, key)?;
+    // Clear the slot first so the child is uniquely owned and can change in place.
+    let root = set(root, key, Value::Null)?;
+    let newsub = setpath_from(sub, p, i + 1, v)?;
+    set(root, key, newsub)
+}
+
+pub fn delpaths(root: Value, paths: &Value) -> R {
+    let ps = match paths {
+        Value::Arr(p) => p,
+        _ => return Err(err("Paths must be specified as an array".to_string())),
+    };
+    let mut sorted: Vec<Value> = ps.as_ref().clone();
+    sort_values(&mut sorted);
+    for e in &sorted {
+        if !matches!(e, Value::Arr(_)) {
+            return Err(err(format!("Path must be specified as array, not {}", kind_name(e))));
+        }
+    }
+    if sorted.is_empty() {
+        return Ok(root);
+    }
+    if let Value::Arr(first) = &sorted[0] {
+        if first.is_empty() {
+            return Ok(Value::Null);
+        }
+    }
+    let mut refs: Vec<&Vec<Value>> = Vec::with_capacity(sorted.len());
+    for v in &sorted {
+        if let Value::Arr(a) = v {
+            refs.push(a.as_ref());
+        }
+    }
+    delpaths_sorted(root, &refs, 0)
+}
+
+fn delpaths_sorted(mut object: Value, paths: &[&Vec<Value>], start: usize) -> R {
+    let mut delkeys = Vec::new();
+    let mut i = 0;
+    while i < paths.len() {
+        let mut j = i;
+        let delkey = paths[i].len() == start + 1;
+        let key = paths[i][start].clone();
+        while j < paths.len() && equal(&key, &paths[j][start]) {
+            j += 1;
+        }
+        if delkey {
+            delkeys.push(key);
+        } else {
+            let sub = get(&object, &key)?;
+            if !matches!(sub, Value::Null) {
+                let newsub = delpaths_sorted(sub, &paths[i..j], start + 1)?;
+                object = set(object, &key, newsub)?;
+            }
+        }
+        i = j;
+    }
+    dels(object, &delkeys)
+}
+
+pub fn keys(v: &Value, sorted: bool) -> R {
+    match v {
+        Value::Obj(m) => {
+            let ks = if sorted { m.sorted_keys() } else { m.entries().iter().map(|e| e.0.clone()).collect() };
+            Ok(Value::arr(ks.into_iter().map(Value::Str).collect()))
+        }
+        Value::Arr(a) => Ok(Value::arr((0..a.len()).map(|i| Value::Num(i as f64)).collect())),
+        _ => Err(err(format!("{} ({}) has no keys", kind_name(v), crate::json::to_json_trunc(v, 11)))),
+    }
+}
+
+pub fn sort_values(v: &mut Vec<Value>) {
+    v.sort_by(compare);
+}
+
+/// Stable sort of items by their keys, as jq's sort_items.
+pub fn sort_by_keys(items: &[Value], keys: &[Value]) -> Vec<(Value, Value)> {
+    let mut pairs: Vec<(Value, Value)> = Vec::with_capacity(items.len());
+    let mut i = 0;
+    while i < items.len() && i < keys.len() {
+        pairs.push((items[i].clone(), keys[i].clone()));
+        i += 1;
+    }
+    pairs.sort_by(|a, b| compare(&a.1, &b.1));
+    pairs
+}
+
+pub fn group(items: &[Value], keys: &[Value]) -> Value {
+    let pairs = sort_by_keys(items, keys);
+    let mut out = Vec::new();
+    let mut cur: Vec<Value> = Vec::new();
+    let mut cur_key: Option<Value> = None;
+    for (item, key) in pairs {
+        let same = match &cur_key {
+            Some(k) => equal(k, &key),
+            None => false,
+        };
+        if !same && cur_key.is_some() {
+            out.push(Value::arr(std::mem::take(&mut cur)));
+        }
+        if !same {
+            cur_key = Some(key);
+        }
+        cur.push(item);
+    }
+    if cur_key.is_some() {
+        out.push(Value::arr(cur));
+    }
+    Value::arr(out)
+}
+
+pub fn unique(items: &[Value], keys: &[Value]) -> Value {
+    let pairs = sort_by_keys(items, keys);
+    let mut out = Vec::new();
+    let mut cur_key: Option<Value> = None;
+    for (item, key) in pairs {
+        let same = match &cur_key {
+            Some(k) => equal(k, &key),
+            None => false,
+        };
+        if !same {
+            cur_key = Some(key);
+            out.push(item);
+        }
+    }
+    Value::arr(out)
+}
+
+/// jq's `contains`: substring for strings, recursive subset for containers.
+pub fn contains(a: &Value, b: &Value) -> R {
+    if a.kind() == b.kind() {
+        return Ok(Value::from_bool(contains_inner(a, b)));
+    }
+    Err(err(format!(
+        "{} ({}) and {} ({}) cannot have their containment checked",
+        kind_name(a),
+        crate::json::to_json_trunc(a, 11),
+        kind_name(b),
+        crate::json::to_json_trunc(b, 11)
+    )))
+}
+
+fn contains_inner(a: &Value, b: &Value) -> bool {
+    if a.kind() != b.kind() {
+        return false;
+    }
+    match (a, b) {
+        (Value::Obj(ma), Value::Obj(mb)) => {
+            for (k, bv) in mb.entries() {
+                match ma.get(k) {
+                    Some(av) => {
+                        if !contains_inner(av, bv) {
+                            return false;
+                        }
+                    }
+                    None => return false,
+                }
+            }
+            true
+        }
+        (Value::Arr(aa), Value::Arr(ba)) => {
+            for bv in ba.iter() {
+                let mut found = false;
+                for av in aa.iter() {
+                    if contains_inner(av, bv) {
+                        found = true;
+                        break;
+                    }
+                }
+                if !found {
+                    return false;
+                }
+            }
+            true
+        }
+        (Value::Str(sa), Value::Str(sb)) => memmem(sa.as_bytes(), sb.as_bytes()),
+        _ => equal(a, b),
+    }
+}
+
+fn memmem(h: &[u8], n: &[u8]) -> bool {
+    if n.is_empty() {
+        return true;
+    }
+    if n.len() > h.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i + n.len() <= h.len() {
+        if &h[i..i + n.len()] == n {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+pub fn cmp_values(a: &Value, b: &Value) -> Ordering {
+    compare(a, b)
+}

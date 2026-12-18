@@ -1,0 +1,449 @@
+.
+{"a":1,"b":[1,2,{"c":null}]}
+
+.a.b.c
+{"a":{"b":{"c":3}}}
+
+.[] | .x?
+[{"x":1},2,"s",{"x":null}]
+
+[.[] | select(. > 2)]
+[1,2,3,4,5]
+
+map(. * 2)
+[1,2,3]
+
+to_entries
+{"a":1,"b":2}
+
+with_entries(.value += 1)
+{"a":1,"b":2}
+
+[paths]
+{"a":[1,{"b":2}]}
+
+[leaf_paths]
+{"a":[1,{"b":2}]}
+
+path(..)
+{"a":[1]}
+
+del(.a, .b[0])
+{"a":1,"b":[1,2],"c":3}
+
+.a |= . + 1
+{"a":1}
+
+.b //= 5
+{"a":1}
+
+.[1:3]
+[0,1,2,3,4]
+
+.[-2:]
+"abcdef"
+
+reduce .[] as $x (0; . + $x)
+[1,2,3,4]
+
+[foreach .[] as $x (0; . + $x; [$x, .])]
+[1,2,3]
+
+[limit(2; .[])]
+[5,6,7]
+
+first(range(10; 0; -3))
+null
+
+[range(0; 10; 3)]
+null
+
+group_by(.k) | map(length)
+[{"k":1},{"k":2},{"k":1}]
+
+unique_by(length)
+["a","bb","c","dd"]
+
+sort_by(.n, .s)
+[{"n":2,"s":"b"},{"n":1,"s":"z"},{"n":2,"s":"a"}]
+
+min_by(.x), max_by(.x)
+[{"x":3},{"x":1},{"x":2}]
+
+add
+[[1],[2],[3]]
+
+any(. > 2), all(. > 0)
+[1,2,3]
+
+flatten(1)
+[1,[2,[3,[4]]]]
+
+tostream
+{"a":[1,2]}
+
+fromstream(tostream)
+{"a":[1,{"b":2}]}
+
+[splits(", *")]
+"a, b,c,  d"
+
+test("A"; "i")
+"xay"
+
+[match("(a)(b)?"; "g") | .captures | map(.string)]
+"aab"
+
+sub("(?<x>[a-z]+)"; "<\(.x)>")
+"123abc456"
+
+gsub("o"; "0")
+"foo boo"
+
+ascii_downcase, ascii_upcase
+"Hello World"
+
+@base64, (@base64 | @base64d)
+"hello world"
+
+@uri
+"a b&c=d/é"
+
+@csv
+[1,"a,b",null,true,"q\"q"]
+
+@tsv
+["a\tb","c\\d",1]
+
+@sh
+["it's", 1, null]
+
+@html
+"<a href='x'>&</a>"
+
+@json
+{"a":"x\ny"}
+
+@text "v=\(.)"
+[1,2]
+
+"\(1+2) and \(.)"
+"x"
+
+tojson, (tojson|fromjson)
+{"a":[1.5,"x"]}
+
+keys, keys_unsorted
+{"b":1,"a":2}
+
+has("a"), has("z")
+{"a":null}
+
+[.[] | type]
+[null,true,1,"s",[],{}]
+
+length
+[1,2,3]
+
+utf8bytelength
+"héllo"
+
+explode | implode
+"héllo €"
+
+ltrimstr("ab"), rtrimstr("yz")
+"abxyz"
+
+trim, ltrim, rtrim
+"  hi  "
+
+split(",")
+"a,b,,c"
+
+join("-")
+["a",1,null,true]
+
+indices(", ")
+"a, b, c"
+
+index("b"), rindex("b")
+"abcb"
+
+inside("foobar")
+"bar"
+
+contains({a:[1]})
+{"a":[1,2],"b":3}
+
+[.[] | tonumber]
+["1","2.5","-3e2"]
+
+[.[] | tostring]
+[1,"a",[1],{"a":null}]
+
+[.[] | floor, sqrt]
+[4.7, 9]
+
+pow(2; 10), log10
+100
+
+infinite, -infinite, nan | isinfinite, isnan
+null
+
+[.[] | numbers]
+[1,"a",null,2.5]
+
+walk(if type == "number" then . + 1 else . end)
+{"a":[1,{"b":2}]}
+
+getpath(["a","b"])
+{"a":{"b":5}}
+
+setpath(["a","b"]; 1)
+null
+
+delpaths([["a"],["b",0]])
+{"a":1,"b":[1,2]}
+
+to_entries | from_entries
+{"x":1,"y":[2]}
+
+. as [$a, {b: $c}] | [$a, $c]
+[1,{"b":2}]
+
+. as {a: $x} ?// [$x] | $x
+[5]
+
+label $out | .[] | if . > 2 then break $out else . end
+[1,2,3,4]
+
+try error("boom") catch .
+null
+
+try (1/0) catch .
+null
+
+[.[] | try if . == 2 then error("x") else . end catch "caught"]
+[1,2,3]
+
+.[] as $x | $x * 2
+[1,2]
+
+def f(x): x * 2; f(.)
+3
+
+def fac: if . <= 1 then 1 else . * (. - 1 | fac) end; fac
+10
+
+[recurse(if . < 3 then . + 1 else empty end)]
+0
+
+[.. | numbers]
+[1,[2,{"a":3}]]
+
+env | type
+null
+
+$ENV | type
+null
+
+input_filename
+null
+
+$__loc__
+null
+
+[splits("a")]
+"banana"
+
+ascii
+65
+
+@base32, (@base32 | @base32d)
+"hello"
+
+[combinations]
+[[1,2],[3,4]]
+
+transpose
+[[1,2],[3]]
+
+until(. > 100; . * 2)
+1
+
+[while(. < 100; . * 2)]
+1
+
+[repeat(. * 2; . < 50)]
+1
+
+input
+null
+
+getpath(["a",0,"b"])
+null
+
+{a: 1} * {a: {b: 2}}
+null
+
+{a: {b: 1}} * {a: {c: 2}}
+null
+
+"abc" * 3
+null
+
+[1,2,3] - [2]
+null
+
+10 % 3, -10 % 3, 10 % -3
+null
+
+1 / 3
+null
+
+.[] |= empty
+[1,2,3]
+
+to_entries
+[10,20]
+
+splits("x")
+1
+
+.a.b
+"str"
+
+.[]
+5
+
+{} | .[0]
+null
+
+[1] | .a
+null
+
+"x" + 1
+null
+
+{a:1} + null
+null
+
+null - 1
+null
+
+ltrimstr(1)
+"abc"
+
+tojson
+1.0000000000000002
+
+.
+100000000000000000001
+
+.
+[1.000, 1e2, 0.1, -0, 1E400]
+
+. + 0
+1.000
+
+sort
+[3, "a", null, true, false, [1], {"a":1}, 1]
+
+min, max
+[]
+
+@json "x\(.)"
+"q\"q"
+
+limit(0; 1, 2)
+null
+
+first, last, nth(1)
+[1,2,3]
+
+isvalid(.a)
+{"a":1}
+
+getpath(["x"]) as $v | $v
+{"x":[1]}
+
+[path(.a[0].b?)]
+{"a":[{"b":1}]}
+
+path(.a | select(.b == 0))
+{"a":{"b":0}}
+
+try path(1) catch .
+null
+
+[paths(type == "number")]
+{"a":1,"b":{"c":2}}
+
+pick(.a, .b.c)
+{"a":1,"b":{"c":2,"d":3},"e":4}
+
+debug
+1
+
+have_literal_numbers
+null
+
+abs
+-5
+
+toarray
+1
+
+splits("")
+"ab"
+
+significand, logb, gamma
+8
+
+frexp, modf, ldexp(3; 2)
+2.5
+
+@urid
+"a%20b%C3%A9"
+
+getpath(["a"]) |= 3
+{"a":1}
+
+.[2:4] = ["x"]
+[0,1,2,3,4,5]
+
+del(.[1:3])
+[0,1,2,3,4]
+
+to_entries | map(.key)
+{"b":1,"a":2}
+
+INDEX(.id)
+[{"id":"a"},{"id":"b"}]
+
+IN(1, 2)
+2
+
+ltrimstr("x") | rtrimstr("x")
+"xax"
+
+strptime("%Y-%m-%dT%H:%M:%SZ") | mktime
+"2015-03-05T23:51:47Z"
+
+todate
+1425599507
+
+gmtime | todate
+1425599507.9
+
+strftime("%A, %B %d, %Y")
+1425599507
+
+date
+1425599507
+
+[1,2] | implode
+null
+
+@sh
+"a'b"

@@ -1,0 +1,9 @@
+"""rjq: jq in Rattle. Expects Rattle's repository beside this one, at ../rattle."""
+
+module(name = "rjq")
+
+bazel_dep(name = "rattle")
+local_path_override(
+    module_name = "rattle",
+    path = "../rattle/rattle",
+)
