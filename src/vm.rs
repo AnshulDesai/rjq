@@ -11,9 +11,15 @@ use std::rc::Rc;
 
 struct SNode {
     v: Value,
-    next: Stack,
+    next: Option<Rc<SNode>>,
 }
-type Stack = Option<Rc<SNode>>;
+
+/// The value stack: a shared list, with the top kept out of it so replacing the top is free.
+#[derive(Clone, Default)]
+struct Stack {
+    top: Option<Value>,
+    rest: Option<Rc<SNode>>,
+}
 
 pub struct Frame {
     parent: Option<Rc<Frame>>,
@@ -162,19 +168,25 @@ pub struct Vm {
 }
 
 fn push(s: &mut Stack, v: Value) {
-    let next = s.take();
-    *s = Some(Rc::new(SNode { v, next }));
+    if let Some(old) = s.top.take() {
+        let next = s.rest.take();
+        s.rest = Some(Rc::new(SNode { v: old, next }));
+    }
+    s.top = Some(v);
 }
 
 fn pop(s: &mut Stack) -> Value {
-    match s.take() {
+    if let Some(v) = s.top.take() {
+        return v;
+    }
+    match s.rest.take() {
         Some(node) => match Rc::try_unwrap(node) {
             Ok(n) => {
-                *s = n.next;
+                s.rest = n.next;
                 n.v
             }
             Err(rc) => {
-                *s = rc.next.clone();
+                s.rest = rc.next.clone();
                 rc.v.clone()
             }
         },
@@ -182,16 +194,20 @@ fn pop(s: &mut Stack) -> Value {
     }
 }
 
-fn top(s: &Stack) -> Value {
-    match s {
-        Some(n) => n.v.clone(),
-        None => Value::Null,
+fn top_ref(s: &Stack) -> Option<&Value> {
+    match &s.top {
+        Some(v) => Some(v),
+        None => s.rest.as_ref().map(|n| &n.v),
     }
 }
 
+fn top(s: &Stack) -> Value {
+    top_ref(s).cloned().unwrap_or(Value::Null)
+}
+
 fn is_falsy(s: &Stack) -> bool {
-    match s {
-        Some(n) => !n.v.is_truthy(),
+    match top_ref(s) {
+        Some(v) => !v.is_truthy(),
         None => true,
     }
 }
@@ -369,7 +385,7 @@ impl Vm {
             i += 1;
         }
         let frame = Rc::new(Frame { parent: None, vars: RefCell::new(vars), args: Vec::new() });
-        let st = State { func: main, pc: 0, stack: None, frame, calls: None, track: None, subexp: 0, saved: None };
+        let st = State { func: main, pc: 0, stack: Stack::default(), frame, calls: None, track: None, subexp: 0, saved: None };
         Vm { prog, st, cps: Vec::new(), done: true, resume: false, labels: 0.0, halted: false, ctx }
     }
 
@@ -380,7 +396,7 @@ impl Vm {
         while let Some(p) = root.parent.clone() {
             root = p;
         }
-        self.st = State { func: self.prog.main, pc: 0, stack: None, frame: root, calls: None, track: None, subexp: 0, saved: None };
+        self.st = State { func: self.prog.main, pc: 0, stack: Stack::default(), frame: root, calls: None, track: None, subexp: 0, saved: None };
         push(&mut self.st.stack, input);
         self.done = false;
         self.resume = false;

@@ -75,6 +75,10 @@ const BOM_BAD: u8 = 0xff;
 
 impl Parser {
     pub fn new(streaming: bool, seq: bool, stream_errors: bool) -> Parser {
+        Parser::with_keys(streaming, seq, stream_errors, KeyCache::new())
+    }
+
+    fn with_keys(streaming: bool, seq: bool, stream_errors: bool, keys: KeyCache) -> Parser {
         Parser {
             streaming,
             stream_errors: stream_errors && streaming,
@@ -96,7 +100,7 @@ impl Parser {
             eof: false,
             dead: false,
             resume: None,
-            keys: KeyCache::new(),
+            keys,
             base: 0,
             base_nl: 0,
             base_line_start: 0,
@@ -810,7 +814,7 @@ pub fn parse_one(text: &str) -> Result<Value, String> {
 
 /// `parse_one` with a key cache kept across calls, so `fromjson` shares repeated keys.
 pub fn parse_one_keys(text: &str, keys: &mut KeyCache) -> Result<Value, String> {
-    let mut p = Parser::new(false, false, false);
+    let mut p = Parser::with_keys(false, false, false, KeyCache::empty());
     std::mem::swap(&mut p.keys, keys);
     p.feed(text.as_bytes(), true);
     let first = p.next();
