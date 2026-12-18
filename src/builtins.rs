@@ -94,6 +94,10 @@ pub fn env_object() -> Value {
 #[derive(Clone, Copy)]
 enum N {
     JoinImpl,
+    SubBegin,
+    SubStep,
+    SubEnd,
+    SubConst,
     Tracking,
     Plus,
     Minus,
@@ -323,6 +327,10 @@ table! {
     "modf", 0 => N::Modf;
     "lgamma_r", 0 => N::LGammaR;
     "_join_impl", 1 => N::JoinImpl;
+    "_sub_begin", 2 => N::SubBegin;
+    "_sub_step", 1 => N::SubStep;
+    "_sub_end", 0 => N::SubEnd;
+    "_sub_const", 3 => N::SubConst;
     "_tracking", 0 => N::Tracking;
 }
 
@@ -1014,7 +1022,8 @@ fn cached_regex(ctx: &mut Ctx, pat: &Rc<String>, fl: &str) -> Result<Rc<regex::R
     Ok(r)
 }
 
-fn match_impl(ctx: &mut Ctx, input: &Value, re: &Value, flags: &Value, test: &Value) -> R {
+// Checks match's arguments in jq's order, giving the subject, compiled pattern and g flag.
+fn regex_args<'a>(ctx: &mut Ctx, input: &'a Value, re: &Value, flags: &Value) -> Result<(&'a Rc<String>, Rc<regex::Regex>, bool), Raise> {
     let s = match input {
         Value::Str(s) => s,
         _ => return Err(type_error(input, "cannot be matched, as it is not a string")),
@@ -1038,8 +1047,13 @@ fn match_impl(ctx: &mut Ctx, input: &Value, re: &Value, flags: &Value, test: &Va
         Value::Null => {}
         _ => return Err(type_error(flags, "is not a string")),
     }
-    let testmode = equal(test, &Value::True);
     let compiled = cached_regex(ctx, pat, &fl).map_err(|e| Raise::Error(Value::string(e)))?;
+    Ok((s, compiled, global))
+}
+
+fn match_impl(ctx: &mut Ctx, input: &Value, re: &Value, flags: &Value, test: &Value) -> R {
+    let (s, compiled, global) = regex_args(ctx, input, re, flags)?;
+    let testmode = equal(test, &Value::True);
     let found = regex::find(&compiled, s, global && !testmode).map_err(|e| Raise::Error(Value::string(e)))?;
     if testmode {
         return Ok(Value::from_bool(!found.is_empty()));
@@ -1078,6 +1092,165 @@ fn match_impl(ctx: &mut Ctx, input: &Value, re: &Value, flags: &Value, test: &Va
         out.push(Value::obj(mm));
     }
     Ok(Value::arr(out))
+}
+
+// The state `sub` threads through its reduce: [input, capture objects, byte spans, results, next match, end of last match].
+fn sub_begin(ctx: &mut Ctx, input: &Value, re: &Value, flags: &Value) -> R {
+    let (s, compiled, global) = regex_args(ctx, input, re, flags)?;
+    let mut slots = Vec::new();
+    regex::find_slots(&compiled, s, global, &mut slots).map_err(|e| Raise::Error(Value::string(e)))?;
+    let ng = regex::groups(&compiled);
+    let mut names = Vec::new();
+    let mut g = 1;
+    while g <= ng {
+        if let Some(n) = regex::group_name(&compiled, g) {
+            names.push((g, Rc::new(n.clone())));
+        }
+        g += 1;
+    }
+    let empty = Value::obj(Map::new());
+    let mut caps = Vec::new();
+    let mut spans = Vec::new();
+    let mut i = 0;
+    while i + 1 < slots.len() {
+        let (ms, me) = (slots[i], slots[i + 1]);
+        let (lo, hi) = if me < ms { (me, ms) } else { (ms, me) };
+        spans.push(Value::Num(lo as f64));
+        spans.push(Value::Num(hi as f64));
+        if names.is_empty() {
+            caps.push(empty.clone());
+        } else {
+            // Later groups with the same name win, as `{} + {(name): string}` does.
+            let mut m = Map::new();
+            for (g, name) in names.iter() {
+                let (cs, ce) = (slots[i + 2 * g], slots[i + 2 * g + 1]);
+                let v = if cs < 0 || ce < 0 || ce < cs { Value::Null } else { Value::str(&s[cs as usize..ce as usize]) };
+                m.insert(name.clone(), v);
+            }
+            caps.push(Value::obj(m));
+        }
+        i += 2 * (ng + 1);
+    }
+    Ok(Value::arr(vec![input.clone(), Value::arr(caps), Value::arr(spans), Value::arr(Vec::new()), Value::Num(0.0), Value::Num(0.0)]))
+}
+
+// `sub` with a constant replacement, which can skip the per-match calls into the interpreter.
+fn sub_const(ctx: &mut Ctx, input: &Value, re: &Value, flags: &Value, rep: &Value) -> R {
+    let (s, compiled, global) = regex_args(ctx, input, re, flags)?;
+    let mut slots = Vec::new();
+    regex::find_slots(&compiled, s, global, &mut slots).map_err(|e| Raise::Error(Value::string(e)))?;
+    if slots.is_empty() {
+        return Ok(input.clone());
+    }
+    let step = 2 * (regex::groups(&compiled) + 1);
+    let mut out = String::with_capacity(s.len());
+    let mut prev = 0;
+    let mut i = 0;
+    while i + 1 < slots.len() {
+        let (ms, me) = (slots[i] as usize, slots[i + 1] as usize);
+        let (lo, hi) = if me < ms { (me, ms) } else { (ms, me) };
+        let gap = if lo > prev { &s[prev..lo] } else { "" };
+        match rep {
+            Value::Str(r) => {
+                out.push_str(gap);
+                out.push_str(r);
+            }
+            Value::Null => out.push_str(gap),
+            _ => return Err(type_error2(&Value::str(gap), rep, "cannot be added")),
+        }
+        prev = hi;
+        i += step;
+    }
+    if prev < s.len() {
+        out.push_str(&s[prev..]);
+    }
+    Ok(Value::string(out))
+}
+
+fn sub_pos(v: &Value) -> usize {
+    match v {
+        Value::Num(n) => *n as usize,
+        _ => 0,
+    }
+}
+
+// Adds the gap before the next match plus each replacement to the results, as jq's `.result[$ix] += $gap + $inserts[$ix]`.
+fn sub_step(state: Value, inserts: &Value) -> R {
+    let mut st = match state {
+        Value::Arr(a) if a.len() == 6 => a,
+        _ => return Err(msg("invalid sub state")),
+    };
+    let v = Rc::make_mut(&mut st);
+    let input = match &v[0] {
+        Value::Str(s) => s.clone(),
+        _ => return Err(msg("invalid sub state")),
+    };
+    let k = sub_pos(&v[4]);
+    let prev = sub_pos(&v[5]);
+    let (lo, hi) = match &v[2] {
+        Value::Arr(sp) if 2 * k + 1 < sp.len() => (sub_pos(&sp[2 * k]), sub_pos(&sp[2 * k + 1])),
+        _ => return Err(msg("invalid sub state")),
+    };
+    let gap = if lo > prev { &input[prev..lo] } else { "" };
+    let ins = match inserts {
+        Value::Arr(a) => a,
+        _ => return Err(msg("invalid sub state")),
+    };
+    let mut results = match std::mem::replace(&mut v[3], Value::Null) {
+        Value::Arr(r) => r,
+        _ => Rc::new(Vec::new()),
+    };
+    let rs = Rc::make_mut(&mut results);
+    let mut ix = 0;
+    while ix < ins.len() {
+        let piece: &str = match &ins[ix] {
+            Value::Str(x) => x,
+            Value::Null => "",
+            other => return Err(type_error2(&Value::str(gap), other, "cannot be added")),
+        };
+        if ix < rs.len() {
+            if let Value::Str(r) = &mut rs[ix] {
+                let r = Rc::make_mut(r);
+                r.push_str(gap);
+                r.push_str(piece);
+            }
+        } else {
+            let mut r = String::with_capacity(gap.len() + piece.len());
+            r.push_str(gap);
+            r.push_str(piece);
+            rs.push(Value::string(r));
+        }
+        ix += 1;
+    }
+    v[3] = Value::Arr(results);
+    v[4] = Value::Num((k + 1) as f64);
+    v[5] = Value::Num(hi as f64);
+    Ok(Value::Arr(st))
+}
+
+// Each result followed by the text after the last match.
+fn sub_end(state: Value) -> R {
+    let mut st = match state {
+        Value::Arr(a) if a.len() == 6 => a,
+        _ => return Err(msg("invalid sub state")),
+    };
+    let v = Rc::make_mut(&mut st);
+    let input = match &v[0] {
+        Value::Str(s) => s.clone(),
+        _ => return Err(msg("invalid sub state")),
+    };
+    let prev = sub_pos(&v[5]).min(input.len());
+    let tail = &input[prev..];
+    let mut results = match std::mem::replace(&mut v[3], Value::Null) {
+        Value::Arr(r) => r,
+        _ => Rc::new(Vec::new()),
+    };
+    for r in Rc::make_mut(&mut results).iter_mut() {
+        if let Value::Str(x) = r {
+            Rc::make_mut(x).push_str(tail);
+        }
+    }
+    Ok(Value::Arr(results))
 }
 
 pub fn key(s: &str) -> Rc<String> {
@@ -1145,6 +1318,10 @@ pub fn call(id: usize, ctx: &mut Ctx, input: Value, args: Vec<Value>) -> R {
     match TABLE[id].2 {
         N::Plus => plus(a0(), a1()),
         N::JoinImpl => join(input, r0),
+        N::SubBegin => sub_begin(ctx, &input, r0, r1),
+        N::SubStep => sub_step(input, r0),
+        N::SubEnd => sub_end(input),
+        N::SubConst => sub_const(ctx, &input, r0, r1, &a2()),
         N::Tracking => Ok(Value::False),
         N::Minus => minus(r0, r1),
         N::Multiply => multiply(r0, r1),

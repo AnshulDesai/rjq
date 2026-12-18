@@ -114,7 +114,9 @@ def split($re; $flags): [ splits($re; $flags) ];
 # in mind that s could be a stream
 def sub($re; s; $flags):
    . as $in
-   | (reduce match($re; $flags) as $edit
+   | if _tracking|not then
+       (_sub_begin($re; $flags) as $st | reduce $st[1][] as $c ($st; _sub_step([$c | s])) | _sub_end[]) // $in
+     else (reduce match($re; $flags) as $edit
         ({result: [], previous: 0};
             $in[ .previous: ($edit | .offset) ] as $gap
             # create the "capture" objects (one per item in s)
@@ -123,12 +125,17 @@ def sub($re; s; $flags):
             | reduce range(0; $inserts|length) as $ix (.; .result[$ix] += $gap + $inserts[$ix])
             | .previous = ($edit | .offset + .length ) )
           | .result[] + $in[.previous:] )
-      // $in;
+      // $in end;
 
 def sub($re; s): sub($re; s; "");
 
 def gsub($re; s; flags): sub($re; s; flags + "g");
 def gsub($re; s): sub($re; s; "g");
+# The compiler calls these for sub and gsub with a constant string replacement.
+def _lsub($re; $s; $flags): if _tracking then sub($re; $s; $flags) else _sub_const($re; $flags; $s) end;
+def _lsub($re; $s): _lsub($re; $s; "");
+def _lgsub($re; $s; flags): _lsub($re; $s; flags + "g");
+def _lgsub($re; $s): _lsub($re; $s; "g");
 
 ########################################################################
 # generic iterator/generator

@@ -355,6 +355,9 @@ impl Compiler {
                 Ok(())
             }
             Some(Resolved::Func(f, level)) => {
+                if f < self.user_from && (name == "sub" || name == "gsub") && args.len() >= 2 && is_const_str(&args[1]) {
+                    return self.call_func(if name == "sub" { "_lsub" } else { "_lgsub" }, args);
+                }
                 let mut cargs = Vec::new();
                 for a in args {
                     cargs.push(self.lambda(a)?);
@@ -968,6 +971,14 @@ pub fn op_name(op: &Op) -> &'static str {
         Op::Le => "_lesseq",
         Op::Gt => "_greater",
         Op::Ge => "_greatereq",
+    }
+}
+
+fn is_const_str(a: &Ast) -> bool {
+    match a {
+        Ast::Pos(_, inner) => is_const_str(inner),
+        Ast::Literal(Value::Str(_)) => true,
+        _ => false,
     }
 }
 

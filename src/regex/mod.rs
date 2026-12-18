@@ -996,8 +996,21 @@ impl<'a> CpIndex<'a> {
     }
 }
 
-/// Finds the first match, or all matches when `global`, as jq's f_match does.
-pub fn find(re: &Regex, s: &str, global: bool) -> Result<Vec<Match>, String> {
+/// Group count, not counting the whole match.
+pub fn groups(re: &Regex) -> usize {
+    (re.nslots / 2).saturating_sub(1)
+}
+
+/// Group name, for groups numbered from 1.
+pub fn group_name(re: &Regex, g: usize) -> Option<&String> {
+    match re.names.get(g) {
+        Some(Some(n)) => Some(n),
+        _ => None,
+    }
+}
+
+/// Byte spans of the first match, or all when `global`: start, end, then a start and end per group (-1 if unset).
+pub fn find_slots(re: &Regex, s: &str, global: bool, out: &mut Vec<i64>) -> Result<(), String> {
     let b = s.as_bytes();
     let cells = re.prog.len().saturating_mul(b.len() + 1);
     let use_memo = re.memo_ok && cells <= MEMO_LIMIT;
@@ -1016,18 +1029,51 @@ pub fn find(re: &Regex, s: &str, global: bool) -> Result<Vec<Match>, String> {
         use_memo,
         best: None,
     };
-    let mut idx = CpIndex { s: b, byte: 0, cp: 0 };
-    let mut out = Vec::new();
+    let ng = groups(re);
     let mut start = 0;
     while start <= b.len() {
         let (ms, me) = match vm.search(start)? {
             Some(m) => m,
             None => break,
         };
-        let mut caps = Vec::new();
+        out.push(ms as i64);
+        out.push(me as i64);
         let mut g = 1;
-        while 2 * g + 1 < vm.slots.len() {
-            let (cs, ce) = (vm.slots[2 * g], vm.slots[2 * g + 1]);
+        while g <= ng {
+            out.push(vm.slots[2 * g]);
+            out.push(vm.slots[2 * g + 1]);
+            g += 1;
+        }
+        if !global {
+            break;
+        }
+        // jq resumes at the match end, one char further after an empty match.
+        start = if me == ms {
+            if me >= b.len() {
+                break;
+            }
+            me + char_at(b, me).1
+        } else {
+            me
+        };
+    }
+    Ok(())
+}
+
+/// Finds the first match, or all matches when `global`, as jq's f_match does.
+pub fn find(re: &Regex, s: &str, global: bool) -> Result<Vec<Match>, String> {
+    let mut slots = Vec::new();
+    find_slots(re, s, global, &mut slots)?;
+    let ng = groups(re);
+    let mut idx = CpIndex { s: s.as_bytes(), byte: 0, cp: 0 };
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i + 1 < slots.len() {
+        let (ms, me) = (slots[i] as usize, slots[i + 1] as usize);
+        let mut caps = Vec::with_capacity(ng);
+        let mut g = 1;
+        while g <= ng {
+            let (cs, ce) = (slots[i + 2 * g], slots[i + 2 * g + 1]);
             let name = re.names[g].clone();
             if cs < 0 || ce < 0 || ce < cs {
                 caps.push(Capture { offset: -1, length: 0, string: None, name });
@@ -1048,18 +1094,7 @@ pub fn find(re: &Regex, s: &str, global: bool) -> Result<Vec<Match>, String> {
         let off = idx.at(lo);
         let end = idx.at(hi);
         out.push(Match { offset: off as i64, length: (end - off) as i64, string: s[lo..hi].to_string(), captures: caps });
-        if !global {
-            break;
-        }
-        // jq resumes at the match end, one char further after an empty match.
-        start = if me == ms {
-            if me >= b.len() {
-                break;
-            }
-            me + char_at(b, me).1
-        } else {
-            me
-        };
+        i += 2 * (ng + 1);
     }
     Ok(out)
 }
