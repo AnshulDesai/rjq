@@ -38,9 +38,21 @@ fn lib_defs() -> Result<Vec<FuncDef>, String> {
 
 /// Compiles `src` with the given global variables (names and values).
 pub fn compile(src: &str, vars: &[(String, Value)], opts: &Options) -> Result<Compiled, Vec<CompileError>> {
+    let syntax = crate::syntax::check(src);
+    if !syntax.is_empty() {
+        let mut errs = Vec::new();
+        for e in syntax {
+            errs.push(CompileError { msg: e.msg, pos: Some(e.start), len: underline(src, e.start, e.end) });
+        }
+        return Err(errs);
+    }
     let module = match parser::parse_program(src) {
         Ok(m) => m,
         Err(e) => return Err(vec![CompileError { msg: e.msg, pos: Some(e.pos), len: e.len }]),
+    };
+    let body = match &module.body {
+        Some(b) => b.clone(),
+        None => return Err(vec![CompileError { msg: "Top-level program not given (try \".\")".to_string(), pos: None, len: 0 }]),
     };
     let mut c = Compiler::new();
     let mut names: Vec<String> = vec!["ENV".to_string(), "__prog_args".to_string()];
@@ -53,7 +65,9 @@ pub fn compile(src: &str, vars: &[(String, Value)], opts: &Options) -> Result<Co
     let mut data_vars: Vec<(String, Value)> = Vec::new();
     let mut loaded: Vec<(String, Module)> = Vec::new();
     if let Err(e) = load_imports(&module, &opts.prog_dir, opts, &mut loaded, &mut data_vars, &mut meta, 0) {
-        return Err(vec![CompileError { msg: e, pos: None, len: 0 }]);
+        // jq's linker ends this message with a newline of its own, so a blank line follows it.
+        let msg = if e.starts_with("module not found") { e + "\n" } else { e };
+        return Err(vec![CompileError { msg, pos: None, len: 0 }]);
     }
     for (n, v) in &data_vars {
         names.push(n.clone());
@@ -87,10 +101,6 @@ pub fn compile(src: &str, vars: &[(String, Value)], opts: &Options) -> Result<Co
     if let Err(e) = c.add_defs(&module.defs) {
         return Err(vec![located(&c, e)]);
     }
-    let body = match &module.body {
-        Some(b) => b.clone(),
-        None => return Err(vec![CompileError { msg: "Top-level program not given (try \".\")".to_string(), pos: None, len: 0 }]),
-    };
     if let Err(e) = c.finish_main(&body, src) {
         return Err(vec![located(&c, e)]);
     }
@@ -143,7 +153,7 @@ fn builtin_list(defs: &[FuncDef]) -> Value {
 pub fn module_meta(name: &str, search: &[String], origin: &str) -> Result<Value, String> {
     let opts = Options { lib_paths: search.to_vec(), origin: origin.to_string(), prog_dir: ".".to_string() };
     let dirs = module_search(&None, ".", &opts);
-    let path = find_module(name, "jq", &dirs).ok_or_else(|| format!("module not found: {}", name))?;
+    let path = find_module(name, "jq", &dirs)?;
     let bytes = crate::io::read_file(&path)?;
     let text = json::utf8_lossy(bytes);
     let m = parser::parse_library(&text).map_err(|e| format!("{}: {}", path, e.msg))?;
@@ -177,45 +187,54 @@ fn describe_module(m: &Module) -> Value {
     Value::obj(info)
 }
 
-fn expand(dir: &str, origin: &str) -> String {
+// jq's expand_path: `~/` becomes $HOME, or an error naming the path when HOME is unset.
+fn expand(dir: &str, origin: &str) -> Result<String, String> {
     if let Some(rest) = dir.strip_prefix("~/") {
-        let home = std::env::var("HOME").unwrap_or_default();
-        return format!("{}/{}", home, rest);
-    }
-    if dir == "~" {
-        return std::env::var("HOME").unwrap_or_default();
+        return match std::env::var_os("HOME") {
+            Some(h) => Ok(format!("{}/{}", h.to_string_lossy(), rest)),
+            None => Err(format!("Could not expand {}. (Could not find home directory.)", dir)),
+        };
     }
     if let Some(rest) = dir.strip_prefix("$ORIGIN/") {
-        return format!("{}/{}", origin, rest);
+        return Ok(format!("{}/{}", origin, rest));
     }
-    dir.to_string()
+    Ok(dir.to_string())
 }
 
-/// Finds `rel` (without extension) the way jq does: `rel.ext`, then `rel/last.ext`.
-fn find_module(rel: &str, ext: &str, search: &[String]) -> Option<String> {
+/// Finds `rel` (without extension) the way jq does: `rel.ext`, `rel/jq/main.ext`, then `rel/last.ext`.
+fn find_module(rel: &str, ext: &str, search: &Search) -> Result<String, String> {
     let last = rel.rsplit('/').next().unwrap_or(rel);
-    for dir in search {
-        let a = format!("{}/{}.{}", dir, rel, ext);
-        if std::path::Path::new(&a).is_file() {
-            return Some(a);
+    for dir in &search.dirs {
+        if dir.is_empty() {
+            continue;
         }
-        let b = format!("{}/{}/{}.{}", dir, rel, last, ext);
-        if std::path::Path::new(&b).is_file() {
-            return Some(b);
+        for cand in [format!("{}/{}.{}", dir, rel, ext), format!("{}/{}/jq/main.{}", dir, rel, ext), format!("{}/{}/{}.{}", dir, rel, last, ext)] {
+            if std::path::Path::new(&cand).exists() {
+                return Ok(cand);
+            }
         }
     }
-    None
+    Err(match &search.err {
+        Some(e) => format!("module not found: {} ({})", rel, e),
+        None => format!("module not found: {}", rel),
+    })
 }
 
-fn module_search(meta: &Option<Value>, here: &str, opts: &Options) -> Vec<String> {
-    let mut out = Vec::new();
+/// A module search path, and the last path in it that couldn't be expanded.
+struct Search {
+    dirs: Vec<String>,
+    err: Option<String>,
+}
+
+fn module_search(meta: &Option<Value>, here: &str, opts: &Options) -> Search {
+    let mut raw = Vec::new();
     if let Some(Value::Obj(m)) = meta {
         match m.get("search") {
-            Some(Value::Str(s)) => out.push(relative(s, here)),
+            Some(Value::Str(s)) => raw.push(relative(s, here)),
             Some(Value::Arr(a)) => {
                 for v in a.iter() {
                     if let Value::Str(s) = v {
-                        out.push(relative(s, here));
+                        raw.push(relative(s, here));
                     }
                 }
             }
@@ -223,7 +242,14 @@ fn module_search(meta: &Option<Value>, here: &str, opts: &Options) -> Vec<String
         }
     }
     for p in &opts.lib_paths {
-        out.push(expand(p, &opts.origin));
+        raw.push(p.clone());
+    }
+    let mut out = Search { dirs: Vec::new(), err: None };
+    for p in &raw {
+        match expand(p, &opts.origin) {
+            Ok(d) => out.dirs.push(d),
+            Err(e) => out.err = Some(e),
+        }
     }
     out
 }
@@ -248,40 +274,64 @@ fn load_imports(
     if depth > 64 {
         return Err("module import depth exceeded".to_string());
     }
-    for imp in &m.imports {
-        let search = match &imp.meta {
-            Some(_) => module_search(&imp.meta, here, opts),
-            None => module_search(&None, here, opts),
-        };
-        if imp.is_data {
-            let path = find_module(&imp.path, "json", &search).ok_or_else(|| format!("module not found: {}", imp.path))?;
-            let bytes = crate::io::read_file(&path)?;
-            let text = json::utf8_lossy(bytes);
-            let mut p = json::Parser::new(false, false, false);
-            p.feed(text.as_bytes(), true);
-            let mut vals = Vec::new();
-            while let Some(r) = p.next() {
-                match r {
-                    json::Parsed::Value(v) => vals.push(v),
-                    json::Parsed::Error(e) => return Err(format!("{}: {}", path, json::to_json(&e))),
-                }
-            }
-            let name = imp.alias.clone().unwrap_or_default();
-            let last = name.rsplit("::").next().unwrap_or(&name).to_string();
-            data.push((format!("{}::{}", name, last), Value::arr(vals.clone())));
-            data.push((name, Value::arr(vals)));
-            continue;
-        }
-        let path = find_module(&imp.path, "jq", &search).ok_or_else(|| format!("module not found: {}", imp.path))?;
+    // jq resolves imports last to first, so its errors come in that order; bindings keep source order.
+    let mut units = Vec::new();
+    let mut i = m.imports.len();
+    while i > 0 {
+        i -= 1;
+        let mut u = (Vec::new(), Vec::new(), Vec::new());
+        load_one(&m.imports[i], here, opts, &mut u.0, &mut u.1, &mut u.2, depth)?;
+        units.push(u);
+    }
+    while let Some((l, d, mt)) = units.pop() {
+        loaded.extend(l);
+        data.extend(d);
+        meta.extend(mt);
+    }
+    Ok(())
+}
+
+fn load_one(
+    imp: &crate::ast::Import,
+    here: &str,
+    opts: &Options,
+    loaded: &mut Vec<(String, Module)>,
+    data: &mut Vec<(String, Value)>,
+    meta: &mut Vec<(String, Value)>,
+    depth: usize,
+) -> Result<(), String> {
+    let search = match &imp.meta {
+        Some(_) => module_search(&imp.meta, here, opts),
+        None => module_search(&None, here, opts),
+    };
+    if imp.is_data {
+        let path = find_module(&imp.path, "json", &search)?;
         let bytes = crate::io::read_file(&path)?;
         let text = json::utf8_lossy(bytes);
-        let sub = parser::parse_library(&text).map_err(|e| format!("{}: {}", path, e.msg))?;
-        let dir = std::path::Path::new(&path).parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
-        load_imports(&sub, &dir, opts, loaded, data, meta, depth + 1)?;
-        let info = describe_module(&sub);
-        meta.push((imp.path.clone(), info));
-        loaded.push((imp.alias.clone().unwrap_or_default(), sub));
+        let mut p = json::Parser::new(false, false, false);
+        p.feed(text.as_bytes(), true);
+        let mut vals = Vec::new();
+        while let Some(r) = p.next() {
+            match r {
+                json::Parsed::Value(v) => vals.push(v),
+                json::Parsed::Error(e) => return Err(format!("{}: {}", path, json::to_json(&e))),
+            }
+        }
+        let name = imp.alias.clone().unwrap_or_default();
+        let last = name.rsplit("::").next().unwrap_or(&name).to_string();
+        data.push((format!("{}::{}", name, last), Value::arr(vals.clone())));
+        data.push((name, Value::arr(vals)));
+        return Ok(());
     }
+    let path = find_module(&imp.path, "jq", &search)?;
+    let bytes = crate::io::read_file(&path)?;
+    let text = json::utf8_lossy(bytes);
+    let sub = parser::parse_library(&text).map_err(|e| format!("{}: {}", path, e.msg))?;
+    let dir = std::path::Path::new(&path).parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+    load_imports(&sub, &dir, opts, loaded, data, meta, depth + 1)?;
+    let info = describe_module(&sub);
+    meta.push((imp.path.clone(), info));
+    loaded.push((imp.alias.clone().unwrap_or_default(), sub));
     Ok(())
 }
 
@@ -302,12 +352,33 @@ pub fn report(errors: &[CompileError], src: &str) -> String {
     out
 }
 
+/// How many carets jq's locfile_locate draws under `start..end`: the span, cut at the end of its first line.
+fn underline(src: &str, start: usize, end: usize) -> usize {
+    let b = src.as_bytes();
+    let mut line_end = start.min(b.len());
+    while line_end < b.len() && b[line_end] != b'\n' {
+        line_end += 1;
+    }
+    let stop = end.min(line_end.max(start + 1));
+    stop.saturating_sub(start)
+}
+
 fn locate(src: &str, pos: usize) -> (usize, usize, String) {
-    let pos = pos.min(src.len());
-    let before = &src[..pos];
-    let line = before.matches('\n').count() + 1;
-    let start = before.rfind('\n').map(|i| i + 1).unwrap_or(0);
-    let end = src[start..].find('\n').map(|i| start + i).unwrap_or(src.len());
-    let col = src[start..pos].chars().count() + 1;
-    (line, col, src[start..end].to_string())
+    let b = src.as_bytes();
+    let pos = pos.min(b.len());
+    let mut line = 1;
+    let mut start = 0;
+    let mut i = 0;
+    while i < pos {
+        if b[i] == b'\n' {
+            line += 1;
+            start = i + 1;
+        }
+        i += 1;
+    }
+    let mut end = start;
+    while end < b.len() && b[end] != b'\n' {
+        end += 1;
+    }
+    (line, pos - start + 1, String::from_utf8_lossy(&b[start..end]).into_owned())
 }

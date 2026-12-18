@@ -11,6 +11,7 @@ mod ops;
 mod parser;
 mod program;
 mod regex;
+mod syntax;
 mod testrun;
 mod time;
 mod value;
@@ -82,12 +83,21 @@ fn usage(code: i32) -> ! {
     std::process::exit(code);
 }
 
+// jq's isoptish: `-` then `-` or a letter, so `-1` and `-.` are programs.
 fn is_optish(s: &str) -> bool {
-    s.len() > 1 && s.starts_with('-')
+    let b = s.as_bytes();
+    b.len() > 1 && b[0] == b'-' && (b[1] == b'-' || b[1].is_ascii_alphabetic())
 }
 
+// Parsing, compiling and printing recurse once per nesting level; jq's parser allows about 5000.
+const STACK_SIZE: usize = 1 << 30;
+
 fn main() {
-    let code = run();
+    let worker = std::thread::Builder::new().stack_size(STACK_SIZE).spawn(run);
+    let code = match worker {
+        Ok(h) => h.join().unwrap_or(5),
+        Err(_) => run(),
+    };
     let _ = std::io::stdout().flush();
     std::process::exit(code);
 }

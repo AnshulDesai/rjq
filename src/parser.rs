@@ -13,6 +13,7 @@ pub struct ParseError {
 pub struct Parser<'a> {
     toks: &'a [Token],
     i: usize,
+    src: &'a str,
 }
 
 type R<T> = Result<T, ParseError>;
@@ -34,11 +35,16 @@ fn describe(t: &Tok) -> String {
 }
 
 pub fn parse_program(src: &str) -> R<Module> {
-    let toks = match lexer::lex(src) {
+    parse_program_with(src, false)
+}
+
+/// `parse_program`, with the lexer's `lenient` escapes.
+pub fn parse_program_with(src: &str, lenient: bool) -> R<Module> {
+    let toks = match lexer::lex_with(src, lenient) {
         Ok(t) => t,
         Err(e) => return Err(ParseError { msg: e.msg, pos: e.pos, len: e.len }),
     };
-    let mut p = Parser { toks: &toks, i: 0 };
+    let mut p = Parser { toks: &toks, i: 0, src };
     let m = p.module(true)?;
     if !p.at_eof() {
         return Err(p.unexpected_expecting("end of file"));
@@ -52,7 +58,7 @@ pub fn parse_library(src: &str) -> R<Module> {
         Ok(t) => t,
         Err(e) => return Err(ParseError { msg: e.msg, pos: e.pos, len: e.len }),
     };
-    let mut p = Parser { toks: &toks, i: 0 };
+    let mut p = Parser { toks: &toks, i: 0, src };
     let m = p.module(false)?;
     if !p.at_eof() {
         return Err(p.unexpected());
@@ -200,7 +206,7 @@ impl<'a> Parser<'a> {
         let at = self.pos();
         let m = self.postfix_term()?;
         let len = self.prev_end() - at;
-        let v = match constant(&m) {
+        let v = match jq_const(&m, self.src, 0, "<top-level>") {
             Some(v) => v,
             None => return Err(ParseError { msg: "Module metadata must be constant".to_string(), pos: at, len }),
         };
@@ -514,7 +520,7 @@ impl<'a> Parser<'a> {
             match p {
                 Part::Text(s) => out.push(StrPart::Text(s.clone())),
                 Part::Interp(toks) => {
-                    let mut sub = Parser { toks, i: 0 };
+                    let mut sub = Parser { toks, i: 0, src: self.src };
                     let q = sub.query()?;
                     if !sub.at_eof() {
                         return Err(sub.unexpected_expecting("QQSTRING_INTERP_END or '|' or ','"));
@@ -891,6 +897,65 @@ pub fn constant(a: &Ast) -> Option<Value> {
                     _ => return None,
                 };
                 m.insert(key, constant(v)?);
+            }
+            Some(Value::obj(m))
+        }
+        _ => None,
+    }
+}
+
+/// The value of an expression jq builds as one constant (`block_is_const`), such as `1+1` but not `-1`.
+/// `base` is where its source starts in `src`, for `$__loc__`'s line.
+pub fn jq_const(a: &Ast, src: &str, base: usize, file: &str) -> Option<Value> {
+    match a {
+        Ast::Pos(_, inner) => jq_const(inner, src, base, file),
+        Ast::Literal(v) => Some(v.clone()),
+        Ast::Str(_, parts) => {
+            let mut s = String::new();
+            for p in parts {
+                match p {
+                    StrPart::Text(t) => s.push_str(t),
+                    StrPart::Interp(_) => return None,
+                }
+            }
+            Some(Value::str(&s))
+        }
+        Ast::Loc(pos) => {
+            let end = (base + *pos).min(src.len());
+            let line = src.as_bytes()[..end].iter().filter(|b| **b == b'\n').count() + 1;
+            let mut m = Map::new();
+            m.insert(std::rc::Rc::new("file".to_string()), Value::str(file));
+            m.insert(std::rc::Rc::new("line".to_string()), Value::Num(line as f64));
+            Some(Value::obj(m))
+        }
+        Ast::Binop(op, l, r) => crate::builtins::fold_binop(
+            crate::compile::op_name(op),
+            &jq_const(l, src, base, file)?,
+            &jq_const(r, src, base, file)?,
+        ),
+        Ast::Array(None) => Some(Value::arr(Vec::new())),
+        Ast::Array(Some(q)) => {
+            let mut items = Vec::new();
+            let mut parts = vec![&**q];
+            while let Some(x) = parts.pop() {
+                match x {
+                    Ast::Comma(l, r) => {
+                        parts.push(r);
+                        parts.push(l);
+                    }
+                    _ => items.push(jq_const(x, src, base, file)?),
+                }
+            }
+            Some(Value::arr(items))
+        }
+        Ast::Object(pairs) => {
+            let mut m = Map::new();
+            for (k, v) in pairs {
+                let key = match jq_const(k, src, base, file)? {
+                    Value::Str(s) => s,
+                    _ => return None,
+                };
+                m.insert(key, jq_const(v, src, base, file)?);
             }
             Some(Value::obj(m))
         }

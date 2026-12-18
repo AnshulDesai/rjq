@@ -57,15 +57,21 @@ fn is_ident(c: u8) -> bool {
 }
 
 pub fn lex(src: &str) -> Result<Vec<Token>, LexError> {
+    lex_with(src, false)
+}
+
+/// With `lenient`, an invalid escape adds nothing to its string, as in the program jq builds after
+/// reporting it.
+pub fn lex_with(src: &str, lenient: bool) -> Result<Vec<Token>, LexError> {
     let b = src.as_bytes();
     let mut pos = 0;
-    let (toks, end) = lex_until(b, &mut pos, false)?;
+    let (toks, end) = lex_until(b, &mut pos, false, lenient)?;
     let _ = end;
     Ok(toks)
 }
 
 /// Lexes until EOF, or in an interpolation until its closing `)`.
-fn lex_until(b: &[u8], pos: &mut usize, interp: bool) -> Result<(Vec<Token>, usize), LexError> {
+fn lex_until(b: &[u8], pos: &mut usize, interp: bool, lenient: bool) -> Result<(Vec<Token>, usize), LexError> {
     let mut out = Vec::new();
     let mut depth = 0usize;
     loop {
@@ -81,7 +87,7 @@ fn lex_until(b: &[u8], pos: &mut usize, interp: bool) -> Result<(Vec<Token>, usi
         let c = b[*pos];
         if c == b'"' {
             *pos += 1;
-            let parts = lex_string(b, pos)?;
+            let parts = lex_string(b, pos, lenient)?;
             out.push(Token { tok: Tok::Str(parts), pos: start, end: *pos });
             continue;
         }
@@ -246,7 +252,7 @@ fn skip_space(b: &[u8], pos: &mut usize) {
     }
 }
 
-fn lex_string(b: &[u8], pos: &mut usize) -> Result<Vec<Part>, LexError> {
+fn lex_string(b: &[u8], pos: &mut usize, lenient: bool) -> Result<Vec<Part>, LexError> {
     let mut parts = Vec::new();
     let mut text: Vec<u8> = Vec::new();
     let start = *pos;
@@ -264,7 +270,7 @@ fn lex_string(b: &[u8], pos: &mut usize) -> Result<Vec<Part>, LexError> {
                 parts.push(Part::Text(json::utf8_lossy(std::mem::take(&mut text))));
             }
             *pos += 2;
-            let (toks, end) = lex_until(b, pos, true)?;
+            let (toks, end) = lex_until(b, pos, true, lenient)?;
             let mut toks = toks;
             toks.push(Token { tok: Tok::Eof, pos: end, end });
             parts.push(Part::Interp(toks));
@@ -278,6 +284,7 @@ fn lex_string(b: &[u8], pos: &mut usize) -> Result<Vec<Part>, LexError> {
             match json::parse_one(&lit) {
                 Ok(crate::value::Value::Str(s)) => text.extend_from_slice(s.as_bytes()),
                 Ok(_) => {}
+                Err(_) if lenient => {}
                 Err(m) => return Err(LexError { msg: m, pos: run_start, len: run.len() }),
             }
             continue;

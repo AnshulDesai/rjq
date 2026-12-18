@@ -29,11 +29,15 @@ cargo build --release
 ## Test
 
 ```sh
-./target/release/rjq --run-tests tests/upstream/jq.test
+./target/release/rjq -L tests/upstream/modules --run-tests tests/upstream/jq.test
+tools/shtest.sh
 tools/difftest.sh
+tools/errfuzz.py 1 5000
 ```
 
-`tests/upstream` is jq's own test suite. `tools/difftest.sh` runs the same programs through rjq and jq and compares the output byte for byte.
+`tests/upstream` is jq's own test suite, and `tools/shtest.sh` runs its shell tests. `tools/difftest.sh` runs the same programs through rjq and jq and compares the output byte for byte. `tools/errfuzz.py` mutates those programs and checks that rjq's compile errors match jq's.
+
+Syntax errors come from jq's own grammar tables, so they read exactly as jq's do. `tools/gen_syntax_tables.py` rebuilds `src/syntax/tables.rs` from the `parser.c` in jq's source.
 
 ## License
 

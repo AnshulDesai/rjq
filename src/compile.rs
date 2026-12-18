@@ -392,7 +392,7 @@ impl Compiler {
             Ast::Pos(p, inner) => (Some(*p), &**inner),
             other => (None, other),
         };
-        if let Some(v) = crate::parser::constant(inner) {
+        if let Some(v) = crate::parser::jq_const(inner, &self.src, 0, &self.file) {
             if !matches!(v, Value::Str(_)) {
                 if pos.is_some() {
                     self.cur_pos = pos;
@@ -934,7 +934,7 @@ pub fn disasm(p: &Program) -> String {
     out
 }
 
-fn op_name(op: &Op) -> &'static str {
+pub fn op_name(op: &Op) -> &'static str {
     match op {
         Op::Add => "_plus",
         Op::Sub => "_minus",
