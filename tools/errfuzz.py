@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Mutates programs from jq's test files and checks rjq's compile errors match jq's byte for byte.
 
-Usage: errfuzz.py SEED COUNT [rjq]. Differences from jq's binder ("is not defined") are counted apart.
+Usage: errfuzz.py SEED COUNT [rjq]
 """
 import os
 import random
@@ -62,7 +62,7 @@ def run(exe, prog):
 def main():
     random.seed(int(sys.argv[1]))
     pool = seeds()
-    compared = differ = binder = 0
+    compared = differ = 0
     for i in range(int(sys.argv[2])):
         prog = mutate(random.choice(pool)) if i % 10 else random.choice(pool)
         jc, je = run("jq", prog)
@@ -71,15 +71,12 @@ def main():
         rc, re_ = run(RJQ, prog)
         compared += 1
         if (jc == 3 or rc == 3) and (jc, je) != (rc, re_):
-            if b"is not defined" in je + re_:
-                binder += 1
-                continue
             differ += 1
             if differ <= 10:
                 print("program:", repr(prog))
                 print("  jq  %s: %s" % (jc, je.decode(errors="replace")))
                 print("  rjq %s: %s" % (rc, re_.decode(errors="replace")))
-    print("compared %d, differ %d, binder-only %d" % (compared, differ, binder))
+    print("compared %d, differ %d" % (compared, differ))
     sys.exit(1 if differ else 0)
 
 

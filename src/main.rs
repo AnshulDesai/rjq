@@ -6,6 +6,7 @@ mod compile;
 mod io;
 mod json;
 mod lexer;
+mod names;
 mod num;
 mod ops;
 mod parser;

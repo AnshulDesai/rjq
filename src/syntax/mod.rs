@@ -1,7 +1,10 @@
 //! jq's own syntax check: its flex scanner and bison LALR tables, run with bison's error recovery,
 //! so syntax errors read exactly as jq reports them.
 
+mod cfuncs;
 mod tables;
+
+pub use cfuncs::CFUNCS;
 
 use crate::value::Value;
 use tables::*;

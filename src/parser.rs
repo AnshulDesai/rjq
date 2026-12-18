@@ -748,7 +748,7 @@ impl<'a> Parser<'a> {
                     if self.is_op(":") {
                         (Ast::Var(n), None)
                     } else {
-                        (Ast::Literal(Value::str(&n)), Some(Ast::Var(n)))
+                        (Ast::Literal(Value::str(&n)), Some(Ast::Pos(pos, Box::new(Ast::Var(n)))))
                     }
                 }
                 Tok::Loc => {
@@ -790,6 +790,11 @@ impl<'a> Parser<'a> {
                     Some(d) => d,
                     None => return Err(self.unexpected()),
                 }
+            };
+            // jq places `$x: v` at the whole pair.
+            let key = match key {
+                Ast::Var(n) => Ast::Located(pos, self.prev_end() - pos, Box::new(Ast::Var(n))),
+                k => k,
             };
             pairs.push((key, value));
             if self.is_op(",") {

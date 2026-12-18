@@ -40,6 +40,8 @@ pub enum Ast {
     Update(Option<Op>, Box<Ast>, Box<Ast>),
     /// Marks where the inner expression starts, for error messages.
     Pos(usize, Box<Ast>),
+    /// Like `Pos`, with the length jq underlines when the inner term is in error.
+    Located(usize, usize, Box<Ast>),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

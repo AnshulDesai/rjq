@@ -185,6 +185,16 @@ impl Compiler {
         f
     }
 
+    /// Whether a builtin, imported or `~/.jq` function `name/arity` is defined.
+    pub fn has_global_fn(&self, name: &str, arity: usize) -> bool {
+        self.resolve(name, arity).is_some() || builtins::lookup(name, arity).is_some() || is_special(name, arity)
+    }
+
+    /// Whether a global variable such as `$ENV` or one from `--arg` is defined.
+    pub fn has_global_var(&self, name: &str) -> bool {
+        self.lookup_var(name).is_some()
+    }
+
     pub fn globals(&self) -> Vec<(String, usize)> {
         self.scopes[0].vars.clone()
     }
@@ -406,7 +416,7 @@ impl Compiler {
 
     fn compile(&mut self, a: &Ast) -> CResult<()> {
         match a {
-            Ast::Pos(p, inner) => {
+            Ast::Pos(p, inner) | Ast::Located(p, _, inner) => {
                 let old = self.cur_pos;
                 self.cur_pos = Some(*p);
                 self.compile(inner)?;
@@ -637,8 +647,11 @@ impl Compiler {
             },
             Ast::Defs(defs, body) => {
                 let mark = self.cur().defs.len();
-                for d in defs {
-                    self.funcdef(d)?;
+                let kept = crate::names::kept(defs, body);
+                for (i, d) in defs.iter().enumerate() {
+                    if kept[i] {
+                        self.funcdef(d)?;
+                    }
                 }
                 self.compile(body)?;
                 self.cur().defs.truncate(mark);

@@ -98,7 +98,23 @@ pub fn compile(src: &str, vars: &[(String, Value)], opts: &Options) -> Result<Co
             c.drop_defs(from, true);
         }
     }
-    if let Err(e) = c.add_defs(&module.defs) {
+    let undefined = crate::names::check(&c, &module.defs, &body);
+    if !undefined.is_empty() {
+        let mut errs = Vec::new();
+        for e in undefined {
+            errs.push(CompileError { msg: e.msg, pos: e.pos, len: e.len });
+        }
+        return Err(errs);
+    }
+    // Like jq, drop definitions the program never refers to.
+    let kept = crate::names::kept(&module.defs, &body);
+    let mut defs = Vec::new();
+    for (i, d) in module.defs.iter().enumerate() {
+        if kept[i] {
+            defs.push(d.clone());
+        }
+    }
+    if let Err(e) = c.add_defs(&defs) {
         return Err(vec![located(&c, e)]);
     }
     if let Err(e) = c.finish_main(&body, src) {
