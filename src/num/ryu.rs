@@ -7,29 +7,10 @@ const BIAS: i32 = 1023;
 const POW5_INV_BITCOUNT: i32 = 125;
 const POW5_BITCOUNT: i32 = 125;
 
-fn umul128(a: u64, b: u64) -> (u64, u64) {
-    let a_lo = a & 0xffff_ffff;
-    let a_hi = a >> 32;
-    let b_lo = b & 0xffff_ffff;
-    let b_hi = b >> 32;
-    let b00 = a_lo * b_lo;
-    let b01 = a_lo * b_hi;
-    let b10 = a_hi * b_lo;
-    let b11 = a_hi * b_hi;
-    let mid1 = b10 + (b00 >> 32);
-    let mid2 = b01 + (mid1 & 0xffff_ffff);
-    let hi = b11 + (mid1 >> 32) + (mid2 >> 32);
-    let lo = (mid2 << 32) | (b00 & 0xffff_ffff);
-    (lo, hi)
-}
-
 fn mul_shift_64(m: u64, mul: &[u64; 2], j: u32) -> u64 {
-    let (_, b0_hi) = umul128(m, mul[0]);
-    let (b2_lo, b2_hi) = umul128(m, mul[1]);
-    let lo = b2_lo.wrapping_add(b0_hi);
-    let hi = b2_hi + (lo < b2_lo) as u64;
-    let dist = j - 64;
-    (hi << (64 - dist)) | (lo >> dist)
+    let b0 = (m as u128) * (mul[0] as u128);
+    let b2 = (m as u128) * (mul[1] as u128);
+    (((b0 >> 64) + b2) >> (j - 64)) as u64
 }
 
 fn pow5_factor(value: u64) -> u32 {

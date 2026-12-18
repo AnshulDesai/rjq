@@ -121,22 +121,21 @@ fn simple_number(t: &[u8]) -> Option<Token> {
     if sig > 17 || ae < -6 {
         return None;
     }
-    let text = std::str::from_utf8(t).ok()?;
     if sig == 0 {
         let value = if neg { -0.0 } else { 0.0 };
-        return Some(Token::Kept(Number { value, literal: Some(LitText::new(text)) }));
+        return Some(Token::Kept(Number { value, literal: Some(LitText::new(std::str::from_utf8(t).ok()?)) }));
     }
     // Exact operands, so the one division rounds correctly.
     let mag = if m <= 1 << 53 && frac_len < POW10.len() {
         m as f64 / POW10[frac_len]
     } else {
-        text.parse::<f64>().ok()?.abs()
+        std::str::from_utf8(t).ok()?.parse::<f64>().ok()?.abs()
     };
     let value = if neg { -mag } else { mag };
     if prints_as_double(m, frac_len, sig, mag, t[t.len() - 1]) {
         return Some(Token::Short(value));
     }
-    Some(Token::Kept(Number { value, literal: Some(LitText::new(text)) }))
+    Some(Token::Kept(Number { value, literal: Some(LitText::new(std::str::from_utf8(t).ok()?)) }))
 }
 
 fn add_digit(c: u8, m: &mut u64, sig: &mut usize) {
@@ -599,15 +598,25 @@ pub fn push_f64(x: f64, out: &mut String) {
     }
 }
 
+const PAIRS: &[u8; 200] = b"0001020304050607080910111213141516171819202122232425262728293031323334353637383940414243444546474849\
+5051525354555657585960616263646566676869707172737475767778798081828384858687888990919293949596979899";
+
 fn digits(mut m: u64, buf: &mut [u8; 20]) -> &str {
     let mut k = buf.len();
-    loop {
+    while m >= 100 {
+        let r = (m % 100) as usize * 2;
+        m /= 100;
+        k -= 2;
+        buf[k] = PAIRS[r];
+        buf[k + 1] = PAIRS[r + 1];
+    }
+    if m >= 10 {
+        k -= 2;
+        buf[k] = PAIRS[m as usize * 2];
+        buf[k + 1] = PAIRS[m as usize * 2 + 1];
+    } else {
         k -= 1;
-        buf[k] = b'0' + (m % 10) as u8;
-        m /= 10;
-        if m == 0 {
-            break;
-        }
+        buf[k] = b'0' + m as u8;
     }
     std::str::from_utf8(&buf[k..]).unwrap_or("0")
 }

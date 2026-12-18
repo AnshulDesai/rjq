@@ -1032,150 +1032,155 @@ fn indent(style: &Style, depth: usize, out: &mut String) {
     }
 }
 
-enum Work<'a> {
-    Value(&'a Value),
-    Text(&'static str),
-    Close(&'a Value, usize),
-    Sep(&'a Value, usize),
-    Key(&'a Value, &'a str, usize),
+// An open container: its next member and its depth; `sorted` holds an object's entries under --sort-keys.
+struct Open<'a> {
+    v: &'a Value,
+    sorted: Option<Vec<&'a (Rc<String>, Value)>>,
+    next: usize,
+    depth: usize,
 }
 
 /// Serializes like jq's jv_dump_term, but with no depth limit (jq skips past 256).
 pub fn dump(v: &Value, style: &Style, out: &mut String) {
+    let _ = dump_core::<std::io::Sink>(v, style, out, None);
+}
+
+/// `dump`, writing `out` through to `w` whenever it grows past a block, so big values never sit whole in memory.
+pub fn dump_to<W: std::io::Write>(v: &Value, style: &Style, out: &mut String, w: &mut W) -> std::io::Result<()> {
+    dump_core(v, style, out, Some(w))
+}
+
+fn dump_core<W: std::io::Write>(v: &Value, style: &Style, out: &mut String, mut sink: Option<&mut W>) -> std::io::Result<()> {
     let pretty = style.pretty;
-    let mut work: Vec<(Work, usize)> = Vec::with_capacity(16);
-    work.push((Work::Value(v), 0));
-    while let Some((w, depth)) = work.pop() {
-        match w {
-            Work::Text(t) => out.push_str(t),
-            Work::Value(x) => {
-                let color = style.colors.as_ref().map(|c| c.by_kind[color_index(x)].as_str());
-                if let Some(c) = color {
-                    out.push_str(c);
+    let mut stack: Vec<Open> = Vec::new();
+    let mut cur: Option<(&Value, usize)> = Some((v, 0));
+    loop {
+        if let Some((x, depth)) = cur.take() {
+            let color = style.colors.as_ref().map(|c| c.by_kind[color_index(x)].as_str());
+            if let Some(c) = color {
+                out.push_str(c);
+            }
+            let mut opened = false;
+            match x {
+                Value::Null => out.push_str("null"),
+                Value::False => out.push_str("false"),
+                Value::True => out.push_str("true"),
+                Value::Num(_) | Value::Lit(_) | Value::Short(..) => match &style.colors {
+                    // jq prints NaN by dumping null, colors and all, inside the number's color.
+                    Some(c) if x.as_f64().map(|n| n.is_nan()).unwrap_or(false) => {
+                        out.push_str(&c.by_kind[color_index(&Value::Null)]);
+                        out.push_str("null");
+                        out.push_str(COLRESET);
+                    }
+                    _ => dump_number(x, out),
+                },
+                Value::Str(s) => dump_string(s, style.ascii, out),
+                Value::Arr(a) => {
+                    if a.is_empty() {
+                        out.push_str("[]");
+                    } else {
+                        out.push('[');
+                        stack.push(Open { v: x, sorted: None, next: 0, depth });
+                        opened = true;
+                    }
                 }
-                match x {
-                    Value::Null => out.push_str("null"),
-                    Value::False => out.push_str("false"),
-                    Value::True => out.push_str("true"),
-                    Value::Num(_) | Value::Lit(_) | Value::Short(..) => match &style.colors {
-                        // jq prints NaN by dumping null, colors and all, inside the number's color.
-                        Some(c) if x.as_f64().map(|n| n.is_nan()).unwrap_or(false) => {
-                            out.push_str(&c.by_kind[color_index(&Value::Null)]);
-                            out.push_str("null");
-                            out.push_str(COLRESET);
-                        }
-                        _ => dump_number(x, out),
-                    },
-                    Value::Str(s) => dump_string(s, style.ascii, out),
-                    Value::Arr(a) => {
-                        if a.is_empty() {
-                            out.push_str("[]");
+                Value::Obj(m) => {
+                    if m.len() == 0 {
+                        out.push_str("{}");
+                    } else {
+                        out.push('{');
+                        let sorted = if style.sort_keys {
+                            let mut e: Vec<&(Rc<String>, Value)> = m.entries().iter().collect();
+                            e.sort_by(|p, q| p.0.as_str().cmp(q.0.as_str()));
+                            Some(e)
                         } else {
-                            out.push('[');
-                            if color.is_some() {
-                                work.push((Work::Text(COLRESET), depth));
-                            }
-                            work.push((Work::Close(x, depth), depth));
-                            let mut i = a.len();
-                            while i > 0 {
-                                i -= 1;
-                                work.push((Work::Value(&a[i]), depth + 1));
-                                work.push((Work::Sep(x, if i == 0 { 0 } else { 1 }), depth));
-                            }
-                            continue;
-                        }
+                            None
+                        };
+                        stack.push(Open { v: x, sorted, next: 0, depth });
+                        opened = true;
                     }
-                    Value::Obj(m) => {
-                        if m.len() == 0 {
-                            out.push_str("{}");
-                        } else {
-                            out.push('{');
-                            if color.is_some() {
-                                work.push((Work::Text(COLRESET), depth));
-                            }
-                            work.push((Work::Close(x, depth), depth));
-                            let entries = m.entries();
-                            let mut order: Vec<usize> = Vec::new();
-                            if style.sort_keys {
-                                order = (0..entries.len()).collect();
-                                order.sort_by(|a, b| entries[*a].0.cmp(&entries[*b].0));
-                            }
-                            let mut i = entries.len();
-                            while i > 0 {
-                                i -= 1;
-                                let e = if style.sort_keys { &entries[order[i]] } else { &entries[i] };
-                                work.push((Work::Value(&e.1), depth + 1));
-                                work.push((Work::Key(x, e.0.as_str(), if i == 0 { 0 } else { 1 }), depth));
-                            }
-                            continue;
-                        }
-                    }
-                }
-                if color.is_some() {
-                    out.push_str(COLRESET);
                 }
             }
-            Work::Sep(container, not_first) => {
-                let color = style.colors.as_ref().map(|c| c.by_kind[color_index(container)].as_str());
-                if not_first == 1 {
-                    if let Some(c) = color {
-                        out.push_str(c);
-                    }
-                    out.push(',');
-                }
-                if color.is_some() {
-                    out.push_str(COLRESET);
-                }
-                if pretty {
-                    out.push('\n');
-                    indent(style, depth + 1, out);
-                }
-            }
-            Work::Key(container, key, not_first) => {
-                let colors = style.colors.as_ref();
-                let color = colors.map(|c| c.by_kind[color_index(container)].as_str());
-                if not_first == 1 {
-                    if let Some(c) = color {
-                        out.push_str(c);
-                    }
-                    out.push(',');
-                }
-                if color.is_some() {
-                    out.push_str(COLRESET);
-                }
-                if pretty {
-                    out.push('\n');
-                    indent(style, depth + 1, out);
-                }
-                if let Some(c) = colors {
-                    out.push_str(&c.field);
-                }
-                dump_string(key, style.ascii, out);
-                if let Some(c) = color {
-                    out.push_str(COLRESET);
-                    out.push_str(c);
-                }
-                out.push(':');
-                if color.is_some() {
-                    out.push_str(COLRESET);
-                }
-                if pretty {
-                    out.push(' ');
-                }
-            }
-            Work::Close(container, d) => {
-                if pretty {
-                    out.push('\n');
-                    indent(style, d, out);
-                }
-                let color = style.colors.as_ref().map(|c| c.by_kind[color_index(container)].as_str());
-                if let Some(c) = color {
-                    out.push_str(c);
-                }
-                out.push(if matches!(container, Value::Arr(_)) { ']' } else { '}' });
+            if !opened && color.is_some() {
+                out.push_str(COLRESET);
             }
         }
+        if let Some(w) = sink.as_mut() {
+            if out.len() >= 1 << 16 {
+                w.write_all(out.as_bytes())?;
+                out.clear();
+            }
+        }
+        let top = match stack.last_mut() {
+            Some(t) => t,
+            None => break,
+        };
+        let (x, depth, i) = (top.v, top.depth, top.next);
+        let color = style.colors.as_ref().map(|c| c.by_kind[color_index(x)].as_str());
+        let member: Option<(Option<&str>, &Value)> = match x {
+            Value::Arr(a) if i < a.len() => Some((None, &a[i])),
+            Value::Obj(m) if i < m.len() => {
+                let e = match &top.sorted {
+                    Some(sorted) => sorted[i],
+                    None => &m.entries()[i],
+                };
+                Some((Some(e.0.as_str()), &e.1))
+            }
+            _ => None,
+        };
+        let (key, val) = match member {
+            Some(kv) => kv,
+            None => {
+                stack.pop();
+                if pretty {
+                    out.push('\n');
+                    indent(style, depth, out);
+                }
+                if let Some(c) = color {
+                    out.push_str(c);
+                }
+                out.push(if matches!(x, Value::Arr(_)) { ']' } else { '}' });
+                if color.is_some() {
+                    out.push_str(COLRESET);
+                }
+                continue;
+            }
+        };
+        top.next += 1;
+        if i > 0 {
+            if let Some(c) = color {
+                out.push_str(c);
+            }
+            out.push(',');
+        }
+        if color.is_some() {
+            out.push_str(COLRESET);
+        }
+        if pretty {
+            out.push('\n');
+            indent(style, depth + 1, out);
+        }
+        if let Some(k) = key {
+            let colors = style.colors.as_ref();
+            if let Some(c) = colors {
+                out.push_str(&c.field);
+            }
+            dump_string(k, style.ascii, out);
+            if let Some(c) = color {
+                out.push_str(COLRESET);
+                out.push_str(c);
+            }
+            out.push(':');
+            if color.is_some() {
+                out.push_str(COLRESET);
+            }
+            if pretty {
+                out.push(' ');
+            }
+        }
+        cur = Some((val, depth + 1));
     }
+    Ok(())
 }
 
 /// Compact JSON text, as `tojson` gives.

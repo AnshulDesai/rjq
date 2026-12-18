@@ -523,7 +523,9 @@ fn process<W: Write>(machine: &mut vm::Vm, input: Value, f: &Flags, style: &json
                     if f.seq {
                         buf.push('\u{1e}');
                     }
-                    json::dump(&v, style, &mut buf);
+                    if json::dump_to(&v, style, &mut buf, out).is_err() {
+                        return ERROR_SYSTEM;
+                    }
                 }
                 if !f.join {
                     buf.push('\n');
