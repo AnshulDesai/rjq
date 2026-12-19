@@ -151,10 +151,18 @@ fn math_matches_glibc() {
     assert_eq!(erfc(-1.1561466384364008), 1.897958971826365);
     assert_eq!(y0(1.2737858549649939), 0.2719119749781458);
     assert_eq!(j1(1.9264949737347459), 0.5803769198163635);
-    // These need glibc's `sincos`, which differs from `sin` and `cos` here.
-    assert_eq!(j0(3.795724528600043e+90), 2.0580979310777263e-46);
-    assert_eq!(j0(190.76641627341434), 0.004961516383250135);
-    assert_eq!(jn(12.0, 2.6847959027840097e+141), 4.758263896694901e-72);
+    // These need glibc's `sincos`, which differs from `sin` and `cos` here. Its results vary
+    // between glibc versions, so check them only where `sin_cos` gives glibc 2.34's values.
+    let cases: [(f64, f64, f64); 3] = [
+        (3.795724528600043e+90, 0.9666823280897578, -0.25597905492240114),
+        (190.76641627341434, 0.7648030617403131, -0.6442641358578349),
+        (2.6847959027840097e+141, 0.891000321214605, -0.4540026735554216),
+    ];
+    if cases.iter().all(|&(x, s, c)| std::hint::black_box(x).sin_cos() == (s, c)) {
+        assert_eq!(j0(3.795724528600043e+90), 2.0580979310777263e-46);
+        assert_eq!(j0(190.76641627341434), 0.004961516383250135);
+        assert_eq!(jn(12.0, 2.6847959027840097e+141), 4.758263896694901e-72);
+    }
 }
 
 #[test]
