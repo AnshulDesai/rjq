@@ -1,6 +1,6 @@
 -- The vocabulary of rjq's proved contracts on UTF-8.
 
-from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌*◌
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌*◌, ◌/◌
 from native.Bool use eqb, leb, ltb
 from native.List use length
 from std.Bool use Bool, cond, not, ◌&&◌, ◌||◌
@@ -50,6 +50,10 @@ lossy bytes = decode 0 0 0 bytes
 abbrev pub first_or : List ℕ → ℕ
 first_or [] = 0xff
 first_or (x ∷ _) = x
+
+-- Whether `c` and then `d` decode as `c` alone: `c` starts no longer character, or `d` doesn't continue one.
+abbrev pub starts_nothing : ℕ → ℕ → Bool
+starts_nothing c d = eqb (wants c) 0 || not (eqb (d / 64) 2)
 
 -- What a byte that is ASCII or starts nothing becomes.
 abbrev pub unit : ℕ → List ℕ

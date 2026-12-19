@@ -6,20 +6,21 @@ pub mod Long
 pub mod Units
 pub mod Valid
 pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
-from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use ℕ, ◌%◌, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌<◌, ◌≤◌
 from Rattle.core.crate.declarations use str-RefStr-Value
 from Rattle.core.specs.Text.Str use IsBoundary
-from Rattle.rjq_utf8.crate.contracts use UNITS-value, WANTS-value
+from Rattle.rjq_utf8.crate.contracts use STARTS_NOTHING-value, UNITS-value, WANTS-value
 from Rattle.rjq_utf8.crate.needs use
-  spelled-returns-goal, utf8_lossy-returns-goal, wants-returns-goal, push_unit-truncate-allowed-goal,
-  push_unit-returns-goal, replace_bad-units-preserved-goal, replace_bad-units-preserved-2-goal, replace_bad-returns-goal
+  spelled-returns-goal, starts_nothing-returns-goal, utf8_lossy-returns-goal, wants-returns-goal, push_unit-truncate-allowed-goal,
+  push_unit-returns-goal, replace_bad-units-preserved-goal, replace_bad-units-preserved-2-goal,
+  replace_bad-units-preserved-3-goal, replace_bad-returns-goal
 from Rattle.rjq_utf8.crate.proofs.Units use keeps, pick, stays
 from Rattle.rjq_utf8.crate.proofs.Decode use finish, unit-step
 from Rattle.rjq_utf8.crate.proofs.Valid use utf8-split, valid
-from Rattle.rjq_utf8.specs use decode, encode, lossy, replacement, unit, wants
-from native.Bool use eqb, ltb, of_all_below
-from native.List use drop, get_elem?, get_or, length, take, take-append-drop
-from std.Bool use Bool, cond, false, not, true, ◌&&◌
+from Rattle.rjq_utf8.specs use decode, encode, first_or, lossy, replacement, unit, wants
+from native.Bool use eqb, leb, ltb, of_all_below
+from native.List use drop, drop_left, get_elem?, get_or, length, take
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
 from std.Logic use inl, inr, ◌⊎◌
 from std.List use List, [], append-nil, append_assoc, ◌∷◌, ◌++◌
 from std.Option use Option, none, some
@@ -40,6 +41,19 @@ pub wants-returns {𝓁} : wants-returns-goal {𝓁}
 wants-returns known =
     let t = of_all_below 256 (λ k. eqb (pick (get_elem? (WANTS-value {𝓁}) k)) (wants k)) refl known.args.c known.ranges.c in
     grind (rw known.element-value.is at t)
+
+-- Entry `i` of `STARTS_NOTHING` is whether byte `i / 4` and a byte in the `i % 4`th quarter are one unit.
+abbrev starts_at : ℕ → ℕ
+starts_at i = cond (eqb (wants (i / 4)) 0 || not (eqb (i % 4) 2)) 1 0
+
+pub starts_nothing-returns {𝓁} : starts_nothing-returns-goal {𝓁}
+starts_nothing-returns known =
+    let k = known.args.c * 4 + known.args.d / 64 in
+    let t = of_all_below 1024 (λ i. eqb (pick (get_elem? (STARTS_NOTHING-value {𝓁}) i)) (starts_at i)) refl k
+      (omega only (known.ranges.c, known.ranges.d)) in
+    let q : k / 4 ≡ known.args.c = omega only (known.ranges.d) in
+    let r : k % 4 ≡ known.args.d / 64 = omega only (known.ranges.d) in
+    grind (rw known.element-value.is at t, q, r)
 
 -- The four bytes of `UNITS[k]`.
 abbrev quad : ℕ → List ℕ
@@ -80,40 +94,58 @@ kept c k x q (inr h) b =
     let m : 1 + 2 * (c / 128) ≡ 3 = omega in
     rw (y, m) (grind, refl, grind (h.0))
 
+quad-take : (k : ℕ) → take 4 (quad k) ≡ quad k
+quad-take k = grind
+
 pub push_unit-truncate-allowed {𝓁} : push_unit-truncate-allowed-goal {𝓁}
 push_unit-truncate-allowed known =
     let s = known.element-value.value in
     let k = known.if-c-lt128.value in
-    let q = units-table {𝓁} k grind s known.element-value.is in
+    let q = known.index.ensures.value ∙ ap (take 4) (units-table {𝓁} k grind s known.element-value.is) ∙ quad-take k in
     let w : ((known.args.c < 128) × (k ≡ known.args.c)) ⊎ ((128 ≤ known.args.c) × (k ≡ 128)) = elim known.if-c-lt128.branch [
       | inl way ↦ inl (way.if-c-lt128.is, way.value-is)
       | inr way ↦ inr (way.if-c-lt128.is, way.value-is)
     ] in
-    let K = kept known.args.c k s.now q w known.ranges.c in
+    let K = kept known.args.c k known.index.result.now q w known.ranges.c in
     let e : known.end.result ≡ length known.args.out.old + (1 + 2 * (known.args.c / 128)) =
       grind (known.end.is, known.len.ensures.value) in
     let b : IsBoundary known.borrow-push_str.new known.end.result =
-      rw (known.push_str.ensures.value, e) (stays known.args.out.old s.now (1 + 2 * (known.args.c / 128)) K.0 K.1) in
+      rw (known.push_str.ensures.value, e) (stays known.args.out.old known.index.result.now (1 + 2 * (known.args.c / 128)) K.0 K.1) in
     λ f. absurd (f.1 b)
 
 pub push_unit-returns {𝓁} : push_unit-returns-goal {𝓁}
 push_unit-returns known =
     let s = known.element-value.value in
     let k = known.if-c-lt128.value in
-    let q = units-table {𝓁} k grind s known.element-value.is in
+    let q = known.index.ensures.value ∙ ap (take 4) (units-table {𝓁} k grind s known.element-value.is) ∙ quad-take k in
     let w : ((known.args.c < 128) × (k ≡ known.args.c)) ⊎ ((128 ≤ known.args.c) × (k ≡ 128)) = elim known.if-c-lt128.branch [
       | inl way ↦ inl (way.if-c-lt128.is, way.value-is)
       | inr way ↦ inr (way.if-c-lt128.is, way.value-is)
     ] in
-    let K = kept known.args.c k s.now q w known.ranges.c in
+    let K = kept known.args.c k known.index.result.now q w known.ranges.c in
     let e : known.end.result ≡ length known.args.out.old + (1 + 2 * (known.args.c / 128)) =
       grind (known.end.is, known.len.ensures.value) in
     known.truncate.ensures.value
-    ∙ rw (known.push_str.ensures.value, e) (keeps known.args.out.old s.now (1 + 2 * (known.args.c / 128)))
+    ∙ rw (known.push_str.ensures.value, e) (keeps known.args.out.old known.index.result.now (1 + 2 * (known.args.c / 128)))
     ∙ ap (λ t. known.args.out.old ++ t) K.2
 
 pub replace_bad-units-preserved-2 {𝓁} : replace_bad-units-preserved-2-goal {𝓁}
 replace_bad-units-preserved-2 known =
+    let c = known.element-rest.value in
+    let tail = known.middle-tail.result.now in
+    let old = known.units.out in
+    let at : lossy known.units.rest.now ≡ lossy (c ∷ tail) =
+      ap lossy (known.element-rest.starts ∙ ap (λ l. c ∷ l) known.middle-tail.ensures.rest) in
+    let back : old ++ lossy (c ∷ tail) ≡ lossy known.args.b.now = ap (λ t. old ++ t) (sym at) ∙ known.units.invariant in
+    let fst : first_or tail ≡ known.element-tail.value = ap first_or known.element-tail.starts in
+    let few : wants c ≤ 3 = grind in
+    let h : (eqb (wants c) 0 || (not (eqb (first_or tail / 64) 2) && leb (wants c) (length tail))) ≡ true =
+      grind (rw known.starts_nothing.ensures.value at known.if-starts_nothing.is, fst, few, known.if-len-ge3.is) in
+    finish old known.borrow-push_unit.new (unit c) (lossy tail) (lossy (c ∷ tail))
+      known.push_unit.ensures.value (unit-step c tail h) ∙ back
+
+pub replace_bad-units-preserved-3 {𝓁} : replace_bad-units-preserved-3-goal {𝓁}
+replace_bad-units-preserved-3 known =
     let c = known.element-rest.value in
     let tail = known.middle-tail.result.now in
     let old = known.units.out in
@@ -125,10 +157,10 @@ replace_bad-units-preserved-2 known =
           let h = rw (known.wants-w.ensures.value, known.first.ensures.value, known.len-then-len-ge1.ensures.value)
             at way.if-w-first.is in
           rw (way.out-is, way.rest-is)
-            (finish old way.borrow-push_unit.new (unit c) (lossy tail) (lossy (c ∷ tail))
-              way.push_unit.ensures.value (unit-step c tail h) ∙ back)
+            (finish old way.borrow-push_unit-then-w-first.new (unit c) (lossy tail) (lossy (c ∷ tail))
+              way.push_unit-then-w-first.ensures.value (unit-step c tail h) ∙ back)
       | inr way ↦
-          rw (way.out-is, way.rest-is, way.split_at-rest.ensures.rest) (way.push_long-taken.ensures.value ∙ back)
+          rw (way.out-is, way.rest-is, way.split_at-rest-else-w-first.ensures.rest) (way.push_long-taken.ensures.value ∙ back)
     ]
 
 pub replace_bad-returns {𝓁} : replace_bad-returns-goal {𝓁}
@@ -139,13 +171,17 @@ replace_bad-returns known =
 pub replace_bad-units-preserved {𝓁} : replace_bad-units-preserved-goal {𝓁}
 replace_bad-units-preserved known =
     let rest = known.units.rest.now in
-    let run = known.valid_run-run.result in
-    let front = known.split_at-front.result.0.now in
-    let back = known.split_at-front.result.1.now in
-    let ok = rw known.in-Ok.is at known.from_utf8.ensures.value in
-    let whole : rest ≡ front ++ back =
-      sym (rw (known.split_at-front.ensures.front, known.split_at-front.ensures.rest) (take-append-drop run rest)) in
-    finish known.units.out known.borrow-push_str.new front (lossy back) (lossy rest)
-      (known.push_str.ensures.value ∙ ap (λ t. known.units.out ++ t) ok.1)
-      (ap lossy whole ∙ utf8-split front back ok.0)
+    let text = known.valid-text.result.now in
+    let more = known.in-Some.field-0.invalid ++ known.borrow-next.new in
+    let after = known.split_at-rest.result.1.now in
+    let lowered = (rw known.in-Some.is at known.next.ensures.value).lower in
+    let splits : rest ≡ text ++ more =
+      sym known.utf8_chunks.ensures.value ∙ lowered.1 ∙ ap (λ v. v ++ more) (sym known.valid-text.ensures.value) in
+    let back : after ≡ more =
+      known.split_at-rest.ensures.rest ∙ ap (drop known.len-then-len-gt0.result) splits
+      ∙ ap (λ k. drop k (text ++ more)) known.len-then-len-gt0.ensures.value ∙ drop_left text more in
+    let whole : lossy rest ≡ text ++ lossy after =
+      ap lossy splits ∙ utf8-split text more known.push_str.ensures.is_utf8 ∙ ap (λ t. text ++ lossy t) (sym back) in
+    finish known.units.out known.borrow-push_str.new text (lossy after) (lossy rest) known.push_str.ensures.value whole
     ∙ known.units.invariant
+

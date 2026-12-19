@@ -39,6 +39,49 @@ fn wants(c: u8) -> usize
     WANTS[c as usize] as usize
 }
 
+// At `c * 4 + d / 64`, so that the test is one load: in mixed bytes, a branch on each part is a coin toss.
+const STARTS_NOTHING: [u8; 1024] = [
+    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 1, 1, 1, 0, 1, 1, 1, 0, 1, 1, 1, 0, 1, 1, 1, 0, 1, 1, 1, 0, 1,
+    1, 1, 0, 1, 1, 1, 0, 1, 1, 1, 0, 1, 1, 1, 0, 1, 1, 1, 0, 1, 1, 1, 0, 1, 1, 1, 0, 1, 1, 1, 0, 1,
+    1, 1, 0, 1, 1, 1, 0, 1, 1, 1, 0, 1, 1, 1, 0, 1, 1, 1, 0, 1, 1, 1, 0, 1, 1, 1, 0, 1, 1, 1, 0, 1,
+    1, 1, 0, 1, 1, 1, 0, 1, 1, 1, 0, 1, 1, 1, 0, 1, 1, 1, 0, 1, 1, 1, 0, 1, 1, 1, 0, 1, 1, 1, 0, 1,
+    1, 1, 0, 1, 1, 1, 0, 1, 1, 1, 0, 1, 1, 1, 0, 1, 1, 1, 0, 1, 1, 1, 0, 1, 1, 1, 0, 1, 1, 1, 0, 1,
+    1, 1, 0, 1, 1, 1, 0, 1, 1, 1, 0, 1, 1, 1, 0, 1, 1, 1, 0, 1, 1, 1, 0, 1, 1, 1, 0, 1, 1, 1, 0, 1,
+    1, 1, 0, 1, 1, 1, 0, 1, 1, 1, 0, 1, 1, 1, 0, 1, 1, 1, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+];
+
+/// Whether `c` followed by `d` is one unit: `c` wants no byte after it, or `d` continues nothing.
+#[inline]
+fn starts_nothing(c: u8, d: u8) -> bool
+{
+    STARTS_NOTHING[c as usize * 4 + (d / 64) as usize] != 0
+}
+
 /// The first byte, or 0xff, which continues nothing, if there is none.
 #[inline]
 fn first(b: &[u8]) -> u8
@@ -75,7 +118,7 @@ const UNITS: [&str; 129] = [
 fn push_unit(out: &mut String, c: u8)
 {
     let end = out.len() + 1 + 2 * (c / 128) as usize;
-    out.push_str(UNITS[if c < 0x80 { c as usize } else { 128 }]);
+    out.push_str(&UNITS[if c < 0x80 { c as usize } else { 128 }][..4]);
     out.truncate(end);
 }
 
@@ -142,38 +185,42 @@ fn push_long(out: &mut String, c: u8, w: usize, tail: &[u8]) -> usize
     3
 }
 
-/// How many bytes at the start of `b` are UTF-8 if the first eight are ASCII, else 0.
+/// Whether `b` starts with 16 ASCII bytes.
 #[inline]
-fn valid_run(b: &[u8]) -> usize
+fn ascii_ahead(b: &[u8]) -> bool
 {
-    let [x0, x1, x2, x3, x4, x5, x6, x7, ..] = b else { return 0 };
-    if (*x0 | *x1 | *x2 | *x3 | *x4 | *x5 | *x6 | *x7) >= 0x80 {
-        return 0;
-    }
-    match core::str::from_utf8(b) {
-        Ok(_) => b.len(),
-        Err(e) => e.valid_up_to(),
-    }
+    let Some((head, more)) = b.split_first_chunk::<8>() else { return false };
+    let Some(next) = more.first_chunk::<8>() else { return false };
+    (u64::from_le_bytes(*head) | u64::from_le_bytes(*next)) & 0x8080_8080_8080_8080 == 0
 }
 
 /// `utf8_lossy` of bytes it borrows.
-#[inline]
+// Not inlined: its callers' input is almost always UTF-8, and its size slows their loops.
+#[inline(never)]
 pub fn replace_bad(b: &[u8]) -> String
 {
     let mut out = String::with_capacity(b.len().saturating_add(b.len() / 2).saturating_add(4));
     let mut rest = b;
     'units: while let [c, tail @ ..] = rest {
         // Text that is mostly UTF-8 is copied a run at a time; the test is rarely true in mixed bytes.
-        let run = valid_run(rest);
-        if run > 0 {
-            let (front, back) = rest.split_at(run);
-            if let Ok(text) = core::str::from_utf8(front) {
-                out.push_str(text);
-                rest = back;
-                continue;
+        if ascii_ahead(rest) {
+            if let Some(chunk) = rest.utf8_chunks().next() {
+                let text = chunk.valid();
+                if text.len() > 0 {
+                    out.push_str(text);
+                    rest = rest.split_at(text.len()).1;
+                    continue;
+                }
             }
         }
         let w = wants(*c);
+        if let [d, _, _, ..] = tail {
+            if starts_nothing(*c, *d) {
+                push_unit(&mut out, *c);
+                rest = tail;
+                continue;
+            }
+        }
         // Not `||` and `&&`: in mixed bytes, a branch on each test is a coin toss.
         if (w == 0) | ((first(tail) / 64 != 2) & (tail.len() >= w)) {
             push_unit(&mut out, *c);
