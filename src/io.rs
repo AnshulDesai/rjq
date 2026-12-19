@@ -269,20 +269,28 @@ impl Inputs {
     }
 
     /// `-Rs`: every raw input file whole, read in one go rather than line by line.
-    fn read_all_raw(&mut self) -> Vec<u8> {
-        let mut all = Vec::new();
+    #[cold]
+    fn read_all_raw(&mut self) -> String {
+        let mut all = String::new();
         while self.open_raw() {
-            let from = all.len();
+            let mut b = Vec::new();
             let r = match self.cur.as_mut() {
-                Some(r) => r.read_rest(&mut all),
+                Some(r) => r.read_rest(&mut b),
                 None => continue,
             };
-            self.line = crate::json::count_newlines(&all[from..]) as u64;
+            let (lines, long) = count_lines(&b);
+            self.line = lines;
             if let Err(e) = r {
                 eprintln!("jq: error: {}", os_error_text(&e));
                 self.failures += 1;
             }
             self.cur = None;
+            let text = slurp_text(b, long);
+            if all.is_empty() {
+                all = text;
+            } else {
+                all.push_str(&text);
+            }
         }
         all
     }
@@ -324,20 +332,28 @@ impl Inputs {
                 return None;
             }
             self.slurped = true;
-            let all = self.read_all_raw();
-            return Some(Ok(Value::string(crate::json::utf8_lossy(all))));
+            return Some(Ok(Value::string(self.read_all_raw())));
         }
-        let mut acc: Option<Vec<u8>> = None;
+        // jq decodes each fgets chunk on its own, the last without its newline.
+        let mut acc: Option<String> = None;
         while let Some(mut b) = self.read_more() {
-            if b.last() == Some(&b'\n') {
+            let whole = b.last() == Some(&b'\n');
+            if whole {
                 b.pop();
-                let mut v = acc.take().unwrap_or_default();
-                v.extend_from_slice(&b);
-                return Some(Ok(Value::string(crate::json::utf8_lossy(v))));
             }
-            acc.get_or_insert_with(Vec::new).extend_from_slice(&b);
+            let text = match acc.take() {
+                None => crate::json::utf8_lossy(b),
+                Some(mut s) => {
+                    push_lossy(&mut s, &b);
+                    s
+                }
+            };
+            if whole {
+                return Some(Ok(Value::string(text)));
+            }
+            acc = Some(text);
         }
-        acc.map(|v| Ok(Value::string(crate::json::utf8_lossy(v))))
+        acc.map(|v| Ok(Value::string(v)))
     }
 
     fn next_parsed(&mut self) -> Option<Result<Value, Value>> {
@@ -555,4 +571,143 @@ pub fn read_file(path: &str) -> Result<Vec<u8>, String> {
     let mut buf = Vec::new();
     f.read_to_end(&mut buf).map_err(|e| format!("Could not read {}: {}", path, os_error_text(&e)))?;
     Ok(buf)
+}
+
+// The end of the fgets chunk that starts at `p`.
+fn chunk_end(b: &[u8], p: usize) -> usize {
+    let lim = b.len().min(p + CHUNK);
+    match crate::json::first_newline(&b[p..lim]) {
+        Some(k) => p + k + 1,
+        None => lim,
+    }
+}
+
+fn is_cont(c: u8) -> bool {
+    (c as i8) < -64
+}
+
+// Appends chunk `b` decoded as jq does. A character cut at either end is the common bad case and
+// skips replace_bad, which is slow on non-ASCII text.
+#[cold]
+fn push_lossy(out: &mut String, b: &[u8]) {
+    let mut n = 0;
+    while n < 3 && n < b.len() && is_cont(b[n]) {
+        n += 1;
+    }
+    let mut i = b.len();
+    while i > n && b.len() - i < 3 && is_cont(b[i - 1]) {
+        i -= 1;
+    }
+    let mut end = b.len();
+    if i > n {
+        let need = match b[i - 1] {
+            0xc2..=0xdf => 2,
+            0xe0..=0xef => 3,
+            0xf0..=0xf4 => 4,
+            _ => 0,
+        };
+        if need > b.len() - (i - 1) {
+            end = i - 1;
+        }
+    }
+    match std::str::from_utf8(&b[n..end]) {
+        Ok(t) => {
+            for _ in 0..n {
+                out.push('\u{FFFD}');
+            }
+            out.push_str(t);
+            if end < b.len() {
+                out.push('\u{FFFD}');
+            }
+        }
+        Err(_) => out.push_str(&crate::json::replace_bad(b)),
+    }
+}
+
+// Newlines in `b`, and whether some run of 2040 bytes has none, as any 4095-byte chunk must.
+fn count_lines(b: &[u8]) -> (u64, bool) {
+    let mut total = 0;
+    let mut long = false;
+    for block in b.chunks(2040) {
+        let mut n = 0;
+        for run in block.chunks(255) {
+            n += run.iter().fold(0u8, |n, c| n + (*c == b'\n') as u8) as usize;
+        }
+        long |= n == 0 && block.len() == 2040;
+        total += n;
+    }
+    (total as u64, long)
+}
+
+// Whether a 4095-byte chunk of a long line in valid UTF-8 `b` ends inside a character.
+fn splits_char(b: &[u8]) -> bool {
+    let mut p = 0;
+    while p < b.len() {
+        p = chunk_end(b, p);
+        if p < b.len() && b[p - 1] != b'\n' && is_cont(b[p]) {
+            return true;
+        }
+    }
+    false
+}
+
+// Valid text whose long lines jq cuts inside characters: each cut-off part becomes U+FFFD.
+#[cold]
+fn cut_text(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = String::with_capacity(b.len() + 64);
+    let mut p = 0;
+    while p < b.len() {
+        let e = chunk_end(b, p);
+        let mut a = p;
+        while !s.is_char_boundary(a) {
+            a += 1;
+            out.push('\u{FFFD}');
+        }
+        let mut z = e;
+        while z > a && !s.is_char_boundary(z) {
+            z -= 1;
+        }
+        out.push_str(&s[a..z]);
+        if z < e {
+            out.push('\u{FFFD}');
+        }
+        p = e;
+    }
+    out
+}
+
+// One file's text as jq slurps it: each fgets chunk decoded on its own, so a sequence cut off by
+// a chunk end becomes U+FFFD along with the rest of the chunk, newline included.
+#[cold]
+fn slurp_text(b: Vec<u8>, long: bool) -> String {
+    let b = match String::from_utf8(b) {
+        Ok(s) if !long || !splits_char(s.as_bytes()) => return s,
+        Ok(s) => return cut_text(&s),
+        Err(e) => e.into_bytes(),
+    };
+    let mut out = String::with_capacity(b.len() + b.len() / 2);
+    let mut p = 0;
+    while p < b.len() {
+        if !long {
+            // Lines are chunks, so text before the line with the next bad byte goes in whole.
+            match std::str::from_utf8(&b[p..]) {
+                Ok(t) => {
+                    out.push_str(t);
+                    break;
+                }
+                Err(e) => {
+                    let s = p + chunk_boundary(&b[p..p + e.valid_up_to()]);
+                    if let Ok(t) = std::str::from_utf8(&b[p..s]) {
+                        out.push_str(t);
+                    }
+                    p = s;
+                }
+            }
+        }
+        let end = chunk_end(&b, p);
+        push_lossy(&mut out, &b[p..end]);
+        p = end;
+    }
+    out
 }
