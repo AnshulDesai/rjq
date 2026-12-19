@@ -281,7 +281,7 @@ table! {
     "asin", 0 => N::Math1(f64::asin);
     "asinh", 0 => N::Math1(f64::asinh);
     "atan", 0 => N::Math1(f64::atan);
-    "atanh", 0 => N::Math1(f64::atanh);
+    "atanh", 0 => N::Math1(num::atanh);
     "cbrt", 0 => N::Math1(f64::cbrt);
     "cos", 0 => N::Math1(f64::cos);
     "cosh", 0 => N::Math1(f64::cosh);

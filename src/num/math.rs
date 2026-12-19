@@ -265,6 +265,25 @@ pub fn modf(x: f64) -> (f64, f64) {
     ((x - i).copysign(x), i)
 }
 
+/// `atanh` as in FreeBSD msun e_atanh.c (Sun, freely redistributable), the same steps glibc takes.
+pub fn atanh(x: f64) -> f64 {
+    let xa = x.abs();
+    let t = if xa < 0.5 {
+        if xa < f64::from_bits(0x3e30_0000_0000_0000) {
+            return x;
+        }
+        let t = xa + xa;
+        0.5 * (t + t * xa / (1.0 - xa)).ln_1p()
+    } else if xa < 1.0 {
+        0.5 * ((xa + xa) / (1.0 - xa)).ln_1p()
+    } else if xa > 1.0 {
+        return f64::NAN;
+    } else {
+        return x / 0.0;
+    };
+    t.copysign(x)
+}
+
 /// glibc 2.34's `exp10`: ln 10 split so the high product is exact, then two `exp` calls.
 pub fn exp10(x: f64) -> f64 {
     const LN10: f64 = std::f64::consts::LN_10;

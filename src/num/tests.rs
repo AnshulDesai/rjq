@@ -142,6 +142,21 @@ fn libm_edges() {
     assert!(jn(-2147483648.0, 1.0).is_nan());
 }
 
+// Expected values are jq 1.8.1's output with glibc 2.34; each was one ulp off before.
+#[test]
+fn math_matches_glibc() {
+    assert_eq!(atanh(1e-05), 1.0000000000333335e-05);
+    assert_eq!(atanh(-0.004931277093652232), -0.004931317066335463);
+    assert_eq!(erf(0.1427294219761982), 0.15996591793804305);
+    assert_eq!(erfc(-1.1561466384364008), 1.897958971826365);
+    assert_eq!(y0(1.2737858549649939), 0.2719119749781458);
+    assert_eq!(j1(1.9264949737347459), 0.5803769198163635);
+    // These need glibc's `sincos`, which differs from `sin` and `cos` here.
+    assert_eq!(j0(3.795724528600043e+90), 2.0580979310777263e-46);
+    assert_eq!(j0(190.76641627341434), 0.004961516383250135);
+    assert_eq!(jn(12.0, 2.6847959027840097e+141), 4.758263896694901e-72);
+}
+
 #[test]
 fn short_tokens_print_as_doubles() {
     // A fixed LCG drives digit strings of every length and decimal point position.

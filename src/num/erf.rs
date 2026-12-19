@@ -1,4 +1,4 @@
-// NOTICE: ported from FreeBSD msun s_erf.c via musl; Copyright (C) 1993 Sun Microsystems, freely redistributable with this notice.
+// NOTICE: ported from FreeBSD msun s_erf.c via musl, with glibc 2.34's polynomial grouping; Copyright (C) 1993 Sun Microsystems, freely redistributable with this notice.
 
 use super::math::{hi_word, with_lo_zero};
 
@@ -59,32 +59,42 @@ const SB6: f64 = 4.74528541206955367215e+02;
 const SB7: f64 = -2.24409524465858183362e+01;
 const TINY: f64 = 1e-300;
 
+// The polynomials are grouped the way glibc's s_erf.c groups them, so results match it bit for bit.
 fn small_ratio(x: f64) -> f64 {
     let z = x * x;
-    let r = PP0 + z * (PP1 + z * (PP2 + z * (PP3 + z * PP4)));
-    let s = 1.0 + z * (QQ1 + z * (QQ2 + z * (QQ3 + z * (QQ4 + z * QQ5))));
+    let z2 = z * z;
+    let z4 = z2 * z2;
+    let r = (PP0 + z * PP1) + z2 * (PP2 + z * PP3) + z4 * PP4;
+    let s = (1.0 + z * QQ1) + z2 * (QQ2 + z * QQ3) + z4 * (QQ4 + z * QQ5);
     r / s
 }
 
 fn near_one(x: f64) -> (f64, f64) {
     let s = x.abs() - 1.0;
-    let p = PA0 + s * (PA1 + s * (PA2 + s * (PA3 + s * (PA4 + s * (PA5 + s * PA6)))));
-    let q = 1.0 + s * (QA1 + s * (QA2 + s * (QA3 + s * (QA4 + s * (QA5 + s * QA6)))));
+    let s2 = s * s;
+    let s4 = s2 * s2;
+    let s6 = s4 * s2;
+    let p = (PA0 + s * PA1) + s2 * (PA2 + s * PA3) + s4 * (PA4 + s * PA5) + s6 * PA6;
+    let q = (1.0 + s * QA1) + s2 * (QA2 + s * QA3) + s4 * (QA4 + s * QA5) + s6 * QA6;
     (p, q)
 }
 
 /// exp(-x*x - 0.5625 + R/S), the erfc tail before dividing by x; `x` is positive.
 fn tail(x: f64, ix: u32, split: u32) -> f64 {
     let s = 1.0 / (x * x);
+    let s2 = s * s;
+    let s4 = s2 * s2;
+    let s6 = s4 * s2;
     let (r, ss) = if ix < split {
+        let s8 = s4 * s4;
         (
-            RA0 + s * (RA1 + s * (RA2 + s * (RA3 + s * (RA4 + s * (RA5 + s * (RA6 + s * RA7)))))),
-            1.0 + s * (SA1 + s * (SA2 + s * (SA3 + s * (SA4 + s * (SA5 + s * (SA6 + s * (SA7 + s * SA8))))))),
+            (RA0 + s * RA1) + s2 * (RA2 + s * RA3) + s4 * (RA4 + s * RA5) + s6 * (RA6 + s * RA7),
+            (1.0 + s * SA1) + s2 * (SA2 + s * SA3) + s4 * (SA4 + s * SA5) + s6 * (SA6 + s * SA7) + s8 * SA8,
         )
     } else {
         (
-            RB0 + s * (RB1 + s * (RB2 + s * (RB3 + s * (RB4 + s * (RB5 + s * RB6))))),
-            1.0 + s * (SB1 + s * (SB2 + s * (SB3 + s * (SB4 + s * (SB5 + s * (SB6 + s * SB7)))))),
+            (RB0 + s * RB1) + s2 * (RB2 + s * RB3) + s4 * (RB4 + s * RB5) + s6 * RB6,
+            (1.0 + s * SB1) + s2 * (SB2 + s * SB3) + s4 * (SB4 + s * SB5) + s6 * (SB6 + s * SB7),
         )
     };
     let z = with_lo_zero(x);

@@ -1,4 +1,4 @@
-// NOTICE: ported from FreeBSD msun e_j0.c, e_j1.c, e_jn.c via musl; Copyright (C) 1993 Sun Microsystems, freely redistributable with this notice.
+// NOTICE: ported from FreeBSD msun e_j0.c, e_j1.c, e_jn.c via musl, with glibc 2.34's polynomial grouping; Copyright (C) 1993 Sun Microsystems, freely redistributable with this notice.
 
 use super::math::{hi_word, lo_word, to_c_int};
 
@@ -80,18 +80,29 @@ fn band(ix: u32) -> usize {
     }
 }
 
+// Polynomials are grouped in pairs the way glibc's e_j0.c and e_j1.c group them, so the
+// results match glibc bit for bit.
 fn ratio(x: f64, p: &[f64; 6], q: &[f64], long_q: bool) -> f64 {
     let z = 1.0 / (x * x);
-    let r = p[0] + z * (p[1] + z * (p[2] + z * (p[3] + z * (p[4] + z * p[5]))));
-    let s = if long_q {
-        1.0 + z * (q[0] + z * (q[1] + z * (q[2] + z * (q[3] + z * (q[4] + z * q[5])))))
-    } else {
-        1.0 + z * (q[0] + z * (q[1] + z * (q[2] + z * (q[3] + z * q[4]))))
-    };
+    let z2 = z * z;
+    let z4 = z2 * z2;
+    let r = (p[0] + z * p[1]) + z2 * (p[2] + z * p[3]) + z4 * (p[4] + z * p[5]);
+    let mut s = (1.0 + z * q[0]) + z2 * (q[1] + z * q[2]) + z4 * (q[3] + z * q[4]);
+    if long_q {
+        s += z4 * z2 * q[5];
+    }
     r / s
 }
 
+/// glibc skips the rational fit past 2^28, where it rounds to the leading term.
+fn huge_arg(x: f64) -> bool {
+    hi_word(x) & 0x7fff_ffff >= 0x41b0_0000
+}
+
 fn pzero(x: f64) -> f64 {
+    if huge_arg(x) {
+        return 1.0;
+    }
     let t = match band(hi_word(x) & 0x7fff_ffff) {
         0 => (&J0_PR8, &J0_PS8),
         1 => (&J0_PR5, &J0_PS5),
@@ -102,6 +113,9 @@ fn pzero(x: f64) -> f64 {
 }
 
 fn qzero(x: f64) -> f64 {
+    if huge_arg(x) {
+        return -0.125 / x;
+    }
     let t = match band(hi_word(x) & 0x7fff_ffff) {
         0 => (&J0_QR8, &J0_QS8),
         1 => (&J0_QR5, &J0_QS5),
@@ -112,6 +126,9 @@ fn qzero(x: f64) -> f64 {
 }
 
 fn pone(x: f64) -> f64 {
+    if huge_arg(x) {
+        return 1.0;
+    }
     let t = match band(hi_word(x) & 0x7fff_ffff) {
         0 => (&J1_PR8, &J1_PS8),
         1 => (&J1_PR5, &J1_PS5),
@@ -122,6 +139,9 @@ fn pone(x: f64) -> f64 {
 }
 
 fn qone(x: f64) -> f64 {
+    if huge_arg(x) {
+        return 0.375 / x;
+    }
     let t = match band(hi_word(x) & 0x7fff_ffff) {
         0 => (&J1_QR8, &J1_QS8),
         1 => (&J1_QR5, &J1_QS5),
@@ -131,10 +151,16 @@ fn qone(x: f64) -> f64 {
     (0.375 + ratio(x, t.0, t.1, true)) / x
 }
 
+/// glibc's Bessel code calls `sincos`, which can differ from separate `sin` and `cos` in the
+/// last bit. Kept out of line so LLVM turns this pair into that one `sincos` call.
+#[inline(never)]
+fn sincos(x: f64) -> (f64, f64) {
+    x.sin_cos()
+}
+
 /// sin(x)±cos(x) for the order-0 asymptotic form, the smaller one recomputed via cos(2x).
 fn order0_terms(x: f64, ix: u32) -> (f64, f64) {
-    let s = x.sin();
-    let c = x.cos();
+    let (s, c) = sincos(x);
     let mut ss = s - c;
     let mut cc = s + c;
     if ix < 0x7fe0_0000 {
@@ -149,8 +175,7 @@ fn order0_terms(x: f64, ix: u32) -> (f64, f64) {
 }
 
 fn order1_terms(x: f64, ix: u32) -> (f64, f64) {
-    let s = x.sin();
-    let c = x.cos();
+    let (s, c) = sincos(x);
     let mut ss = -s - c;
     let mut cc = s - c;
     if ix < 0x7fe0_0000 {
@@ -187,8 +212,10 @@ pub fn j0(x: f64) -> f64 {
         return 1.0 - 0.25 * x * x;
     }
     let z = x * x;
-    let r = z * (J0_R02 + z * (J0_R03 + z * (J0_R04 + z * J0_R05)));
-    let s = 1.0 + z * (J0_S01 + z * (J0_S02 + z * (J0_S03 + z * J0_S04)));
+    let z2 = z * z;
+    let z4 = z2 * z2;
+    let r = z * J0_R02 + z2 * (J0_R03 + z * J0_R04) + z4 * J0_R05;
+    let s = (1.0 + z * J0_S01) + z2 * (J0_S02 + z * J0_S03) + z4 * J0_S04;
     if ix < 0x3ff0_0000 {
         1.0 + z * (-0.25 + (r / s))
     } else {
@@ -224,8 +251,11 @@ pub fn y0(x: f64) -> f64 {
         return J0_U00 + TPI * x.ln();
     }
     let z = x * x;
-    let u = J0_U00 + z * (J0_U01 + z * (J0_U02 + z * (J0_U03 + z * (J0_U04 + z * (J0_U05 + z * J0_U06)))));
-    let v = 1.0 + z * (J0_V01 + z * (J0_V02 + z * (J0_V03 + z * J0_V04)));
+    let z2 = z * z;
+    let z4 = z2 * z2;
+    let z6 = z4 * z2;
+    let u = (J0_U00 + z * J0_U01) + z2 * (J0_U02 + z * J0_U03) + z4 * (J0_U04 + z * J0_U05) + z6 * J0_U06;
+    let v = (1.0 + z * J0_V01) + z2 * (J0_V02 + z * J0_V03) + z4 * J0_V04;
     u / v + TPI * (j0(x) * x.ln())
 }
 
@@ -252,8 +282,10 @@ pub fn j1(x: f64) -> f64 {
         return 0.5 * x;
     }
     let z = x * x;
-    let mut r = z * (J1_R00 + z * (J1_R01 + z * (J1_R02 + z * J1_R03)));
-    let s = 1.0 + z * (J1_S01 + z * (J1_S02 + z * (J1_S03 + z * (J1_S04 + z * J1_S05))));
+    let z2 = z * z;
+    let z4 = z2 * z2;
+    let mut r = z * J1_R00 + z2 * (J1_R01 + z * J1_R02) + z4 * J1_R03;
+    let s = (1.0 + z * J1_S01) + z2 * (J1_S02 + z * J1_S03) + z4 * (J1_S04 + z * J1_S05);
     r *= x;
     x * 0.5 + r / s
 }
@@ -285,15 +317,16 @@ pub fn y1(x: f64) -> f64 {
         return -TPI / x;
     }
     let z = x * x;
-    let u = J1_U0[0] + z * (J1_U0[1] + z * (J1_U0[2] + z * (J1_U0[3] + z * J1_U0[4])));
-    let v = 1.0 + z * (J1_V0[0] + z * (J1_V0[1] + z * (J1_V0[2] + z * (J1_V0[3] + z * J1_V0[4]))));
+    let z2 = z * z;
+    let z4 = z2 * z2;
+    let u = (J1_U0[0] + z * J1_U0[1]) + z2 * (J1_U0[2] + z * J1_U0[3]) + z4 * J1_U0[4];
+    let v = (1.0 + z * J1_V0[0]) + z2 * (J1_V0[1] + z * J1_V0[2]) + z4 * (J1_V0[3] + z * J1_V0[4]);
     x * (u / v) + TPI * (j1(x) * x.ln() - 1.0 / x)
 }
 
 /// The large-x form shared by jn and yn: cos or sin of x-(2n+1)pi/4, times sqrt(2/(pi x)).
 fn asymptotic(n: i32, x: f64, second_kind: bool) -> f64 {
-    let s = x.sin();
-    let c = x.cos();
+    let (s, c) = sincos(x);
     let temp = if second_kind {
         match n & 3 {
             0 => s - c,
