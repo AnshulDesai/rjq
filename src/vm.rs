@@ -293,6 +293,7 @@ fn identical(a: &Value, b: &Value) -> bool {
         (Value::Num(x), Value::Num(y)) => x.to_bits() == y.to_bits(),
         (Value::Lit(x), Value::Lit(y)) => Rc::ptr_eq(x, y),
         (Value::Short(_, i, x), Value::Short(_, j, y)) => i == j && x.to_bits() == y.to_bits(),
+        (Value::Dec(f, n, i, x), Value::Dec(g, o, j, y)) => i == j && x == y && f == g && n == o,
         (Value::Str(x), Value::Str(y)) => Rc::ptr_eq(x, y),
         // Inline strings have no address; equal bytes stand in for the same string.
         (Value::Tiny(n, x), Value::Tiny(m, y)) => n == m && x == y,

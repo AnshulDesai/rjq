@@ -17,12 +17,16 @@ pub enum Value {
     Lit(Rc<Number>),
     /// A kept literal that prints as `format_f64` does; the id tells apart copies of different parses.
     Short(num::Shape, u32, f64),
+    /// A parsed JSON number kept as its token's digits (`num::Dec`): frac, sign, id, digits.
+    Dec(u8, bool, u32, u64),
     Str(Rc<String>),
     /// A string of at most `TINY` bytes, kept inline.
     Tiny(u8, [u8; TINY]),
     Arr(Rc<Vec<Value>>),
     Obj(Rc<Map>),
 }
+
+const _: () = assert!(std::mem::size_of::<Value>() == 16);
 
 /// The longest string `Value::Tiny` holds.
 pub const TINY: usize = 14;
@@ -241,6 +245,24 @@ impl Value {
         SHORT_IDS.fetch_add(n, AtomicOrdering::Relaxed)
     }
 
+    /// A parsed number kept as its digits, with id `id`.
+    pub fn dec(d: num::Dec, id: u32) -> Value {
+        Value::Dec(d.frac, d.neg, id, d.m)
+    }
+
+    /// A `Dec` with a fresh id, as a new literal gets.
+    pub fn fresh_dec(d: num::Dec) -> Value {
+        Value::dec(d, SHORT_IDS.fetch_add(1, AtomicOrdering::Relaxed))
+    }
+
+    /// The digits of a `Dec` value.
+    pub fn as_dec(&self) -> Option<num::Dec> {
+        match self {
+            Value::Dec(frac, neg, _, m) => Some(num::Dec { m: *m, frac: *frac, neg: *neg }),
+            _ => None,
+        }
+    }
+
     /// Unary minus on a `Short`: jq negates literal zeros to plain `0`.
     pub fn short_negated(x: f64, shape: num::Shape) -> Value {
         Value::short(if x == 0.0 { 0.0 } else { -x }, shape)
@@ -255,7 +277,7 @@ impl Value {
             Value::Null => Kind::Null,
             Value::False => Kind::False,
             Value::True => Kind::True,
-            Value::Num(_) | Value::Lit(_) | Value::Short(..) => Kind::Number,
+            Value::Num(_) | Value::Lit(_) | Value::Short(..) | Value::Dec(..) => Kind::Number,
             Value::Str(_) | Value::Tiny(..) => Kind::String,
             Value::Arr(_) => Kind::Array,
             Value::Obj(_) => Kind::Object,
@@ -278,6 +300,7 @@ impl Value {
             Value::Num(x) => Some(*x),
             Value::Lit(n) => Some(n.value),
             Value::Short(_, _, x) => Some(*x),
+            Value::Dec(..) => self.as_dec().map(num::dec_f64),
             _ => None,
         }
     }
@@ -296,6 +319,7 @@ impl Value {
         match self {
             Value::Lit(n) => Value::Num(n.value),
             Value::Short(_, _, x) => Value::Num(x),
+            Value::Dec(frac, neg, _, m) => Value::Num(num::dec_f64(num::Dec { m, frac, neg })),
             v => v,
         }
     }
@@ -363,10 +387,34 @@ pub fn compare(a: &Value, b: &Value) -> Ordering {
 
 fn compare_numbers(a: &Value, b: &Value) -> Ordering {
     match (a, b) {
+        (Value::Dec(..), Value::Dec(..)) => num::cmp_dec(a.as_dec().unwrap_or(ZERO), b.as_dec().unwrap_or(ZERO)),
+        (Value::Dec(..), Value::Lit(_) | Value::Short(..)) | (Value::Lit(_) | Value::Short(..), Value::Dec(..)) => {
+            let (x, y) = (a.as_f64().unwrap_or(0.0), b.as_f64().unwrap_or(0.0));
+            if x < y {
+                Ordering::Less
+            } else if x > y {
+                Ordering::Greater
+            } else {
+                // Tied doubles: compare as kept literals, as jq does.
+                num::compare(&literal_of(a), &literal_of(b))
+            }
+        }
         (Value::Lit(x), Value::Lit(y)) => num::compare(x, y),
         (Value::Lit(x), Value::Short(_, _, y)) => num::compare(x, &num::short_number(*y)),
         (Value::Short(_, _, x), Value::Lit(y)) => num::compare(&num::short_number(*x), y),
         _ => compare_f64(a.as_f64().unwrap_or(0.0), b.as_f64().unwrap_or(0.0)),
+    }
+}
+
+const ZERO: num::Dec = num::Dec { m: 0, frac: 0, neg: false };
+
+// A number with a kept literal as `Number`.
+fn literal_of(v: &Value) -> num::Number {
+    match v {
+        Value::Lit(n) => (**n).clone(),
+        Value::Short(_, _, x) => num::short_number(*x),
+        Value::Dec(..) => num::dec_number(v.as_dec().unwrap_or(ZERO)),
+        _ => num::from_f64(v.as_f64().unwrap_or(0.0)),
     }
 }
 

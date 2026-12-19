@@ -393,6 +393,9 @@ impl Parser {
         if !(c == b'-' || c.is_ascii_digit()) {
             return None;
         }
+        if let Some(d) = num::scan_dec(t) {
+            return Some(Value::dec(d, self.short_id()));
+        }
         let n = num::scan_number(t, self.strict)?;
         Some(self.number(n))
     }

@@ -1,5 +1,7 @@
 mod bessel;
 mod dd;
+#[cfg(test)]
+mod dec_tests;
 mod erf;
 mod gamma;
 mod math;
@@ -156,6 +158,164 @@ fn simple_number(t: &[u8]) -> Option<Token> {
         return Some(Token::Short(value, shape));
     }
     Some(Token::Kept(Number { value, literal: Some(LitText::new(std::str::from_utf8(t).ok()?)) }))
+}
+
+/// A token `simple_number` takes, as digits `m` with the last `frac` after the point (zero-padded).
+/// jq prints each such token as itself, so it needs no double until arithmetic asks for one.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Dec {
+    pub m: u64,
+    pub frac: u8,
+    pub neg: bool,
+}
+
+/// The `Dec` for a token `simple_number` takes, or None for anything else.
+pub fn scan_dec(t: &[u8]) -> Option<Dec> {
+    let n = t.len();
+    let neg = n > 0 && t[0] == b'-';
+    let start = neg as usize;
+    let mut i = start;
+    let mut m: u64 = 0;
+    // Zero digits before the first nonzero one. Past 19 significant digits m wraps, but those are refused.
+    let mut lz = 0usize;
+    while i < n {
+        let d = t[i].wrapping_sub(b'0');
+        if d > 9 {
+            break;
+        }
+        lz += (m == 0 && d == 0) as usize;
+        m = m.wrapping_mul(10).wrapping_add(d as u64);
+        i += 1;
+    }
+    let int_len = i - start;
+    if int_len == 0 || (int_len > 1 && t[start] == b'0') {
+        return None;
+    }
+    let mut frac = 0;
+    if i < n {
+        if t[i] != b'.' {
+            return None;
+        }
+        i += 1;
+        let f = i;
+        while i < n {
+            let d = t[i].wrapping_sub(b'0');
+            if d > 9 {
+                return None;
+            }
+            lz += (m == 0 && d == 0) as usize;
+            m = m.wrapping_mul(10).wrapping_add(d as u64);
+            i += 1;
+        }
+        frac = i - f;
+        if frac == 0 {
+            return None;
+        }
+    }
+    let sig = int_len + frac - lz;
+    // The same limits as simple_number: 17 significant digits, adjusted exponent -6 or more.
+    if sig > 17 || (sig.max(1) as i64 - frac as i64 - 1) < -6 {
+        return None;
+    }
+    Some(Dec { m, frac: frac as u8, neg })
+}
+
+/// The double jq reads for a `Dec`, computed as `simple_number` does.
+pub fn dec_f64(d: Dec) -> f64 {
+    let frac = d.frac as usize;
+    let mag = if d.m <= 1 << 53 && frac < POW10.len() {
+        d.m as f64 / POW10[frac]
+    } else if frac == 0 {
+        d.m as f64
+    } else if frac < 20 {
+        div_pow10(d.m, frac)
+    } else {
+        let mut buf = [0u8; 48];
+        let t = dec_text(Dec { neg: false, ..d }, &mut buf);
+        std::str::from_utf8(t).ok().and_then(|s| s.parse::<f64>().ok()).unwrap_or(0.0)
+    };
+    if d.neg { -mag } else { mag }
+}
+
+/// The token text of a `Dec`, which is also what jq prints for it.
+pub fn dec_text(d: Dec, buf: &mut [u8; 48]) -> &[u8] {
+    let mut ds = [0u8; 20];
+    let s = digits(d.m, &mut ds);
+    let frac = d.frac as usize;
+    let mut k = 0;
+    if d.neg {
+        buf[0] = b'-';
+        k = 1;
+    }
+    if frac == 0 {
+        buf[k..k + s.len()].copy_from_slice(s);
+        return &buf[..k + s.len()];
+    }
+    if s.len() > frac {
+        let int = s.len() - frac;
+        buf[k..k + int].copy_from_slice(&s[..int]);
+        buf[k + int] = b'.';
+        buf[k + int + 1..k + s.len() + 1].copy_from_slice(&s[int..]);
+        return &buf[..k + s.len() + 1];
+    }
+    // "0." then zeros up to the digits.
+    buf[k] = b'0';
+    buf[k + 1] = b'.';
+    k += 2;
+    let z = frac - s.len();
+    for b in &mut buf[k..k + z] {
+        *b = b'0';
+    }
+    k += z;
+    buf[k..k + s.len()].copy_from_slice(s);
+    &buf[..k + s.len()]
+}
+
+/// Appends what jq prints for a `Dec`: its token.
+pub fn push_dec(d: Dec, out: &mut String) {
+    let mut buf = [0u8; 48];
+    out.push_str(std::str::from_utf8(dec_text(d, &mut buf)).unwrap_or(""));
+}
+
+/// A `Dec` as a kept literal, for comparison with other literals.
+pub fn dec_number(d: Dec) -> Number {
+    let mut buf = [0u8; 48];
+    let lit = LitText::new(std::str::from_utf8(dec_text(d, &mut buf)).unwrap_or("0"));
+    Number { value: dec_f64(d), literal: Some(lit) }
+}
+
+/// Unary minus on a `Dec`, as jq does it on the literal: zero loses its sign.
+pub fn dec_negate(d: Dec) -> Dec {
+    Dec { neg: !d.neg && d.m != 0, ..d }
+}
+
+/// The exact order of two `Dec`s, which is jq's order on these literals: their doubles first
+/// and, when those tie, their decimals, and rounding to double never swaps two decimals.
+pub fn cmp_dec(a: Dec, b: Dec) -> Ordering {
+    let na = a.neg && a.m != 0;
+    let nb = b.neg && b.m != 0;
+    match (na, nb) {
+        (true, false) => Ordering::Less,
+        (false, true) => Ordering::Greater,
+        (false, false) => cmp_dec_mag(a, b),
+        (true, true) => cmp_dec_mag(b, a),
+    }
+}
+
+fn cmp_dec_mag(a: Dec, b: Dec) -> Ordering {
+    if a.m == 0 || b.m == 0 {
+        return (a.m != 0).cmp(&(b.m != 0));
+    }
+    let la = a.m.ilog10() + 1;
+    let lb = b.m.ilog10() + 1;
+    // Digits before the point, counting from the first nonzero one.
+    let ea = la as i32 - a.frac as i32;
+    let eb = lb as i32 - b.frac as i32;
+    if ea != eb {
+        return ea.cmp(&eb);
+    }
+    // At most 17 digits each, so both scale to 17 digits within a u64.
+    (a.m * POW10_U64[17 - la as usize]).cmp(&(b.m * POW10_U64[17 - lb as usize]))
 }
 
 /// `m / 10^f` rounded to nearest even, for `2^53 < m < 2^57` and `f < 20`, by exact integer division.

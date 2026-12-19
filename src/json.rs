@@ -395,18 +395,18 @@ impl Parser {
     fn truncated(&self) -> bool {
         if self.streaming {
             let k = match &self.next {
-                Some(v) => matches!(v, Value::Num(_) | Value::Lit(_) | Value::Short(..) | Value::True | Value::False | Value::Null),
+                Some(v) => matches!(v, Value::Num(_) | Value::Lit(_) | Value::Short(..) | Value::Dec(..) | Value::True | Value::False | Value::Null),
                 None => false,
             };
             !self.path.is_empty() || k
         } else {
-            !self.last_ws && (!self.stack.is_empty() || !self.token.is_empty() || matches!(self.next, Some(Value::Num(_)) | Some(Value::Lit(_)) | Some(Value::Short(..))))
+            !self.last_ws && (!self.stack.is_empty() || !self.token.is_empty() || matches!(self.next, Some(Value::Num(_)) | Some(Value::Lit(_)) | Some(Value::Short(..)) | Some(Value::Dec(..))))
         }
     }
 
     fn top_num(&self) -> bool {
         let empty = if self.streaming { self.path.is_empty() } else { self.stack.is_empty() };
-        empty && matches!(self.next, Some(Value::Num(_)) | Some(Value::Lit(_)) | Some(Value::Short(..)))
+        empty && matches!(self.next, Some(Value::Num(_)) | Some(Value::Lit(_)) | Some(Value::Short(..)) | Some(Value::Dec(..)))
     }
 
     fn done(&mut self) -> Option<Value> {
@@ -709,12 +709,13 @@ impl Parser {
                 }
                 v
             }
-            None => {
-                match num::scan_number(t, self.strict) {
+            None => match num::scan_dec(t) {
+                Some(d) => Value::dec(d, self.short_id()),
+                None => match num::scan_number(t, self.strict) {
                     Some(n) => self.number(n),
                     None => return Err("Invalid numeric literal".to_string()),
-                }
-            }
+                },
+            },
         };
         self.token.clear();
         self.set_next(v)
@@ -1041,7 +1042,7 @@ fn color_index(v: &Value) -> usize {
         Value::Null => 0,
         Value::False => 1,
         Value::True => 2,
-        Value::Num(_) | Value::Lit(_) | Value::Short(..) => 3,
+        Value::Num(_) | Value::Lit(_) | Value::Short(..) | Value::Dec(..) => 3,
         Value::Str(_) | Value::Tiny(..) => 4,
         Value::Arr(_) => 5,
         Value::Obj(_) => 6,
@@ -1097,6 +1098,7 @@ pub fn dump_number(v: &Value, out: &mut String) {
         Value::Num(x) => push_f64(*x, out),
         Value::Short(s, _, x) => num::push_short(*x, *s, out),
         Value::Lit(n) => num::push_number(n, out),
+        Value::Dec(frac, neg, _, m) => num::push_dec(num::Dec { m: *m, frac: *frac, neg: *neg }, out),
         _ => {}
     }
 }
@@ -1169,7 +1171,7 @@ fn dump_core<W: std::io::Write>(v: &Value, style: &Style, out: &mut String, mut 
                 Value::Null => out.push_str("null"),
                 Value::False => out.push_str("false"),
                 Value::True => out.push_str("true"),
-                Value::Num(_) | Value::Lit(_) | Value::Short(..) => match &style.colors {
+                Value::Num(_) | Value::Lit(_) | Value::Short(..) | Value::Dec(..) => match &style.colors {
                     // jq prints NaN by dumping null, colors and all, inside the number's color.
                     Some(c) if x.as_f64().map(|n| n.is_nan()).unwrap_or(false) => {
                         out.push_str(&c.by_kind[color_index(&Value::Null)]);

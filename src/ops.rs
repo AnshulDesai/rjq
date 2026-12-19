@@ -91,7 +91,7 @@ pub fn str_slice(s: &str, start: usize, end: usize) -> String {
 pub fn get(t: &Value, k: &Value) -> R {
     match (t, k) {
         (Value::Obj(m), Value::Str(_) | Value::Tiny(..)) => Ok(m.get(k.as_str().unwrap_or("")).cloned().unwrap_or(Value::Null)),
-        (Value::Arr(a), Value::Num(_)) | (Value::Arr(a), Value::Lit(_)) | (Value::Arr(a), Value::Short(..)) => {
+        (Value::Arr(a), Value::Num(_)) | (Value::Arr(a), Value::Lit(_)) | (Value::Arr(a), Value::Short(..)) | (Value::Arr(a), Value::Dec(..)) => {
             let d = k.as_f64().unwrap_or(0.0);
             if d.is_nan() {
                 return Ok(Value::Null);
@@ -115,7 +115,7 @@ pub fn get(t: &Value, k: &Value) -> R {
             Ok(Value::string(str_slice(st, s, e)))
         }
         (Value::Arr(a), Value::Arr(b)) => Ok(indexes(a, b)),
-        (Value::Null, Value::Str(_) | Value::Tiny(..)) | (Value::Null, Value::Num(_)) | (Value::Null, Value::Lit(_)) | (Value::Null, Value::Short(..)) | (Value::Null, Value::Obj(_)) => Ok(Value::Null),
+        (Value::Null, Value::Str(_) | Value::Tiny(..)) | (Value::Null, Value::Num(_)) | (Value::Null, Value::Lit(_)) | (Value::Null, Value::Short(..)) | (Value::Null, Value::Dec(..)) | (Value::Null, Value::Obj(_)) => Ok(Value::Null),
         _ => {
             if let Some(s) = k.as_str() {
                 if s.len() < 30 {
@@ -182,7 +182,7 @@ pub fn set(t: Value, k: &Value, v: Value) -> R {
             Rc::make_mut(&mut m).set(k, v);
             Ok(Value::Obj(m))
         }
-        Value::Num(_) | Value::Lit(_) | Value::Short(..) if isnull || matches!(t, Value::Arr(_)) => {
+        Value::Num(_) | Value::Lit(_) | Value::Short(..) | Value::Dec(..) if isnull || matches!(t, Value::Arr(_)) => {
             let d = k.as_f64().unwrap_or(0.0);
             if d.is_nan() {
                 return Err(err("Cannot set array element at NaN index".to_string()));
@@ -220,7 +220,7 @@ pub fn has(t: &Value, k: &Value) -> R {
     match (t, k) {
         (Value::Null, _) => Ok(Value::False),
         (Value::Obj(m), Value::Str(_) | Value::Tiny(..)) => Ok(Value::from_bool(m.contains_key(k.as_str().unwrap_or("")))),
-        (Value::Arr(a), Value::Num(_)) | (Value::Arr(a), Value::Lit(_)) | (Value::Arr(a), Value::Short(..)) => {
+        (Value::Arr(a), Value::Num(_)) | (Value::Arr(a), Value::Lit(_)) | (Value::Arr(a), Value::Short(..)) | (Value::Arr(a), Value::Dec(..)) => {
             let d = k.as_f64().unwrap_or(0.0);
             if d.is_nan() {
                 return Ok(Value::False);
@@ -243,7 +243,7 @@ fn dels(t: Value, keys: &[Value]) -> R {
             let mut del = vec![false; len];
             for key in keys {
                 match key {
-                    Value::Num(_) | Value::Lit(_) | Value::Short(..) => {
+                    Value::Num(_) | Value::Lit(_) | Value::Short(..) | Value::Dec(..) => {
                         let mut i = key.as_f64().unwrap_or(0.0) as i64;
                         if i < 0 {
                             i += len as i64;
@@ -406,7 +406,8 @@ pub fn sort_values(v: &mut Vec<Value>) {
 /// strings or all plain doubles when they are.
 enum SortKeys<'a> {
     Strs(Vec<&'a [u8]>),
-    Nums(Vec<f64>),
+    /// Doubles, and the keys themselves when some are `Dec`s, whose ties need an exact look.
+    Nums(Vec<f64>, Option<(&'a [Value], bool)>),
     Any(Vec<&'a Value>),
 }
 
@@ -420,14 +421,15 @@ impl<'a> SortKeys<'a> {
             }
         }
         let mut inner: Vec<&Value> = Vec::with_capacity(keys.len());
-        let (mut strs, mut nums) = (true, true);
+        let (mut strs, mut nums, mut decs) = (true, true, false);
         for k in keys {
             let k = match k {
                 Value::Arr(a) if single => &a[0],
                 _ => k,
             };
             strs &= k.is_string();
-            nums &= matches!(k, Value::Num(_) | Value::Short(..));
+            nums &= matches!(k, Value::Num(_) | Value::Short(..) | Value::Dec(..));
+            decs |= matches!(k, Value::Dec(..));
             inner.push(k);
         }
         if strs {
@@ -441,7 +443,7 @@ impl<'a> SortKeys<'a> {
             for k in &inner {
                 v.push(k.as_f64().unwrap_or(0.0));
             }
-            SortKeys::Nums(v)
+            SortKeys::Nums(v, if decs { Some((keys, single)) } else { None })
         } else {
             SortKeys::Any(inner)
         }
@@ -450,7 +452,7 @@ impl<'a> SortKeys<'a> {
     fn len(&self) -> usize {
         match self {
             SortKeys::Strs(v) => v.len(),
-            SortKeys::Nums(v) => v.len(),
+            SortKeys::Nums(v, _) => v.len(),
             SortKeys::Any(v) => v.len(),
         }
     }
@@ -458,9 +460,22 @@ impl<'a> SortKeys<'a> {
     fn cmp(&self, i: usize, j: usize) -> Ordering {
         match self {
             SortKeys::Strs(v) => v[i].cmp(v[j]),
-            SortKeys::Nums(v) => crate::value::compare_f64(v[i], v[j]),
+            SortKeys::Nums(v, exact) => {
+                let c = crate::value::compare_f64(v[i], v[j]);
+                match exact {
+                    Some((keys, single)) if c == Ordering::Equal => compare(sort_key(keys, *single, i), sort_key(keys, *single, j)),
+                    _ => c,
+                }
+            }
             SortKeys::Any(v) => compare(v[i], v[j]),
         }
+    }
+}
+
+fn sort_key(keys: &[Value], single: bool, i: usize) -> &Value {
+    match &keys[i] {
+        Value::Arr(a) if single => &a[0],
+        k => k,
     }
 }
 
