@@ -1,6 +1,6 @@
 #!/bin/sh
 # Installs a prebuilt rjq from GitHub releases, verified against the release's SHA256SUMS.
-# Usage: install.sh [--as-jq] [--dynamic] [--dry-run]
+# Usage: install.sh [--as-jq] [--cargo] [--dynamic] [--dry-run]
 # Env: RJQ_VERSION (tag, default latest), PREFIX (default $HOME/.local),
 #      RJQ_REPO (default AnshulDesai/rjq), RJQ_BASE_URL (mirror of the release downloads).
 set -eu
@@ -10,6 +10,7 @@ prefix=${PREFIX:-$HOME/.local}
 bindir=$prefix/bin
 as_jq=0
 dynamic=0
+cargo=0
 dry_run=0
 glibc_floor=2.28
 
@@ -18,13 +19,16 @@ die() { printf 'rjq install: error: %s\n' "$*" >&2; exit 1; }
 
 usage() {
   cat <<EOF
-Usage: install.sh [--as-jq] [--dynamic] [--dry-run]
+Usage: install.sh [--as-jq] [--cargo] [--dynamic] [--dry-run]
 
-Installs rjq to \${PREFIX:-\$HOME/.local}/bin/rjq.
+Installs rjq to \${PREFIX:-\$HOME/.local}/bin/rjq. On x86-64 Linux with an
+x86-64-v3 CPU (AVX2, BMI2, FMA) this is the build Rattle proved; elsewhere it
+is the static cargo build.
 
   --as-jq     also create a jq symlink next to rjq
-  --dynamic   on Linux, install the build linked to the system's glibc
-              (2.28 or newer) instead of the static one
+  --cargo     on Linux, install the static cargo build, not Rattle's
+  --dynamic   on Linux, install the cargo build linked to the system's
+              glibc (2.28 or newer)
   --dry-run   print what would be installed and stop, with no network access
   -h, --help  show this help
 
@@ -40,6 +44,7 @@ for arg in "$@"; do
   case $arg in
     --as-jq) as_jq=1 ;;
     --dynamic) dynamic=1 ;;
+    --cargo) cargo=1 ;;
     --dry-run) dry_run=1 ;;
     -h|--help) usage; exit 0 ;;
     *) usage >&2; die "unknown option: $arg" ;;
@@ -71,6 +76,19 @@ check_glibc() {
   fi
 }
 
+# Rattle's code needs x86-64-v3; this checks the flags its instructions use.
+has_v3() {
+  [ -r /proc/cpuinfo ] || return 1
+  flags=$(grep -m1 '^flags' /proc/cpuinfo)
+  # Linux reports LZCNT as abm.
+  for f in avx2 bmi1 bmi2 fma movbe abm popcnt; do
+    case " $flags " in
+      *" $f "*) ;;
+      *) return 1 ;;
+    esac
+  done
+}
+
 detect_target() {
   os=$(uname -s)
   arch=$(uname -m)
@@ -81,8 +99,11 @@ detect_target() {
   esac
   case $os in
     Linux)
-      # The static build is the default: it runs on any Linux and starts faster.
+      # Rattle's proved build first; the static cargo build runs on any Linux.
       target=$arch-unknown-linux-gnu-static
+      if [ "$arch" = x86_64 ] && [ "$cargo" = 0 ] && [ "$dynamic" = 0 ] && has_v3; then
+        target=x86_64-unknown-linux-rattle
+      fi
       if [ "$dynamic" = 1 ]; then
         check_glibc
         target=$arch-unknown-linux-gnu
@@ -167,7 +188,15 @@ trap 'exit 1' INT TERM
 fetch "$base/$tag/SHA256SUMS" "$tmp/SHA256SUMS" || die "download failed: $base/$tag/SHA256SUMS"
 listed() { awk -v f="$1" '$2 == f || $2 == "*" f { found = 1 } END { exit !found }' "$tmp/SHA256SUMS"; }
 
-# v0.1.0 has no static build.
+# Releases before v0.2.0 have no Rattle build, and v0.1.0 has no static one.
+case $target in
+  *-rattle)
+    if ! listed "rjq-$tag-$target.tar.gz"; then
+      target=x86_64-unknown-linux-gnu-static
+      say "$tag has no Rattle build; using the static cargo one"
+    fi
+    ;;
+esac
 case $target in
   *-static)
     if ! listed "rjq-$tag-$target.tar.gz"; then
