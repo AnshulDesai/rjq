@@ -44,6 +44,10 @@ jobs:
             echo "::error::tag $TAG does not match Cargo.toml version $version"
             exit 1
           fi
+      - name: CHANGELOG has a section for the tag
+        if: github.ref_type == 'tag'
+        run: |
+          grep -qx "## $TAG" CHANGELOG.md || { echo "::error::CHANGELOG.md has no '## $TAG' section"; exit 1; }
 
   linux:
     name: ${{ matrix.asset }}
@@ -151,7 +155,7 @@ jobs:
         run: |
           name="rjq-$TAG-$ASSET"
           mkdir -p "dist/$name"
-          cp "target/$TARGET/release/rjq" LICENSE NOTICE README.md COMPAT.md "dist/$name/"
+          cp "target/$TARGET/release/rjq" LICENSE NOTICE README.md COMPAT.md CHANGELOG.md "dist/$name/"
           tar -C dist -czf "dist/$name.tar.gz" "$name"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -203,7 +207,7 @@ jobs:
         run: |
           name="rjq-$TAG-$TARGET"
           mkdir -p "dist/$name"
-          cp "target/$TARGET/release/rjq" LICENSE NOTICE README.md COMPAT.md "dist/$name/"
+          cp "target/$TARGET/release/rjq" LICENSE NOTICE README.md COMPAT.md CHANGELOG.md "dist/$name/"
           tar -C dist -czf "dist/$name.tar.gz" "$name"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -252,7 +256,7 @@ jobs:
         run: |
           name="rjq-$TAG-$TARGET"
           mkdir -p "dist/$name"
-          cp "target/$TARGET/release/rjq.exe" LICENSE NOTICE README.md COMPAT.md "dist/$name/"
+          cp "target/$TARGET/release/rjq.exe" LICENSE NOTICE README.md COMPAT.md CHANGELOG.md "dist/$name/"
           cd dist && 7z a -tzip "$name.zip" "$name"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -307,14 +311,25 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: CHANGELOG.md
+          sparse-checkout-cone-mode: false
+
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-assets
           path: dist
+
+      - name: Release notes from CHANGELOG
+        run: |
+          awk -v h="## $TAG" '$0==h{f=1;next} /^## /{f=0} f' CHANGELOG.md > notes.md
+          grep -q . notes.md || { echo "::error::empty CHANGELOG section for $TAG"; exit 1; }
 
       - name: Create GitHub release
         working-directory: dist
         run: |
           pre=
           case "$TAG" in *-*) pre=--prerelease ;; esac
-          gh release create "$TAG" --verify-tag --title "rjq $TAG" --generate-notes $pre rjq-*.tar.gz rjq-*.zip SHA256SUMS
+          gh release create "$TAG" --verify-tag --title "rjq $TAG" --notes-file ../notes.md $pre rjq-*.tar.gz rjq-*.zip SHA256SUMS
