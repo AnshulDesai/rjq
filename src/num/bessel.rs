@@ -1,5 +1,6 @@
 // NOTICE: ported from FreeBSD msun e_j0.c, e_j1.c, e_jn.c via musl, with glibc 2.34's polynomial grouping; Copyright (C) 1993 Sun Microsystems, freely redistributable with this notice.
 
+use super::libm;
 use super::math::{hi_word, lo_word, to_c_int};
 
 const INVSQRTPI: f64 = 5.64189583547756279280e-01;
@@ -164,7 +165,7 @@ fn order0_terms(x: f64, ix: u32) -> (f64, f64) {
     let mut ss = s - c;
     let mut cc = s + c;
     if ix < 0x7fe0_0000 {
-        let z = -(x + x).cos();
+        let z = -libm::cos(x + x);
         if s * c < 0.0 {
             cc = z / ss;
         } else {
@@ -179,7 +180,7 @@ fn order1_terms(x: f64, ix: u32) -> (f64, f64) {
     let mut ss = -s - c;
     let mut cc = s - c;
     if ix < 0x7fe0_0000 {
-        let z = (x + x).cos();
+        let z = libm::cos(x + x);
         if s * c > 0.0 {
             cc = z / ss;
         } else {
@@ -248,7 +249,7 @@ pub fn y0(x: f64) -> f64 {
         return INVSQRTPI * (u * ss + v * cc) / x.sqrt();
     }
     if ix <= 0x3e40_0000 {
-        return J0_U00 + TPI * x.ln();
+        return J0_U00 + TPI * libm::ln(x);
     }
     let z = x * x;
     let z2 = z * z;
@@ -256,7 +257,7 @@ pub fn y0(x: f64) -> f64 {
     let z6 = z4 * z2;
     let u = (J0_U00 + z * J0_U01) + z2 * (J0_U02 + z * J0_U03) + z4 * (J0_U04 + z * J0_U05) + z6 * J0_U06;
     let v = (1.0 + z * J0_V01) + z2 * (J0_V02 + z * J0_V03) + z4 * J0_V04;
-    u / v + TPI * (j0(x) * x.ln())
+    u / v + TPI * (j0(x) * libm::ln(x))
 }
 
 /// Bessel function of the first kind, order 1.
@@ -321,7 +322,7 @@ pub fn y1(x: f64) -> f64 {
     let z4 = z2 * z2;
     let u = (J1_U0[0] + z * J1_U0[1]) + z2 * (J1_U0[2] + z * J1_U0[3]) + z4 * J1_U0[4];
     let v = (1.0 + z * J1_V0[0]) + z2 * (J1_V0[1] + z * J1_V0[2]) + z4 * (J1_V0[3] + z * J1_V0[4]);
-    x * (u / v) + TPI * (j1(x) * x.ln() - 1.0 / x)
+    x * (u / v) + TPI * (j1(x) * libm::ln(x) - 1.0 / x)
 }
 
 /// The large-x form shared by jn and yn: cos or sin of x-(2n+1)pi/4, times sqrt(2/(pi x)).
@@ -434,7 +435,7 @@ fn backward(n: i32, x: f64) -> f64 {
     let mut a = t;
     let mut b = 1.0;
     let v = 2.0 / x;
-    let tmp = nf * (v * nf).abs().ln();
+    let tmp = nf * libm::ln((v * nf).abs());
     let mut di = 2.0 * (n - 1) as f64;
     let mut i = n - 1;
     while i > 0 {

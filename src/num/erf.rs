@@ -1,5 +1,6 @@
 // NOTICE: ported from FreeBSD msun s_erf.c via musl, with glibc 2.34's polynomial grouping; Copyright (C) 1993 Sun Microsystems, freely redistributable with this notice.
 
+use super::libm;
 use super::math::{hi_word, with_lo_zero};
 
 const ERX: f64 = 8.45062911510467529297e-01;
@@ -98,7 +99,7 @@ fn tail(x: f64, ix: u32, split: u32) -> f64 {
         )
     };
     let z = with_lo_zero(x);
-    (-z * z - 0.5625).exp() * ((z - x) * (z + x) + r / ss).exp()
+    libm::exp(-z * z - 0.5625) * libm::exp((z - x) * (z + x) + r / ss)
 }
 
 /// The error function.

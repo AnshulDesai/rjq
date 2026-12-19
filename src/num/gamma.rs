@@ -1,5 +1,6 @@
 // NOTICE: lgamma ported from FreeBSD msun e_lgamma_r.c via musl; Copyright (C) 1993 Sun Microsystems, freely redistributable with this notice.
 
+use super::libm;
 use super::math::{hi_word, lo_word};
 use std::f64::consts::PI;
 
@@ -69,7 +70,7 @@ const W6: f64 = -1.63092934096575273989e-03;
 fn sin_pi(x: f64) -> f64 {
     let ix = hi_word(x) & 0x7fff_ffff;
     if ix < 0x3fd0_0000 {
-        return (PI * x).sin();
+        return libm::sin(PI * x);
     }
     let mut y = -x;
     let z = y.floor();
@@ -87,11 +88,11 @@ fn sin_pi(x: f64) -> f64 {
         n = odd << 2;
     }
     let r = match n {
-        0 => (PI * y).sin(),
-        1 | 2 => (PI * (0.5 - y)).cos(),
-        3 | 4 => (PI * (1.0 - y)).sin(),
-        5 | 6 => -(PI * (y - 1.5)).cos(),
-        _ => (PI * (y - 2.0)).sin(),
+        0 => libm::sin(PI * y),
+        1 | 2 => libm::cos(PI * (0.5 - y)),
+        3 | 4 => libm::sin(PI * (1.0 - y)),
+        5 | 6 => -libm::cos(PI * (y - 1.5)),
+        _ => libm::sin(PI * (y - 2.0)),
     };
     -r
 }
@@ -114,9 +115,9 @@ pub fn lgamma_r(x: f64) -> (f64, f64) {
     }
     if ix < 0x3b90_0000 {
         if neg {
-            return (-(-x).ln(), -1.0);
+            return (-libm::ln(-x), -1.0);
         }
-        return (-x.ln(), sign);
+        return (-libm::ln(x), sign);
     }
     let mut x = x;
     let mut nadj = 0.0;
@@ -134,7 +135,7 @@ pub fn lgamma_r(x: f64) -> (f64, f64) {
         if t < 0.0 {
             sign = -1.0;
         }
-        nadj = (PI / (t * x).abs()).ln();
+        nadj = libm::ln(PI / (t * x).abs());
         x = -x;
     }
     let r = positive(x, ix, lx);
@@ -149,7 +150,7 @@ fn positive(x: f64, ix: u32, lx: u32) -> f64 {
         let y: f64;
         let i: i32;
         if ix <= 0x3fec_cccc {
-            r = -x.ln();
+            r = -libm::ln(x);
             if ix >= 0x3fe7_6944 {
                 y = 1.0 - x;
                 i = 0;
@@ -209,16 +210,16 @@ fn positive(x: f64, ix: u32, lx: u32) -> f64 {
             k -= 1;
         }
         if i >= 3 {
-            r += z.ln();
+            r += libm::ln(z);
         }
     } else if ix < 0x4390_0000 {
-        let t = x.ln();
+        let t = libm::ln(x);
         let z = 1.0 / x;
         let y = z * z;
         let w = W0 + z * (W1 + y * (W2 + y * (W3 + y * (W4 + y * (W5 + y * W6)))));
         r = (x - 0.5) * (t - 1.0) + w;
     } else {
-        r = x * (x.ln() - 1.0);
+        r = x * (libm::ln(x) - 1.0);
     }
     r
 }

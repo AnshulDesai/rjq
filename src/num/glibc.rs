@@ -1,6 +1,8 @@
 // NOTICE: ported from glibc 2.34 (dbl-64 s_cbrt.c, e_gamma_r.c, lgamma_neg.c; ldbl-96 gamma_product.c, lgamma_product.c; mul_split.h);
 // Copyright (C) 1997-2021 Free Software Foundation, Inc. GNU LGPL 2.1 or later; see NOTICE.
 
+use super::libm;
+
 // glibc's cbrt, tgamma and lgamma are not correctly rounded, so matching jq means taking glibc's steps.
 
 use super::gamma::lgamma;
@@ -197,16 +199,16 @@ const GAMMA_COEFF: [f64; 6] = [
 /// Gamma(x) for 0 < x < 184, as r * 2^exp2_adj.
 fn gamma_positive(x: f64) -> (f64, i32) {
     if x < 0.5 {
-        return (lgamma(x + 1.0).exp() / x, 0);
+        return (libm::exp(lgamma(x + 1.0)) / x, 0);
     }
     if x <= 1.5 {
-        return (lgamma(x).exp(), 0);
+        return (libm::exp(lgamma(x)), 0);
     }
     if x < 6.5 {
         let n = (x - 1.5).ceil();
         let x_adj = x - n;
         let (prod, eps) = gamma_product(x_adj, 0.0, n as i32);
-        return (lgamma(x_adj).exp() * prod * (1.0 + eps), 0);
+        return (libm::exp(lgamma(x_adj)) * prod * (1.0 + eps), 0);
     }
     let mut eps = 0.0;
     let mut x_eps = 0.0;
@@ -228,18 +230,18 @@ fn gamma_positive(x: f64) -> (f64, i32) {
         x_adj_mant *= 2.0;
     }
     let exp2_adj = x_adj_log2 * x_adj_int as i32;
-    let (h1, l1) = mul_split(x_adj_mant.powf(x_adj), (x_adj_log2 as f64 * x_adj_frac).exp2());
-    let (h2, l2) = mul_split((-x_adj).exp(), (2.0 * std::f64::consts::PI / x_adj).sqrt());
+    let (h1, l1) = mul_split(libm::powf(x_adj_mant, x_adj), libm::exp2(x_adj_log2 as f64 * x_adj_frac));
+    let (h2, l2) = mul_split(libm::exp(-x_adj), (2.0 * std::f64::consts::PI / x_adj).sqrt());
     let (h1, l1) = mul_expansion(h1, l1, h2, l2);
     let (h1, mut l1) = div_expansion(h1, l1, prod, prod * eps);
-    let mut exp_adj = x_eps * x_adj.ln();
+    let mut exp_adj = x_eps * libm::ln(x_adj);
     let mut bsum = GAMMA_COEFF[5];
     let x_adj2 = x_adj * x_adj;
     for i in 1..6 {
         bsum = bsum / x_adj2 + GAMMA_COEFF[5 - i];
     }
     exp_adj += bsum / x_adj;
-    l1 += h1 * exp_adj.exp_m1();
+    l1 += h1 * libm::exp_m1(exp_adj);
     (h1 + l1, exp2_adj)
 }
 
@@ -276,9 +278,9 @@ pub fn tgamma(x: f64) -> f64 {
                 frac = 1.0 - frac;
             }
             let sinpix = if frac <= 0.25 {
-                (std::f64::consts::PI * frac).sin()
+                libm::sin(std::f64::consts::PI * frac)
             } else {
-                (std::f64::consts::PI * (0.5 - frac)).cos()
+                libm::cos(std::f64::consts::PI * (0.5 - frac))
             };
             let (h2, exp2_adj) = gamma_positive(-x);
             let (h1, l1) = mul_split(sinpix, h2);
@@ -316,13 +318,13 @@ fn lgamma_product(t: f64, x: f64, x_eps: f64, n: i32) -> f64 {
 /// sin(pi*x) for -0.25 <= x <= 0.5.
 #[inline(never)]
 fn lg_sinpi(x: f64) -> f64 {
-    if x <= 0.25 { (PI * x).sin() } else { (PI * (0.5 - x)).cos() }
+    if x <= 0.25 { libm::sin(PI * x) } else { libm::cos(PI * (0.5 - x)) }
 }
 
 /// cos(pi*x) for -0.25 <= x <= 0.5.
 #[inline(never)]
 fn lg_cospi(x: f64) -> f64 {
-    if x <= 0.25 { (PI * x).cos() } else { (PI * (0.5 - x)).sin() }
+    if x <= 0.25 { libm::cos(PI * x) } else { libm::sin(PI * (0.5 - x)) }
 }
 
 /// log|Gamma(x)| and the sign of Gamma(x) for -28 < x < -2, as glibc's lgamma_neg.c computes them.
@@ -347,20 +349,20 @@ pub fn lgamma_neg(x: f64) -> (f64, f64) {
         for k in 1..=POLY_DEG[j as usize] {
             g = g * x_adj + POLY_COEFF[end - k];
         }
-        return ((g * xdiff / (x - xn)).ln_1p(), sign);
+        return (libm::ln_1p(g * xdiff / (x - xn)), sign);
     }
 
     // log(sinpi(x0) / sinpi(x)) + log(Gamma(1 - x0) / Gamma(1 - x)).
     let x_idiff = (xn - x).abs();
     let x0_idiff = (xn - x0_hi - x0_lo).abs();
     let log_sinpi_ratio = if x0_idiff < x_idiff * 0.5 {
-        (lg_sinpi(x0_idiff) / lg_sinpi(x_idiff)).ln()
+        libm::ln(lg_sinpi(x0_idiff) / lg_sinpi(x_idiff))
     } else {
         let x0diff2 = (if i & 1 == 0 { xdiff } else { -xdiff }) * 0.5;
         let sx0d2 = lg_sinpi(x0diff2);
         let cx0d2 = lg_cospi(x0diff2);
         let cot = lg_cospi(x_idiff) / lg_sinpi(x_idiff);
-        (2.0 * sx0d2 * (-sx0d2 + cx0d2 * cot)).ln_1p()
+        libm::ln_1p(2.0 * sx0d2 * (-sx0d2 + cx0d2 * cot))
     };
 
     let mut y0 = 1.0 - x0_hi;
@@ -378,10 +380,10 @@ pub fn lgamma_neg(x: f64) -> (f64, f64) {
         let ny = y + n;
         y_eps = y - (ny - n) + y_eps;
         y = ny;
-        log_gamma_adj = -lgamma_product(xdiff, y - n, y_eps, n_up).ln_1p();
+        log_gamma_adj = -libm::ln_1p(lgamma_product(xdiff, y - n, y_eps, n_up));
     }
-    let log_gamma_high = xdiff * ((y0 - E_HI - E_LO + y0_eps) / E_HI).ln_1p()
-        + (y - 0.5 + y_eps) * (xdiff / y).ln_1p()
+    let log_gamma_high = xdiff * libm::ln_1p((y0 - E_HI - E_LO + y0_eps) / E_HI)
+        + (y - 0.5 + y_eps) * libm::ln_1p(xdiff / y)
         + log_gamma_adj;
     // The sum of (B_2k / 2k(2k-1))(y0^-(2k-1) - y^-(2k-1)), smallest terms first.
     let y0r = 1.0 / y0;

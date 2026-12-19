@@ -1,6 +1,8 @@
 // Math builtins that stock Rust's f64 lacks, matching glibc on x86-64. Integer arguments arrive as
 // doubles, the way jq passes them, and convert like C's implicit conversion there (cvttsd2si).
 
+use super::libm;
+
 pub use super::bessel::{j0, j1, jn, y0, y1, yn};
 pub use super::erf::{erf, erfc};
 pub use super::gamma::{lgamma, lgamma_r};
@@ -274,9 +276,9 @@ pub fn atanh(x: f64) -> f64 {
             return x;
         }
         let t = xa + xa;
-        0.5 * (t + t * xa / (1.0 - xa)).ln_1p()
+        0.5 * libm::ln_1p(t + t * xa / (1.0 - xa))
     } else if xa < 1.0 {
-        0.5 * ((xa + xa) / (1.0 - xa)).ln_1p()
+        0.5 * libm::ln_1p((xa + xa) / (1.0 - xa))
     } else if xa > 1.0 {
         return f64::NAN;
     } else {
@@ -289,7 +291,7 @@ pub fn atanh(x: f64) -> f64 {
 pub fn exp10(x: f64) -> f64 {
     const LN10: f64 = std::f64::consts::LN_10;
     if !x.is_finite() {
-        return x.exp();
+        return libm::exp(x);
     }
     if x < -332.0 {
         return 0.0;
@@ -304,5 +306,5 @@ pub fn exp10(x: f64) -> f64 {
     let ln10_lo = f64::from_bits(0x3e5d_aaa8_ac16_ea57);
     let hi = f64::from_bits(x.to_bits() & 0xffff_ffff_f800_0000);
     let lo = x - hi;
-    (hi * ln10_hi).exp() * (hi * ln10_lo + lo * LN10).exp()
+    libm::exp(hi * ln10_hi) * libm::exp(hi * ln10_lo + lo * LN10)
 }
