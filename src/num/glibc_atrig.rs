@@ -1367,7 +1367,7 @@ mod tests {
         v
     }
 
-    /// Compares port with glibc on xs; returns vector lines: the first 1500, every 1500th, every mismatch.
+    /// Compares port with glibc on xs; returns vector lines: the first 1000, every 2500th, every mismatch.
     fn check1(name: &str, port: fn(f64) -> f64, oracle: fn(f64) -> f64, xs: &[f64]) -> Vec<String> {
         let mut bad = 0;
         let mut lines = Vec::new();
@@ -1380,7 +1380,7 @@ mod tests {
                     println!("{name} {:016x}: want {:016x} got {:016x}", x.to_bits(), want.to_bits(), got.to_bits());
                 }
                 lines.push(line);
-            } else if i < 1500 || i % 1500 == 0 {
+            } else if i < 1000 || i % 2500 == 0 {
                 lines.push(line);
             }
         }
@@ -1389,10 +1389,10 @@ mod tests {
         lines
     }
 
+    // Rattle proves no constant over 65,536 bytes, so each vector file stays under that.
     fn write_vectors(name: &str, lines: &[String]) {
         if std::env::var("RJQ_WRITE_VECTORS").is_ok() {
-            let path = format!("{}/src/num/vectors/{name}.txt", env!("CARGO_MANIFEST_DIR"));
-            std::fs::write(path, lines.join("\n") + "\n").unwrap();
+            std::fs::write(format!("src/num/vectors/{name}.txt"), lines.join("\n") + "\n").unwrap();
         }
     }
 
@@ -1489,13 +1489,15 @@ mod tests {
                     println!("atan2 {:016x} {:016x}: want {:016x} got {:016x}", y.to_bits(), x.to_bits(), want.to_bits(), got.to_bits());
                 }
                 lines.push(line);
-            } else if i < 1500 || i % 1500 == 0 {
+            } else if i < 600 || i % 1500 == 0 {
                 lines.push(line);
             }
         }
         println!("atan2: {} inputs, {bad} mismatches", ps.len());
         assert_eq!(bad, 0, "atan2 differs from glibc");
-        write_vectors("atan2", &lines);
+        let half = lines.len() / 2;
+        write_vectors("atan2", &lines[..half]);
+        write_vectors("atan2_2", &lines[half..]);
     }
 
     fn hex(s: &str) -> f64 {
@@ -1529,16 +1531,21 @@ mod tests {
         vectors1("atan", include_str!("vectors/atan.txt"), super::atan);
     }
 
-    #[test]
-    fn atan2_vectors() {
+    fn vectors2(text: &str) -> usize {
         let mut n = 0;
-        for line in include_str!("vectors/atan2.txt").lines() {
+        for line in text.lines() {
             let f: Vec<&str> = line.split(' ').collect();
             let (y, x, want) = (hex(f[0]), hex(f[1]), hex(f[2]));
             let got = super::atan2(y, x);
             assert!(same(got, want), "atan2({}, {}) = {:016x}, glibc {}", f[0], f[1], got.to_bits(), f[2]);
             n += 1;
         }
+        n
+    }
+
+    #[test]
+    fn atan2_vectors() {
+        let n = vectors2(include_str!("vectors/atan2.txt")) + vectors2(include_str!("vectors/atan2_2.txt"));
         assert!(n >= 1500);
     }
 }
