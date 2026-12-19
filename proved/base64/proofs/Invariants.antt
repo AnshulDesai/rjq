@@ -17,6 +17,8 @@ encode = record {
 
 abbrev pub decode {𝓁} : decode-given {𝓁, _}
 decode = record {
+  quads = λ now. spec_decode now.data.now ≡ prepend now.out (spec_decode now.rest.now);
+  quads-measure = λ now. length now.rest;
   sextets = λ now.
       (now.n < 4) × (now.code < bound now.n)
       × (spec_decode now.data.now ≡ prepend now.out (resume (pending now.n now.code) now.rest.now));

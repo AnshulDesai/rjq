@@ -45,3 +45,12 @@ decode need cp low (b ∷ rest) =
 
 abbrev pub lossy : List ℕ → List ℕ
 lossy bytes = decode 0 0 0 bytes
+
+-- The first byte of a list, or 0xff, which continues nothing, for an empty one.
+abbrev pub first_or : List ℕ → ℕ
+first_or [] = 0xff
+first_or (x ∷ _) = x
+
+-- What a byte that is ASCII or starts nothing becomes.
+abbrev pub unit : ℕ → List ℕ
+unit c = cond (ltb c 0x80) [ c ] replacement

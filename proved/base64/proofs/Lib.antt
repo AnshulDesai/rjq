@@ -4,8 +4,11 @@ mod proofs ⦃this_target : ThisTarget⦄ where
 pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌
 from Rattle.rjq_base64.crate.needs use
-    decode-returns-goal, encode-returns-clause-roundtrip-goal, decode-sextets-preserved-goal, encode-groups-preserved-goal, encode-returns-goal
+    decode-returns-goal, encode-returns-clause-roundtrip-goal, decode-sextets-preserved-goal, encode-groups-preserved-goal, encode-returns-goal,
+    decode-quads-preserved-goal, sextet-returns-goal
+from Rattle.rjq_base64.crate.contracts use SEXTETS-value
 from Rattle.rjq_base64.specs.Steps use append_some, bound, pending, resume
+from Rattle.rjq_base64.specs use or_64, sextet
 from Rattle.rjq_base64.types use Error
 from RattleGenerated.Prelude use Err, Ok, Result
 from Rattle.rjq_base64.specs use decode as spec_decode, cons_some, encode, prepend, sextets, symbol, unpack, unpack_some, value
@@ -126,21 +129,21 @@ decode-sextets-preserved known =
     let code = known.sextets.code in
     let c = known.element-rest.value in
     let v = known.in-Some.field-0 in
-    let tail = known.middle-tail.result.now in
+    let tail = known.middle-tail-then-len-ge1.result.now in
     let hv : value c ≡ some v = sym known.value-v.ensures.value ∙ known.in-Some.is in
     let v64 : v < 64 = value-lt c v hv in
     let moved : spec_decode known.args.data.now ≡ prepend out (resume (pending n code ++ [ v ]) tail) =
       inv.2
       ∙ ap (λ l. prepend out (resume (pending n code) l))
-          (known.element-rest.starts ∙ ap (λ l. c ∷ l) known.middle-tail.ensures.rest)
+          (known.element-rest.starts ∙ ap (λ l. c ∷ l) known.middle-tail-then-len-ge1.ensures.rest)
       ∙ ap (prepend out) (step (pending n code) c v tail known.if-c-eq61.is hv) in
     elim known.if-n-eq4.branch [
       | inl way ↦
           let n3 : n ≡ 3 = omega in
           let c3 : code < 262144 = rw n3 at inv.1 in
-          let outs = way.out-is ∙ way.push-then-n-eq4-2.ensures.value
-            ∙ ap (λ o. o ++ [ known.code.result % 256 ]) (way.push-then-n-eq4.ensures.value
-              ∙ ap (λ o. o ++ [ known.code.result / 256 % 256 ]) way.push.ensures.value) in
+          let outs = way.out-is ∙ way.push-then-n-eq4-3.ensures.value
+            ∙ ap (λ o. o ++ [ known.code.result % 256 ]) (way.push-then-n-eq4-2.ensures.value
+              ∙ ap (λ o. o ++ [ known.code.result / 256 % 256 ]) way.push-then-n-eq4.ensures.value) in
           rw (way.n-is, way.code-is) (omega, omega,
             rw n3 at moved
             ∙ ap (prepend out) (flush (code / 4096) (code / 64 % 64) (code % 64) v (sextets tail))
@@ -271,3 +274,74 @@ pub encode-returns-clause-roundtrip {𝓁} : encode-returns-clause-roundtrip-goa
 encode-returns-clause-roundtrip known =
     ap spec_decode (encode-returns known)
     ∙ roundtrip known.args.data.now (to_bytes known.args.data.now known.ranges.data-items)
+
+sextets-table {𝓁} : (i : ℕ) → i < 256 → get_elem? (SEXTETS-value {𝓁}) i ≡ some (sextet i)
+sextets-table i h =
+    back-some (sextet i) (get_elem? (SEXTETS-value {𝓁}) i)
+      (of_all_below 256 (λ k. back (sextet k) (get_elem? (SEXTETS-value {𝓁}) k)) refl i h)
+
+pub sextet-returns {𝓁} : sextet-returns-goal {𝓁}
+sextet-returns known =
+    ap or_64 (sym known.element-value.is ∙ sextets-table {𝓁} known.args.c known.ranges.c)
+
+or_64-some : (o : Option ℕ) (v : ℕ) → or_64 o ≡ v → v < 64 → o ≡ some v
+or_64-some none v e h = absurd omega
+or_64-some (some w) v e h = ap some e
+
+sextet-some : (c v : ℕ) → sextet c ≡ v → v < 64 → value c ≡ some v
+sextet-some c v e h = or_64-some (value c) v e h
+
+reads-value : (c v : ℕ) (r : List ℕ) → value c ≡ some v → sextets (c ∷ r) ≡ cons_some v (sextets r)
+reads-value c v r hv = grind
+
+quad : (a b c d va vb vc vd : ℕ) (tail : List ℕ)
+    → value a ≡ some va → value b ≡ some vb → value c ≡ some vc → value d ≡ some vd
+    → spec_decode (a ∷ b ∷ c ∷ d ∷ tail)
+      ≡ prepend [ va * 4 + vb / 16, vb % 16 * 16 + vc / 4, vc % 4 * 64 + vd ] (spec_decode tail)
+quad a b c d va vb vc vd tail ha hb hc hd =
+    ap unpack_some (reads-value a va (b ∷ c ∷ d ∷ tail) ha ∙ ap (cons_some va) (reads-value b vb (c ∷ d ∷ tail) hb
+      ∙ ap (cons_some vb) (reads-value c vc (d ∷ tail) hc ∙ ap (cons_some vc) (reads-value d vd tail hd))))
+    ∙ four va vb vc vd (sextets tail)
+
+quad-bytes : (out : List ℕ) (va vb vc vd k : ℕ) → va < 64 → vb < 64 → vc < 64 → vd < 64
+    → k ≡ va * 262144 + vb * 4096 + vc * 64 + vd
+    → out ++ [ va * 4 + vb / 16, vb % 16 * 16 + vc / 4, vc % 4 * 64 + vd ]
+      ≡ out ++ [ k / 65536 ] ++ [ k / 256 % 256 ] ++ [ k % 256 ]
+quad-bytes out va vb vc vd k ha hb hc hd hk =
+    let e1 : va * 4 + vb / 16 ≡ k / 65536 = omega in
+    let e2 : vb % 16 * 16 + vc / 4 ≡ k / 256 % 256 = omega in
+    let e3 : vc % 4 * 64 + vd ≡ k % 256 = omega in
+    rw (e1, e2, e3) (simp append_assoc)
+
+pub decode-quads-preserved {𝓁} : decode-quads-preserved-goal {𝓁}
+decode-quads-preserved known =
+    let out = known.quads.out in
+    let a = known.element-rest.value in
+    let b = known.element-rest-2.value in
+    let c = known.element-rest-3.value in
+    let d = known.element-rest-4.value in
+    let tail = known.middle-tail.result.now in
+    let r : known.quads.rest.now ≡ a ∷ b ∷ c ∷ d ∷ tail =
+      known.element-rest.starts
+      ∙ ap (λ l. a ∷ l) (known.element-rest-2.starts
+        ∙ ap (λ l. b ∷ l) (known.element-rest-3.starts
+          ∙ ap (λ l. c ∷ l) (known.element-rest-4.starts ∙ ap (λ l. d ∷ l) known.middle-tail.ensures.rest))) in
+    let va = known.sextet.result in
+    let vb = known.sextet-then-len-ge4.result in
+    let vc = known.sextet-then-len-ge4-2.result in
+    let vd = known.sextet-then-len-ge4-3.result in
+    let ha = sextet-some a va (sym known.sextet.ensures.value) known.if-va-ge64.is in
+    let hb = sextet-some b vb (sym known.sextet-then-len-ge4.ensures.value) known.if-vb-ge64.is in
+    let hc = sextet-some c vc (sym known.sextet-then-len-ge4-2.ensures.value) known.if-vc-ge64.is in
+    let hd = sextet-some d vd (sym known.sextet-then-len-ge4-3.ensures.value) known.if-vd-ge64.is in
+    let k = known.code.result in
+    let outs = known.push-then-len-ge4-2.ensures.value
+      ∙ ap (λ o. o ++ [ k % 256 ]) (known.push-then-len-ge4.ensures.value
+        ∙ ap (λ o. o ++ [ k / 256 % 256 ]) known.push.ensures.value) in
+    known.quads.invariant
+    ∙ ap (λ l. prepend out (spec_decode l)) r
+    ∙ ap (prepend out) (quad a b c d va vb vc vd tail ha hb hc hd)
+    ∙ prepend-prepend out _ _
+    ∙ ap (λ o. prepend o (spec_decode tail))
+        (quad-bytes out va vb vc vd k known.if-va-ge64.is known.if-vb-ge64.is known.if-vc-ge64.is
+          known.if-vd-ge64.is known.code.is ∙ sym outs)

@@ -1,13 +1,13 @@
 -- How `decode` takes one byte.
 mod Decode where
 
-from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌
-from Rattle.rjq_utf8.specs use decode, encode, is_continuation, lead, least, replacement, spelled, wants
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.rjq_utf8.specs use decode, encode, first_or, is_continuation, lead, least, replacement, spelled, unit, wants
 from native.Bool use eqb, leb, ltb
 from native.List use length
 from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
 from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
-from std.Path use refl, ◌≡◌
+from std.Path use ap, refl, ◌∙◌, ◌≡◌
 
 pub continues : (need cp low c : ℕ) (rest : List ℕ) → 0 < need → 128 ≤ c → c < 192 →
     decode need cp low (c ∷ rest)
@@ -40,3 +40,79 @@ pub glue : (out mid fin p t d whole : List ℕ) → out ++ (p ++ (t ++ d)) ≡ w
     fin ++ d ≡ whole
 glue out mid fin p t d whole w m f =
     rw (f, m, append_assoc (out ++ p) t d, append_assoc out p (t ++ d)) w
+
+-- The code asks `d / 64 ≡ 2` for whether `d` continues a character.
+pub broken : (need cp low d : ℕ) (r : List ℕ) → 0 < need → ¬ (d / 64 ≡ 2) →
+    decode need cp low (d ∷ r) ≡ replacement ++ decode 0 0 0 (d ∷ r)
+broken need cp low d r h n =
+    let f : (eqb need 0 || not (is_continuation d)) ≡ true = grind (λ (a : 128 ≤ d) (b : d < 192). n omega) in
+    let z : eqb need 0 ≡ false = grind in
+    starts need cp low d r f ∙ rw z refl
+
+pub more : (need cp low d : ℕ) (r : List ℕ) → 1 < need → d / 64 ≡ 2 →
+    decode need cp low (d ∷ r) ≡ decode (need - 1) (cp * 64 + (d - 128)) low r
+more need cp low d r h k =
+    let z : eqb need 1 ≡ false = grind in
+    continues need cp low d r omega omega omega ∙ rw z refl
+
+pub last : (cp low d : ℕ) (r : List ℕ) → d / 64 ≡ 2 →
+    decode 1 cp low (d ∷ r) ≡ encode (spelled (cp * 64 + (d - 128)) low) ++ decode 0 0 0 r
+last cp low d r k = continues 1 cp low d r omega omega omega
+
+pub long : (c : ℕ) (tail : List ℕ) → 0 < wants c → wants c ≤ length tail →
+    decode 0 0 0 (c ∷ tail) ≡ decode (wants c) (lead c) (least c) tail
+long c tail w l = leads c tail grind grind grind
+
+pub cut : (c : ℕ) (tail : List ℕ) → 0 < wants c → length tail < wants c → decode 0 0 0 (c ∷ tail) ≡ replacement
+cut c tail w l = cut_off c tail grind grind grind
+
+pub unit-step : (c : ℕ) (tail : List ℕ)
+    → (eqb (wants c) 0 || (not (eqb (first_or tail / 64) 2) && leb (wants c) (length tail))) ≡ true
+    → decode 0 0 0 (c ∷ tail) ≡ unit c ++ decode 0 0 0 tail
+unit-step c [] h = grind (λ (a : c < 128). ascii c [] a, λ (a : 128 ≤ c) (b : eqb (wants c) 0 ≡ true). bad c [] a b)
+unit-step c (d ∷ r) h =
+    grind (λ (a : c < 128). ascii c (d ∷ r) a, λ (a : 128 ≤ c) (b : eqb (wants c) 0 ≡ true). bad c (d ∷ r) a b,
+      λ (a : 0 < wants c) (b : wants c ≤ length (d ∷ r)) (n : ¬ (d / 64 ≡ 2)).
+        long c (d ∷ r) a b ∙ broken (wants c) (lead c) (least c) d r a n)
+
+pub first-bad : (c d : ℕ) (r : List ℕ) → 0 < wants c → wants c ≤ length (d ∷ r) → ¬ (d / 64 ≡ 2) →
+    decode 0 0 0 (c ∷ d ∷ r) ≡ replacement ++ decode 0 0 0 (d ∷ r)
+first-bad c d r a b n = long c (d ∷ r) a b ∙ broken (wants c) (lead c) (least c) d r a n
+
+pub two : (c d : ℕ) (r : List ℕ) → wants c ≡ 1 → d / 64 ≡ 2 →
+    decode 0 0 0 (c ∷ d ∷ r) ≡ encode (spelled (lead c * 64 + (d - 128)) (least c)) ++ decode 0 0 0 r
+two c d r w k = long c (d ∷ r) grind grind ∙ ap (λ n. decode n (lead c) (least c) (d ∷ r)) w ∙ last (lead c) (least c) d r k
+
+pub second-bad : (c d e : ℕ) (r : List ℕ) → 1 < wants c → wants c ≤ length (d ∷ e ∷ r) → d / 64 ≡ 2 →
+    ¬ (e / 64 ≡ 2) → decode 0 0 0 (c ∷ d ∷ e ∷ r) ≡ replacement ++ decode 0 0 0 (e ∷ r)
+second-bad c d e r a b k n =
+    long c (d ∷ e ∷ r) omega b ∙ more (wants c) (lead c) (least c) d (e ∷ r) a k
+    ∙ broken (wants c - 1) (lead c * 64 + (d - 128)) (least c) e r omega n
+
+pub three : (c d e : ℕ) (r : List ℕ) → wants c ≡ 2 → d / 64 ≡ 2 → e / 64 ≡ 2 →
+    decode 0 0 0 (c ∷ d ∷ e ∷ r) ≡ encode (spelled ((lead c * 64 + (d - 128)) * 64 + (e - 128)) (least c)) ++ decode 0 0 0 r
+three c d e r w k l =
+    long c (d ∷ e ∷ r) grind grind ∙ ap (λ n. decode n (lead c) (least c) (d ∷ e ∷ r)) w ∙ more 2 (lead c) (least c) d (e ∷ r) omega k
+    ∙ last (lead c * 64 + (d - 128)) (least c) e r l
+
+pub third-bad : (c d e f : ℕ) (r : List ℕ) → wants c ≡ 3 → d / 64 ≡ 2 → e / 64 ≡ 2 → ¬ (f / 64 ≡ 2) →
+    decode 0 0 0 (c ∷ d ∷ e ∷ f ∷ r) ≡ replacement ++ decode 0 0 0 (f ∷ r)
+third-bad c d e f r w k l n =
+    long c (d ∷ e ∷ f ∷ r) grind grind ∙ ap (λ n. decode n (lead c) (least c) (d ∷ e ∷ f ∷ r)) w ∙ more 3 (lead c) (least c) d (e ∷ f ∷ r) omega k
+    ∙ more 2 (lead c * 64 + (d - 128)) (least c) e (f ∷ r) omega l
+    ∙ broken 1 ((lead c * 64 + (d - 128)) * 64 + (e - 128)) (least c) f r omega n
+
+pub four : (c d e f : ℕ) (r : List ℕ) → wants c ≡ 3 → d / 64 ≡ 2 → e / 64 ≡ 2 → f / 64 ≡ 2 →
+    decode 0 0 0 (c ∷ d ∷ e ∷ f ∷ r)
+      ≡ encode (spelled (((lead c * 64 + (d - 128)) * 64 + (e - 128)) * 64 + (f - 128)) (least c)) ++ decode 0 0 0 r
+four c d e f r w k l m =
+    long c (d ∷ e ∷ f ∷ r) grind grind ∙ ap (λ n. decode n (lead c) (least c) (d ∷ e ∷ f ∷ r)) w ∙ more 3 (lead c) (least c) d (e ∷ f ∷ r) omega k
+    ∙ more 2 (lead c * 64 + (d - 128)) (least c) e (f ∷ r) omega l
+    ∙ last ((lead c * 64 + (d - 128)) * 64 + (e - 128)) (least c) f r m
+
+pub wants-le : (c : ℕ) → wants c ≤ 3
+wants-le c = grind
+
+-- What a step appends, then what is left, is what the bytes it started at decode to.
+pub finish : (old new x rest whole : List ℕ) → new ≡ old ++ x → whole ≡ x ++ rest → new ++ rest ≡ old ++ whole
+finish old new x rest whole hn hw = rw (hn, hw) (append_assoc old x rest)

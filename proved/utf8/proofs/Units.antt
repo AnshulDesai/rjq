@@ -1,0 +1,31 @@
+-- What `push_unit` leaves after it copies four bytes and keeps some of them.
+mod Units where
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Text.Str use IsBoundary
+from native.List use get_elem?, get_elem?-eq-get_or, get_or, get_or-append_right, length, length-append, take,
+  take-append, take_of_length-le
+from std.List use List, ◌++◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+abbrev pub pick : Option ℕ → ℕ
+pick none = 0
+pick (some v) = v
+
+-- A cut before a zero byte splits no character.
+pub stays : (old x : List ℕ) (m : ℕ) → m < length x → get_or x m 0 ≡ 0 → IsBoundary (old ++ x) (length old + m)
+stays old x m h z =
+    let l = length-append old x in
+    let d : length old + m - length old ≡ m = omega in
+    let at : get_elem? (old ++ x) (length old + m) ≡ some 0 =
+      get_elem?-eq-get_or (old ++ x) 0 {n = length old + m} omega
+      ∙ ap some (get_or-append_right old x 0 (length old + m) omega ∙ ap (λ k. get_or x k 0) d ∙ z) in
+    (omega, λ byte p e. let b : byte ≡ 0 = ap pick (sym e ∙ at) in λ q. omega)
+
+pub keeps : (old x : List ℕ) (m : ℕ) → take (length old + m) (old ++ x) ≡ old ++ take m x
+keeps old x m =
+    let d : length old + m - length old ≡ m = omega in
+    take-append (length old + m) old x
+    ∙ ap (λ t. t ++ take (length old + m - length old) x) (take_of_length-le old {i = length old + m} omega)
+    ∙ ap (λ k. old ++ take k x) d

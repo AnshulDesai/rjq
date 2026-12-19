@@ -64,14 +64,52 @@ fn value(c: u8) -> Option<u32>
     }
 }
 
+const SEXTETS: [u8; 256] = [
+    64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64,
+    64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64,
+    64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 62, 64, 64, 64, 63,
+    52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 64, 64, 64, 64, 64, 64,
+    64, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14,
+    15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 64, 64, 64, 64, 64,
+    64, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40,
+    41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 64, 64, 64, 64, 64,
+    64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64,
+    64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64,
+    64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64,
+    64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64,
+    64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64,
+    64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64,
+    64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64,
+    64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64,
+];
+
+/// The sextet that `c` stands for, or 64 for a byte outside the alphabet.
+#[inline]
+fn sextet(c: u8) -> u32
+{
+    SEXTETS[c as usize] as u32
+}
+
 /// The bytes that jq's `@base64d` decodes from `data`.
 #[inline]
 pub fn decode(data: &[u8]) -> Result<Vec<u8>, Error>
 {
     let mut out = Vec::with_capacity((data.len() / 4 * 3).saturating_add(3));
+    let mut rest = data;
+    // A table, not `value`'s ranges, since which range a symbol is in is a coin toss.
+    'quads: while let [a, b, c, d, tail @ ..] = rest {
+        let (va, vb, vc, vd) = (sextet(*a), sextet(*b), sextet(*c), sextet(*d));
+        if va >= 64 || vb >= 64 || vc >= 64 || vd >= 64 {
+            break;
+        }
+        let code = va * 262144 + vb * 4096 + vc * 64 + vd;
+        out.push((code / 65536) as u8);
+        out.push((code / 256 % 256) as u8);
+        out.push((code % 256) as u8);
+        rest = tail;
+    }
     let mut code: u32 = 0;
     let mut n: usize = 0;
-    let mut rest = data;
     'sextets: while let [c, tail @ ..] = rest {
         if *c == b'=' {
             break;

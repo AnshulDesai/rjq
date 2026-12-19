@@ -1,0 +1,124 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Long ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.rjq_utf8.crate.needs use
+  push_long-returns-then-len-w-goal, push_long-returns-then-d-ne2-goal, push_long-returns-then-w-eq1-goal,
+  push_long-returns-then-e-ne2-goal, push_long-returns-then-w-eq2-goal, push_long-returns-then-f-ne2-goal,
+  push_long-returns-goal
+from Rattle.rjq_utf8.crate.proofs.Decode use
+  cut, finish, first-bad, four, second-bad, third-bad, three, two, wants-le
+from Rattle.rjq_utf8.specs use encode, lead, least, lossy, replacement, spelled, wants
+from native.List use drop, drop-length, length
+from std.List use List, [], append-nil, ◌∷◌, ◌++◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub push_long-returns-then-len-w {𝓁} : push_long-returns-then-len-w-goal {𝓁}
+push_long-returns-then-len-w known =
+    let c = known.args.c in
+    let tail = known.args.tail.now in
+    let gone : drop known.len-then-len-w.result tail ≡ [] = rw known.len-then-len-w.ensures.value (drop-length tail) in
+    let whole : lossy (c ∷ tail) ≡ replacement ++ [] = cut c tail grind grind ∙ sym (append-nil replacement) in
+    rw gone (finish known.args.out.old known.args.out.new replacement [] (lossy (c ∷ tail))
+      known.push_str.ensures.value whole)
+
+pub push_long-returns-then-d-ne2 {𝓁} : push_long-returns-then-d-ne2-goal {𝓁}
+push_long-returns-then-d-ne2 known =
+    let c = known.args.c in
+    let d = known.element-tail.value in
+    let r = known.middle-rest.result.now in
+    let tl : known.args.tail.now ≡ d ∷ r = known.element-tail.starts ∙ ap (λ l. d ∷ l) known.middle-rest.ensures.rest in
+    let whole : lossy (c ∷ d ∷ r) ≡ replacement ++ lossy (d ∷ r) = first-bad c d r grind grind known.if-d-ne2.is in
+    rw tl (finish known.args.out.old known.args.out.new replacement (lossy (d ∷ r)) (lossy (c ∷ d ∷ r))
+      known.push_str-then-d-ne2.ensures.value whole)
+
+pub push_long-returns-then-w-eq1 {𝓁} : push_long-returns-then-w-eq1-goal {𝓁}
+push_long-returns-then-w-eq1 known =
+    let c = known.args.c in
+    let d = known.element-tail.value in
+    let r = known.middle-rest.result.now in
+    let tl : known.args.tail.now ≡ d ∷ r = known.element-tail.starts ∙ ap (λ l. d ∷ l) known.middle-rest.ensures.rest in
+    let s = known.spelled.result in
+    let sp : spelled (lead c * 64 + (d - 128)) (least c) ≡ s =
+      grind (known.spelled.ensures.value, known.cp.is, known.lead.ensures.value, known.least.ensures.value) in
+    let whole : lossy (c ∷ d ∷ r) ≡ encode s ++ lossy r =
+      two c d r grind known.if-d-ne2.is ∙ ap (λ x. encode x ++ lossy r) sp in
+    rw tl (finish known.args.out.old known.args.out.new (encode s) (lossy r) (lossy (c ∷ d ∷ r))
+      known.push.ensures.value whole)
+
+pub push_long-returns-then-e-ne2 {𝓁} : push_long-returns-then-e-ne2-goal {𝓁}
+push_long-returns-then-e-ne2 known =
+    let c = known.args.c in
+    let d = known.element-tail.value in
+    let e = known.element-rest.value in
+    let r = known.middle-rest-then-len-ge1.result.now in
+    let tl2 : known.middle-rest.result.now ≡ e ∷ r =
+      known.element-rest.starts ∙ ap (λ l. e ∷ l) known.middle-rest-then-len-ge1.ensures.rest in
+    let tl : known.args.tail.now ≡ d ∷ e ∷ r =
+      known.element-tail.starts ∙ ap (λ l. d ∷ l) (known.middle-rest.ensures.rest ∙ tl2) in
+    let whole : lossy (c ∷ d ∷ e ∷ r) ≡ replacement ++ lossy (e ∷ r) =
+      second-bad c d e r grind grind known.if-d-ne2.is known.if-e-ne2.is in
+    rw tl (finish known.args.out.old known.args.out.new replacement (lossy (e ∷ r)) (lossy (c ∷ d ∷ e ∷ r))
+      known.push_str-then-e-ne2.ensures.value whole)
+
+pub push_long-returns-then-w-eq2 {𝓁} : push_long-returns-then-w-eq2-goal {𝓁}
+push_long-returns-then-w-eq2 known =
+    let c = known.args.c in
+    let d = known.element-tail.value in
+    let e = known.element-rest.value in
+    let r = known.middle-rest-then-len-ge1.result.now in
+    let tl2 : known.middle-rest.result.now ≡ e ∷ r =
+      known.element-rest.starts ∙ ap (λ l. e ∷ l) known.middle-rest-then-len-ge1.ensures.rest in
+    let tl : known.args.tail.now ≡ d ∷ e ∷ r =
+      known.element-tail.starts ∙ ap (λ l. d ∷ l) (known.middle-rest.ensures.rest ∙ tl2) in
+    let s = known.spelled-then-w-eq2.result in
+    let sp : spelled ((lead c * 64 + (d - 128)) * 64 + (e - 128)) (least c) ≡ s =
+      grind (known.spelled-then-w-eq2.ensures.value, known.cp-2.is, known.cp.is, known.lead.ensures.value,
+        known.least-then-w-eq2.ensures.value) in
+    let whole : lossy (c ∷ d ∷ e ∷ r) ≡ encode s ++ lossy r =
+      three c d e r grind known.if-d-ne2.is known.if-e-ne2.is ∙ ap (λ x. encode x ++ lossy r) sp in
+    rw tl (finish known.args.out.old known.args.out.new (encode s) (lossy r) (lossy (c ∷ d ∷ e ∷ r))
+      known.push-then-w-eq2.ensures.value whole)
+
+pub push_long-returns-then-f-ne2 {𝓁} : push_long-returns-then-f-ne2-goal {𝓁}
+push_long-returns-then-f-ne2 known =
+    let c = known.args.c in
+    let d = known.element-tail.value in
+    let e = known.element-rest.value in
+    let f = known.element-rest-2.value in
+    let r2 = known.middle-rest-then-len-ge1.result.now in
+    let r = drop 1 r2 in
+    let tl3 : r2 ≡ f ∷ r = known.element-rest-2.starts in
+    let tl2 : known.middle-rest.result.now ≡ e ∷ f ∷ r =
+      known.element-rest.starts ∙ ap (λ l. e ∷ l) (known.middle-rest-then-len-ge1.ensures.rest ∙ tl3) in
+    let tl : known.args.tail.now ≡ d ∷ e ∷ f ∷ r =
+      known.element-tail.starts ∙ ap (λ l. d ∷ l) (known.middle-rest.ensures.rest ∙ tl2) in
+    let three-wanted : wants c ≡ 3 = grind (wants-le c) in
+    let whole : lossy (c ∷ d ∷ e ∷ f ∷ r) ≡ replacement ++ lossy (f ∷ r) =
+      third-bad c d e f r three-wanted known.if-d-ne2.is known.if-e-ne2.is known.if-f-ne2.is in
+    rw tl (finish known.args.out.old known.args.out.new replacement (lossy (f ∷ r)) (lossy (c ∷ d ∷ e ∷ f ∷ r))
+      known.push_str-then-f-ne2.ensures.value whole)
+
+pub push_long-returns {𝓁} : push_long-returns-goal {𝓁}
+push_long-returns known =
+    let c = known.args.c in
+    let d = known.element-tail.value in
+    let e = known.element-rest.value in
+    let f = known.element-rest-2.value in
+    let r2 = known.middle-rest-then-len-ge1.result.now in
+    let r = drop 1 r2 in
+    let tl3 : r2 ≡ f ∷ r = known.element-rest-2.starts in
+    let tl2 : known.middle-rest.result.now ≡ e ∷ f ∷ r =
+      known.element-rest.starts ∙ ap (λ l. e ∷ l) (known.middle-rest-then-len-ge1.ensures.rest ∙ tl3) in
+    let tl : known.args.tail.now ≡ d ∷ e ∷ f ∷ r =
+      known.element-tail.starts ∙ ap (λ l. d ∷ l) (known.middle-rest.ensures.rest ∙ tl2) in
+    let three-wanted : wants c ≡ 3 = grind (wants-le c) in
+    let s = known.spelled-2.result in
+    let sp : spelled (((lead c * 64 + (d - 128)) * 64 + (e - 128)) * 64 + (f - 128)) (least c) ≡ s =
+      grind (known.spelled-2.ensures.value, known.cp-2.is, known.cp.is, known.lead.ensures.value,
+        known.least-2.ensures.value) in
+    let whole : lossy (c ∷ d ∷ e ∷ f ∷ r) ≡ encode s ++ lossy r =
+      four c d e f r three-wanted known.if-d-ne2.is known.if-e-ne2.is known.if-f-ne2.is
+      ∙ ap (λ x. encode x ++ lossy r) sp in
+    rw tl (finish known.args.out.old known.args.out.new (encode s) (lossy r) (lossy (c ∷ d ∷ e ∷ f ∷ r))
+      known.push-2.ensures.value whole)

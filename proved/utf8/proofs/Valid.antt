@@ -2,13 +2,13 @@
 mod Valid where
 
 from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌
-from Rattle.core.specs.Text.Utf8 use AreScalars, IsScalar, encode_all
+from Rattle.core.specs.Text.Utf8 use AreScalars, IsScalar, IsUtf8, encode_all
 from Rattle.rjq_utf8.specs use decode, encode, lossy, spelled
 from native.Bool use eqb, leb, ltb
 from native.List use length
 from std.Bool use false, true
-from std.List use List, [], ◌++◌, ◌∷◌
-from std.Path use ap, refl, ◌∙◌, ◌≡◌
+from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
 
 pub two : (b0 b1 : ℕ) (tail : List ℕ) → 194 ≤ b0 → b0 < 224 → 128 ≤ b1 → b1 < 192 →
     decode 0 0 0 (b0 ∷ b1 ∷ tail) ≡ encode (spelled ((b0 - 192) * 64 + (b1 - 128)) 128) ++ decode 0 0 0 tail
@@ -99,3 +99,15 @@ char c tail h = grind (char_one c tail, char_two c tail, char_three c tail h, ch
 pub valid : (cs : List ℕ) → AreScalars cs → lossy (encode_all cs) ≡ encode_all cs
 valid [] _ = refl
 valid (c ∷ rest) s = char c (encode_all rest) s.0 ∙ ap (λ (t : List ℕ). encode c ++ t) (valid rest s.1)
+
+pub valid-split : (cs tail : List ℕ) → AreScalars cs → decode 0 0 0 (encode_all cs ++ tail) ≡ encode_all cs ++ decode 0 0 0 tail
+valid-split [] tail s = refl
+valid-split (c ∷ rest) tail s =
+    ap (decode 0 0 0) (append_assoc (encode c) (encode_all rest) tail)
+    ∙ char c (encode_all rest ++ tail) s.0
+    ∙ ap (λ (t : List ℕ). encode c ++ t) (valid-split rest tail s.1)
+    ∙ sym (append_assoc (encode c) (encode_all rest) (decode 0 0 0 tail))
+
+-- A UTF-8 run decodes to itself, whatever follows it.
+pub utf8-split : (front tail : List ℕ) → IsUtf8 front → decode 0 0 0 (front ++ tail) ≡ front ++ decode 0 0 0 tail
+utf8-split front tail u = rw u.2 (valid-split u.0 tail u.1)

@@ -26,6 +26,14 @@ value c = cond (ltb c 43) none (cond (eqb c 43) (some 62) (cond (ltb c 47) none 
     (cond (ltb c 48) none (cond (ltb c 58) (some (c + 4)) (cond (ltb c 65) none (cond (ltb c 91) (some (c - 65))
       (cond (ltb c 97) none (cond (ltb c 123) (some (c - 71)) none)))))))))
 
+abbrev pub or_64 : Option ℕ → ℕ
+or_64 none = 64
+or_64 (some v) = v
+
+-- The sextet a byte stands for, or 64 for one outside the alphabet, `=` included.
+abbrev pub sextet : ℕ → ℕ
+sextet c = or_64 (value c)
+
 abbrev pub cons_some : ℕ → Option (List ℕ) → Option (List ℕ)
 cons_some v none = none
 cons_some v (some vs) = some (v ∷ vs)
