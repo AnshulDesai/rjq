@@ -375,8 +375,17 @@ impl Inputs {
         self.pending.drain(..end);
     }
 
-    // Feeds the parser the next block or line, or its end.
+    // Feeds the parser until a value cut by the end of the input can go on, or the input ends.
+    #[inline(never)]
     fn pull(&mut self) {
+        self.pull_once();
+        while !self.eof && self.parser.as_mut().map_or(false, |p| p.waiting()) {
+            self.pull_once();
+        }
+    }
+
+    // Feeds the parser the next block or line, or its end.
+    fn pull_once(&mut self) {
         let more = if self.block {
             match self.read_block() {
                 Some(end) => {

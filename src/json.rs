@@ -62,6 +62,8 @@ pub struct Parser {
     dead: bool,
     /// Where the fast path stopped in a value cut off by the end of the buffer.
     resume: Option<fast::Resume>,
+    /// How far the cut token of `resume` is scanned, so one cut by many blocks is scanned once.
+    cut: Option<fast::Scan>,
     keys: KeyCache,
     scratch: fast::Scratch,
     // Ids for Value::Short, taken from the global count a block at a time.
@@ -108,6 +110,7 @@ impl Parser {
             eof: false,
             dead: false,
             resume: None,
+            cut: None,
             keys,
             scratch: fast::Scratch::default(),
             ids: 0,
@@ -124,23 +127,9 @@ impl Parser {
     /// Adds input. `last` marks the end of all input.
     pub fn feed(&mut self, data: &[u8], last: bool) {
         if self.pos > 0 {
-            let from = self.counted.min(self.pos);
-            let gone = &self.buf[from..self.pos];
-            self.base_nl += self.counted_nl + count_newlines(gone) as u64;
-            match last_newline(gone) {
-                Some(i) => self.base_line_start = self.base + (from + i) as u64 + 1,
-                None => {
-                    if let Some(at) = self.counted_line_start {
-                        self.base_line_start = at;
-                    }
-                }
-            }
-            self.counted = 0;
-            self.counted_nl = 0;
-            self.counted_line_start = None;
-            self.base += self.pos as u64;
-            self.buf.drain(0..self.pos);
-            self.pos = 0;
+            let at = self.pos;
+            self.drop_front(at);
+            self.buf.drain(0..at);
         }
         let mut i = 0;
         while i < data.len() && self.bom < BOM_DONE {
@@ -158,6 +147,31 @@ impl Parser {
         if last {
             self.eof = true;
         }
+    }
+
+    // Counts buf[..at] as gone, at most up to pos; the caller removes those bytes.
+    fn drop_front(&mut self, at: usize) {
+        if self.counted > at {
+            self.counted = 0;
+            self.counted_nl = 0;
+            self.counted_line_start = None;
+        }
+        let from = self.counted;
+        let gone = &self.buf[from..at];
+        self.base_nl += self.counted_nl + count_newlines(gone) as u64;
+        match last_newline(gone) {
+            Some(i) => self.base_line_start = self.base + (from + i) as u64 + 1,
+            None => {
+                if let Some(at) = self.counted_line_start {
+                    self.base_line_start = at;
+                }
+            }
+        }
+        self.counted = 0;
+        self.counted_nl = 0;
+        self.counted_line_start = None;
+        self.base += at as u64;
+        self.pos -= at;
     }
 
     fn short_id(&mut self) -> u32 {

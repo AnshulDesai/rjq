@@ -1,7 +1,7 @@
 //! Fast path: whole values parsed straight from the buffer, resumed when cut off by its end.
 //! Anything the jq-exact scanner might report differently goes back to it from the value's start.
 
-use super::{decode_string, replace_bad, Parser, MAX_DEPTH};
+use super::{decode_string, replace_bad, utf8_lossy, Parser, MAX_DEPTH};
 use crate::num;
 use crate::value::{Map, Value};
 use std::rc::Rc;
@@ -47,6 +47,27 @@ pub struct Resume {
     at: usize,
     top: Option<Value>,
 }
+
+/// How far a cut token is scanned: where scanning goes on (from `pos`), in which part, and a key's closing quote.
+#[derive(Clone, Copy)]
+pub struct Scan {
+    at: usize,
+    part: Part,
+    flags: u8,
+    close: usize,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Part {
+    Space,
+    Text,
+    Literal,
+    /// White space after a key.
+    AfterKey,
+}
+
+const ESC: u8 = 1;
+const CTRL: u8 = 2;
 
 enum Stop {
     Cut,
@@ -293,6 +314,159 @@ impl Parser {
         }
     }
 
+    /// Whether the value being read is cut by the end of the input so far and can't go on without more.
+    #[inline(never)]
+    pub fn waiting(&mut self) -> bool {
+        if self.eof {
+            return false;
+        }
+        let r = match self.resume.take() {
+            Some(r) => r,
+            None => return false,
+        };
+        let mut sc = std::mem::take(&mut self.scratch);
+        let w = self.resume_in(r, &mut sc);
+        self.scratch = sc;
+        w
+    }
+
+    // Scans only what is new; a string or key found whole is read here, so the main loop goes on past it.
+    fn resume_in(&mut self, mut r: Resume, sc: &mut Scratch) -> bool {
+        let from = match self.cut.take() {
+            Some(s) => s,
+            None => Scan { at: r.at, part: Part::Space, flags: 0, close: 0 },
+        };
+        let key = matches!(r.phase, Phase::Key);
+        let (cut, s) = self.scan_on(from, key);
+        if cut {
+            self.cut = Some(s);
+            self.resume = Some(r);
+            return true;
+        }
+        if s.flags & CTRL == 0 && (s.part == Part::Text || s.part == Part::AfterKey) {
+            self.read_cut(&mut r, sc, s, key);
+        }
+        self.resume = Some(r);
+        false
+    }
+
+    // Reads the string or key the scan `s` found whole, and moves `r` past it.
+    fn read_cut(&mut self, r: &mut Resume, sc: &mut Scratch, s: Scan, key: bool) {
+        let open = self.skip_ws(self.pos + r.at);
+        let end = self.pos + s.at;
+        if key {
+            if self.buf[end] != b':' {
+                return;
+            }
+            if let Some(text) = self.text_of(open + 1, self.pos + s.close, s.flags) {
+                if let Some(Frame::Obj(_, slot)) = r.stack.last_mut() {
+                    *slot = Some(Rc::new(text));
+                }
+                r.phase = Phase::Value;
+                r.at = end + 1 - self.pos;
+            }
+            return;
+        }
+        if !matches!(r.phase, Phase::Value) {
+            return;
+        }
+        if r.stack.is_empty() && s.flags == 0 && 2 * (end - open) > self.buf.len() {
+            // take_text consumes the string, so the main loop only hands the value out.
+            let v = Value::string(utf8_lossy(self.take_text(open + 1, end)));
+            r.top = Some(v);
+            r.phase = Phase::After;
+            r.at = 0;
+            return;
+        }
+        if let Some(t) = self.text_of(open + 1, end, s.flags) {
+            r.top = attach(&mut r.stack, sc, Value::string(t));
+            r.phase = Phase::After;
+            r.at = end + 1 - self.pos;
+        }
+    }
+
+    // The text of the string body buf[s..q]; `None` if an escape is bad.
+    fn text_of(&self, s: usize, q: usize, flags: u8) -> Option<String> {
+        let body = &self.buf[s..q];
+        if flags & ESC != 0 {
+            return decode_string(body).ok();
+        }
+        Some(match std::str::from_utf8(body) {
+            Ok(t) => t.to_string(),
+            Err(_) => replace_bad(body),
+        })
+    }
+
+    // Scans on from `s`: true and where it stops if the buffer ends first, else false and the byte that ends it.
+    fn scan_on(&self, s: Scan, key: bool) -> (bool, Scan) {
+        let b = &self.buf;
+        let len = b.len();
+        let mut j = self.pos + s.at;
+        let mut part = s.part;
+        let mut flags = s.flags;
+        let mut close = s.close;
+        while j < len {
+            match part {
+                Part::Space | Part::AfterKey => {
+                    j = self.skip_ws(j);
+                    if j >= len {
+                        break;
+                    }
+                    let c = b[j];
+                    if part == Part::AfterKey || !(c == b'"' || (!key && is_literal_byte(c))) {
+                        return (false, Scan { at: j - self.pos, part, flags, close });
+                    }
+                    part = if c == b'"' { Part::Text } else { Part::Literal };
+                    j += 1;
+                }
+                Part::Text => {
+                    while j < len && b[j] != b'"' && b[j] != b'\\' && b[j] >= 0x20 {
+                        j += 1;
+                    }
+                    if j >= len {
+                        break;
+                    }
+                    let c = b[j];
+                    if c == b'"' {
+                        if !key {
+                            return (false, Scan { at: j - self.pos, part, flags, close: 0 });
+                        }
+                        part = Part::AfterKey;
+                        close = j - self.pos;
+                        j += 1;
+                    } else if c == b'\\' {
+                        flags |= ESC;
+                        j += 2;
+                    } else {
+                        flags |= CTRL;
+                        j += 1;
+                    }
+                }
+                Part::Literal => {
+                    while j < len && is_literal_byte(b[j]) {
+                        j += 1;
+                    }
+                    if j < len {
+                        return (false, Scan { at: j - self.pos, part, flags, close });
+                    }
+                }
+            }
+        }
+        (true, Scan { at: j - self.pos, part, flags, close })
+    }
+
+    // Ends the top-level string whose body is buf[s..q] and gives its bytes without a copy.
+    fn take_text(&mut self, s: usize, q: usize) -> Vec<u8> {
+        self.last_ws = false;
+        self.advance(q + 1);
+        self.drop_front(q);
+        let rest = self.buf[q..].to_vec();
+        let mut body = std::mem::replace(&mut self.buf, rest);
+        body.truncate(q);
+        body.drain(..s);
+        body
+    }
+
     fn skip_ws(&self, mut i: usize) -> usize {
         while i < self.buf.len() && is_ws(self.buf[i]) {
             i += 1;
@@ -414,7 +588,8 @@ impl Parser {
         Some(self.number(n))
     }
 
-    // Consumes buf[pos..i], keeping jq's line and column counts.
+    // Consumes buf[pos..i], keeping jq's line and column counts; inlined so the per-value path pays no call.
+    #[inline(always)]
     fn advance(&mut self, i: usize) {
         let span = &self.buf[self.pos..i];
         let nl = match super::last_newline(span) {
