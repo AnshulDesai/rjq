@@ -1,0 +1,273 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌
+from Rattle.rjq_base64.crate.needs use
+    decode-returns-goal, encode-returns-clause-roundtrip-goal, decode-sextets-preserved-goal, encode-groups-preserved-goal, encode-returns-goal
+from Rattle.rjq_base64.specs.Steps use append_some, bound, pending, resume
+from Rattle.rjq_base64.types use Error
+from RattleGenerated.Prelude use Err, Ok, Result
+from Rattle.rjq_base64.specs use decode as spec_decode, cons_some, encode, prepend, sextets, symbol, unpack, unpack_some, value
+from native.List use drop, drop_of_length-le, get_elem?
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from native.Bool use eqb, ltb, of_all_below
+from std.Bool use Bool, false, not, true, ◌&&◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+from std.Logic use inl, inr, ◌≢◌
+
+group : (out : List ℕ) (a b c : ℕ) (tail : List ℕ) → a < 256 → b < 256 → c < 256
+    → out ++ [ symbol (a / 4 % 64) ] ++ [ symbol ((a % 4 * 16 + b / 16) % 64) ]
+        ++ [ symbol ((b % 16 * 4 + c / 64) % 64) ] ++ [ symbol (c % 64) ] ++ encode tail
+      ≡ out ++ encode (a ∷ b ∷ c ∷ tail)
+group out a b c tail ha hb hc =
+    let e1 : a / 4 % 64 ≡ a / 4 = omega in
+    let e2 : (a % 4 * 16 + b / 16) % 64 ≡ a % 4 * 16 + b / 16 = omega in
+    let e3 : (b % 16 * 4 + c / 64) % 64 ≡ b % 16 * 4 + c / 64 = omega in
+    rw (e1, e2, e3) (simp append_assoc)
+
+tail1 : (out : List ℕ) (a : ℕ) → a < 256
+    → out ++ [ symbol (a / 4 % 64) ] ++ [ symbol (a % 4 * 16 % 64) ] ++ [ 61 ] ++ [ 61 ] ≡ out ++ encode [ a ]
+tail1 out a ha =
+    let e1 : a / 4 % 64 ≡ a / 4 = omega in
+    let e2 : a % 4 * 16 % 64 ≡ a % 4 * 16 = omega in
+    rw (e1, e2) (simp append_assoc)
+
+tail2 : (out : List ℕ) (a b : ℕ) → a < 256 → b < 256
+    → out ++ [ symbol (a / 4 % 64) ] ++ [ symbol ((a % 4 * 16 + b / 16) % 64) ] ++ [ symbol (b % 16 * 4 % 64) ]
+        ++ [ 61 ]
+      ≡ out ++ encode [ a, b ]
+tail2 out a b ha hb =
+    let e1 : a / 4 % 64 ≡ a / 4 = omega in
+    let e2 : (a % 4 * 16 + b / 16) % 64 ≡ a % 4 * 16 + b / 16 = omega in
+    let e3 : b % 16 * 4 % 64 ≡ b % 16 * 4 = omega in
+    rw (e1, e2, e3) (simp append_assoc)
+
+pub encode-groups-preserved {𝓁} : encode-groups-preserved-goal {𝓁}
+encode-groups-preserved known =
+    let a = known.element-rest.value in
+    let b = known.element-rest-2.value in
+    let c = known.element-rest-3.value in
+    let tail = known.middle-tail.result.now in
+    let r : known.groups.rest.now ≡ a ∷ b ∷ c ∷ tail =
+      known.element-rest.starts
+      ∙ ap (λ l. a ∷ l) (known.element-rest-2.starts
+        ∙ ap (λ l. b ∷ l) (known.element-rest-3.starts ∙ ap (λ l. c ∷ l) known.middle-tail.ensures.rest)) in
+    rw (known.push_symbol-then-len-ge3-3.ensures.value, known.push_symbol-then-len-ge3-2.ensures.value,
+        known.push_symbol-then-len-ge3.ensures.value, known.push_symbol.ensures.value)
+      (group known.groups.out a b c tail known.ranges-a.a known.ranges-b.b known.ranges-c.c
+        ∙ ap (λ l. known.groups.out ++ encode l) (sym r) ∙ known.groups.invariant)
+
+pub encode-returns {𝓁} : encode-returns-goal {𝓁}
+encode-returns known =
+    let out = known.groups.out in
+    let rest = known.groups.rest.now in
+    let back = λ (l : List ℕ) (r : rest ≡ l). ap (λ x. out ++ encode x) (sym r) ∙ known.groups.invariant in
+    elim known.after-if-len-eq1.branch [
+      | inl way ↦
+          let a = way.element-rest.value in
+          rw (way.out-is, way.push-then-len-eq1.ensures.value, way.push.ensures.value,
+              way.push_symbol-then-len-eq1-2.ensures.value, way.push_symbol-then-len-eq1.ensures.value)
+            (tail1 out a way.ranges-a.a
+              ∙ back [ a ] (way.element-rest.starts ∙ ap (λ l. a ∷ l) (drop_of_length-le rest {i = 1} omega)))
+      | inr (inl way) ↦
+          let a = way.element-rest.value in
+          let b = way.element-rest-2.value in
+          rw (way.out-is, way.push-then-len-eq2.ensures.value, way.push_symbol-then-len-eq2-3.ensures.value,
+              way.push_symbol-then-len-eq2-2.ensures.value, way.push_symbol-then-len-eq2.ensures.value)
+            (tail2 out a b way.ranges-a.a way.ranges-b.b
+              ∙ back [ a, b ] (way.element-rest.starts ∙ ap (λ l. a ∷ l) (way.element-rest-2.starts
+                ∙ ap (λ l. b ∷ l) (drop_of_length-le rest {i = 2} omega))))
+      | inr (inr way) ↦
+          way.out-is ∙ sym (append-nil out) ∙ back [] (drop_of_length-le rest {i = 0} omega)
+    ]
+
+value-lt : (c v : ℕ) → value c ≡ some v → v < 64
+value-lt c v h = grind
+
+append-cons : (p : List ℕ) (v : ℕ) (s : Option (List ℕ)) → append_some p (cons_some v s) ≡ append_some (p ++ [ v ]) s
+append-cons p v none = refl
+append-cons p v (some vs) = ap some (sym (append_assoc p [ v ] vs))
+
+step : (p : List ℕ) (c v : ℕ) (tail : List ℕ) → c ≢ 61 → value c ≡ some v → resume p (c ∷ tail) ≡ resume (p ++ [ v ]) tail
+step p c v tail h61 hv =
+    let e : sextets (c ∷ tail) ≡ cons_some v (sextets tail) = grind in
+    ap (λ s. unpack_some (append_some p s)) e ∙ ap unpack_some (append-cons p v (sextets tail))
+
+prepend-prepend : (out front : List ℕ) (r : Result (List ℕ) Error) → prepend out (prepend front r) ≡ prepend (out ++ front) r
+prepend-prepend out front (Ok bytes) = ap Ok (sym (append_assoc out front bytes))
+prepend-prepend out front (Err e) = refl
+
+flush : (a b c d : ℕ) (s : Option (List ℕ))
+    → unpack_some (append_some [ a, b, c, d ] s)
+      ≡ prepend [ a * 4 + b / 16, b % 16 * 16 + c / 4, c % 4 * 64 + d ] (unpack_some (append_some [] s))
+flush a b c d none = refl
+flush a b c d (some vs) = refl
+
+pending-step : (n code v : ℕ) → n < 3 → code < bound n → v < 64
+    → (code * 64 + v < bound (n + 1)) × (pending (n + 1) (code * 64 + v) ≡ pending n code ++ [ v ])
+pending-step n code v hn hc hv = grind
+
+flush-bytes : (out : List ℕ) (code v k : ℕ) → code < 262144 → v < 64 → k ≡ code * 64 + v
+    → out ++ [ code / 4096 * 4 + code / 64 % 64 / 16, code / 64 % 64 % 16 * 16 + code % 64 / 4, code % 64 % 4 * 64 + v ]
+      ≡ out ++ [ k / 65536 ] ++ [ k / 256 % 256 ] ++ [ k % 256 ]
+flush-bytes out code v k hc hv hk =
+    let e1 : code / 4096 * 4 + code / 64 % 64 / 16 ≡ k / 65536 = omega in
+    let e2 : code / 64 % 64 % 16 * 16 + code % 64 / 4 ≡ k / 256 % 256 = omega in
+    let e3 : code % 64 % 4 * 64 + v ≡ k % 256 = omega in
+    rw (e1, e2, e3) (simp append_assoc)
+
+pub decode-sextets-preserved {𝓁} : decode-sextets-preserved-goal {𝓁}
+decode-sextets-preserved known =
+    let inv = known.sextets.invariant in
+    let out = known.sextets.out in
+    let n = known.sextets.n in
+    let code = known.sextets.code in
+    let c = known.element-rest.value in
+    let v = known.in-Some.field-0 in
+    let tail = known.middle-tail.result.now in
+    let hv : value c ≡ some v = sym known.value-v.ensures.value ∙ known.in-Some.is in
+    let v64 : v < 64 = value-lt c v hv in
+    let moved : spec_decode known.args.data.now ≡ prepend out (resume (pending n code ++ [ v ]) tail) =
+      inv.2
+      ∙ ap (λ l. prepend out (resume (pending n code) l))
+          (known.element-rest.starts ∙ ap (λ l. c ∷ l) known.middle-tail.ensures.rest)
+      ∙ ap (prepend out) (step (pending n code) c v tail known.if-c-eq61.is hv) in
+    elim known.if-n-eq4.branch [
+      | inl way ↦
+          let n3 : n ≡ 3 = omega in
+          let c3 : code < 262144 = rw n3 at inv.1 in
+          let outs = way.out-is ∙ way.push-then-n-eq4-2.ensures.value
+            ∙ ap (λ o. o ++ [ known.code.result % 256 ]) (way.push-then-n-eq4.ensures.value
+              ∙ ap (λ o. o ++ [ known.code.result / 256 % 256 ]) way.push.ensures.value) in
+          rw (way.n-is, way.code-is) (omega, omega,
+            rw n3 at moved
+            ∙ ap (prepend out) (flush (code / 4096) (code / 64 % 64) (code % 64) v (sextets tail))
+            ∙ prepend-prepend out _ _
+            ∙ ap (λ o. prepend o (resume [] tail)) (flush-bytes out code v known.code.result c3 v64 known.code.is ∙ sym outs))
+      | inr way ↦
+          let ps = pending-step n code v omega inv.1 v64 in
+          rw (way.n-is, way.code-is, way.out-is, known.n.is, known.code.is)
+            (omega, ps.0, moved ∙ ap (λ l. prepend out (resume l tail)) (sym ps.1))
+    ]
+
+tail3 : (out : List ℕ) (code : ℕ) → code < 262144
+    → out ++ [ code / 4096 * 4 + code / 64 % 64 / 16, code / 64 % 64 % 16 * 16 + code % 64 / 4 ]
+      ≡ out ++ [ code / 1024 ] ++ [ code / 4 % 256 ]
+tail3 out code hc =
+    let e1 : code / 4096 * 4 + code / 64 % 64 / 16 ≡ code / 1024 = omega in
+    let e2 : code / 64 % 64 % 16 * 16 + code % 64 / 4 ≡ code / 4 % 256 = omega in
+    rw (e1, e2) (simp append_assoc)
+
+tail2d : (out : List ℕ) (code : ℕ) → code < 4096 → out ++ [ code / 64 * 4 + code % 64 / 16 ] ≡ out ++ [ code / 16 ]
+tail2d out code hc = ap (λ x. out ++ [ x ]) omega
+
+pub decode-returns {𝓁} : decode-returns-goal {𝓁}
+decode-returns known =
+    let inv = known.sextets.invariant in
+    let out = known.sextets.out in
+    let n = known.sextets.n in
+    let code = known.sextets.code in
+    let rest = known.sextets.rest.now in
+    let done : sextets rest ≡ some [] = elim known.after-sextets.branch [
+      | inl way ↦
+          ap sextets way.element-rest.starts ∙ ap (λ x. sextets (x ∷ drop 1 rest)) way.if-c-eq61.is
+      | inr way ↦ ap sextets (drop_of_length-le rest {i = 0} omega)
+    ] in
+    let whole : spec_decode known.args.data.now ≡ prepend out (unpack (pending n code)) =
+      inv.2 ∙ ap (λ s. prepend out (unpack_some (append_some (pending n code) s))) done
+      ∙ ap (λ l. prepend out (unpack l)) (append-nil (pending n code)) in
+    elim known.match-n.branch [
+      | inl way ↦
+          let n3 : n ≡ 3 = way.in_3.is in
+          let c3 : code < 262144 = rw n3 at inv.1 in
+          let outs = way.out-is ∙ way.push-in_3-2.ensures.value
+            ∙ ap (λ o. o ++ [ code / 4 % 256 ]) way.push-in_3.ensures.value in
+          ap Ok (outs ∙ sym (tail3 out code c3)) ∙ sym (rw n3 at whole)
+      | inr (inl way) ↦
+          let n2 : n ≡ 2 = way.in_2.is in
+          let c2 : code < 4096 = rw n2 at inv.1 in
+          ap Ok (way.out-is ∙ way.push-in_2.ensures.value ∙ sym (tail2d out code c2)) ∙ sym (rw n2 at whole)
+      | inr (inr way) ↦
+          let n0 : n ≡ 0 = grind in
+          ap Ok (way.out-is ∙ sym (append-nil out)) ∙ sym (rw n0 at whole)
+    ]
+
+-- Every sextet's symbol is no `=`, and reads back as that sextet.
+abbrev back : ℕ → Option ℕ → Bool
+back v none = false
+back v (some w) = eqb w v
+
+back-some : (v : ℕ) (o : Option ℕ) → back v o ≡ true → o ≡ some v
+back-some v none e = grind
+back-some v (some w) e = grind
+
+symbol-reads : (v : ℕ) → v < 64 → (eqb (symbol v) 61 ≡ false) × (value (symbol v) ≡ some v)
+symbol-reads v h =
+    let t = of_all_below 64 (λ i. not (eqb (symbol i) 61) && back i (value (symbol i))) refl v h in
+    (grind, back-some v (value (symbol v)) grind)
+
+reads : (v : ℕ) (r : List ℕ) → v < 64 → sextets (symbol v ∷ r) ≡ cons_some v (sextets r)
+reads v r h = let ok = symbol-reads v h in grind
+
+four : (v1 v2 v3 v4 : ℕ) (s : Option (List ℕ))
+    → unpack_some (cons_some v1 (cons_some v2 (cons_some v3 (cons_some v4 s))))
+      ≡ prepend [ v1 * 4 + v2 / 16, v2 % 16 * 16 + v3 / 4, v3 % 4 * 64 + v4 ] (unpack_some s)
+four v1 v2 v3 v4 none = refl
+four v1 v2 v3 v4 (some vs) = refl
+
+abbrev all_bytes : List ℕ → Bool
+all_bytes [] = true
+all_bytes (x ∷ rest) = ltb x 256 && all_bytes rest
+
+to_bytes : (xs : List ℕ) → ((i x : ℕ) → get_elem? xs i ≡ some x → x < 256) → all_bytes xs ≡ true
+to_bytes [] h = refl
+to_bytes (x ∷ rest) h =
+    let hx : x < 256 = h zero x refl in
+    let hr = to_bytes rest (λ i y e. h (suc i) y e) in
+    grind
+
+-- The headline lemma: decoding what `encode` writes gives back the bytes.
+roundtrip : (xs : List ℕ) → all_bytes xs ≡ true → spec_decode (encode xs) ≡ Ok xs
+roundtrip [] h = refl
+roundtrip (a ∷ []) h =
+    let ha : a < 256 = grind in
+    let e1 : a / 4 * 4 + a % 4 * 16 / 16 ≡ a = omega in
+    ap unpack_some (reads (a / 4) [ symbol (a % 4 * 16), 61, 61 ] omega ∙ ap (cons_some (a / 4)) (reads (a % 4 * 16) [ 61, 61 ] omega))
+    ∙ ap (λ x. Ok [ x ]) e1
+roundtrip (a ∷ b ∷ []) h =
+    let ha : a < 256 = grind in
+    let hb : b < 256 = grind in
+    let v1 = a / 4 in
+    let v2 = a % 4 * 16 + b / 16 in
+    let v3 = b % 16 * 4 in
+    let e1 : v1 * 4 + v2 / 16 ≡ a = omega in
+    let e2 : v2 % 16 * 16 + v3 / 4 ≡ b = omega in
+    ap unpack_some (reads v1 [ symbol v2, symbol v3, 61 ] omega
+      ∙ ap (cons_some v1) (reads v2 [ symbol v3, 61 ] omega ∙ ap (cons_some v2) (reads v3 [ 61 ] omega)))
+    ∙ rw (e1, e2) refl
+roundtrip (a ∷ b ∷ c ∷ rest) h =
+    let ha : a < 256 = grind in
+    let hb : b < 256 = grind in
+    let hc : c < 256 = grind in
+    let hr : all_bytes rest ≡ true = grind in
+    let v1 = a / 4 in
+    let v2 = a % 4 * 16 + b / 16 in
+    let v3 = b % 16 * 4 + c / 64 in
+    let v4 = c % 64 in
+    let e1 : v1 * 4 + v2 / 16 ≡ a = omega in
+    let e2 : v2 % 16 * 16 + v3 / 4 ≡ b = omega in
+    let e3 : v3 % 4 * 64 + v4 ≡ c = omega in
+    ap unpack_some (reads v1 (symbol v2 ∷ symbol v3 ∷ symbol v4 ∷ encode rest) omega
+      ∙ ap (cons_some v1) (reads v2 (symbol v3 ∷ symbol v4 ∷ encode rest) omega
+        ∙ ap (cons_some v2) (reads v3 (symbol v4 ∷ encode rest) omega
+          ∙ ap (cons_some v3) (reads v4 (encode rest) omega))))
+    ∙ four v1 v2 v3 v4 (sextets (encode rest))
+    ∙ ap (prepend [ v1 * 4 + v2 / 16, v2 % 16 * 16 + v3 / 4, v3 % 4 * 64 + v4 ]) (roundtrip rest hr)
+    ∙ rw (e1, e2, e3) refl
+
+pub encode-returns-clause-roundtrip {𝓁} : encode-returns-clause-roundtrip-goal {𝓁}
+encode-returns-clause-roundtrip known =
+    ap spec_decode (encode-returns known)
+    ∙ roundtrip known.args.data.now (to_bytes known.args.data.now known.ranges.data-items)

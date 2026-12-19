@@ -1,0 +1,60 @@
+-- RFC 4648 section 4, and jq 1.8.1's lenient decoder.
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌
+from Rattle.rjq_base64.types use Error
+from RattleGenerated.Prelude use Err, Ok, Result
+from native.Bool use eqb, ltb
+from std.Bool use cond
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+
+-- The character for a sextet: A-Z, a-z, 0-9, + and /.
+abbrev pub symbol : ℕ → ℕ
+symbol v = cond (ltb v 26) (v + 65) (cond (ltb v 52) (v + 71) (cond (ltb v 62) (v - 4) (cond (eqb v 62) 43 47)))
+
+-- Each 3 bytes are 4 symbols, and a last 1 or 2 bytes are padded with `=` to 4.
+abbrev pub encode : List ℕ → List ℕ
+encode [] = []
+encode (a ∷ []) = [ symbol (a / 4), symbol (a % 4 * 16), 61, 61 ]
+encode (a ∷ b ∷ []) = [ symbol (a / 4), symbol (a % 4 * 16 + b / 16), symbol (b % 16 * 4), 61 ]
+encode (a ∷ b ∷ c ∷ rest) =
+    [ symbol (a / 4), symbol (a % 4 * 16 + b / 16), symbol (b % 16 * 4 + c / 64), symbol (c % 64) ] ++ encode rest
+
+-- The sextet that a character stands for, if it is in the alphabet.
+abbrev pub value : ℕ → Option ℕ
+value c = cond (ltb c 43) none (cond (eqb c 43) (some 62) (cond (ltb c 47) none (cond (eqb c 47) (some 63)
+    (cond (ltb c 48) none (cond (ltb c 58) (some (c + 4)) (cond (ltb c 65) none (cond (ltb c 91) (some (c - 65))
+      (cond (ltb c 97) none (cond (ltb c 123) (some (c - 71)) none)))))))))
+
+abbrev pub cons_some : ℕ → Option (List ℕ) → Option (List ℕ)
+cons_some v none = none
+cons_some v (some vs) = some (v ∷ vs)
+
+abbrev pub then_cons : Option ℕ → Option (List ℕ) → Option (List ℕ)
+then_cons none _ = none
+then_cons (some v) vs = cons_some v vs
+
+-- jq reads sextets up to the first `=` and ignores what follows it; any other byte outside the alphabet fails.
+abbrev pub sextets : List ℕ → Option (List ℕ)
+sextets [] = some []
+sextets (c ∷ rest) = cond (eqb c 61) (some []) (then_cons (value c) (sextets rest))
+
+abbrev pub prepend : List ℕ → Result (List ℕ) Error → Result (List ℕ) Error
+prepend front (Ok bytes) = Ok (front ++ bytes)
+prepend front (Err e) = Err e
+
+-- Each 4 sextets are 3 bytes; a last 2 or 3 are 1 or 2 bytes, dropping their low bits; a last 1 fails.
+abbrev pub unpack : List ℕ → Result (List ℕ) Error
+unpack [] = Ok []
+unpack (a ∷ []) = Err Error.Trailing
+unpack (a ∷ b ∷ []) = Ok [ a * 4 + b / 16 ]
+unpack (a ∷ b ∷ c ∷ []) = Ok [ a * 4 + b / 16, b % 16 * 16 + c / 4 ]
+unpack (a ∷ b ∷ c ∷ d ∷ rest) = prepend [ a * 4 + b / 16, b % 16 * 16 + c / 4, c % 4 * 64 + d ] (unpack rest)
+
+abbrev pub unpack_some : Option (List ℕ) → Result (List ℕ) Error
+unpack_some none = Err Error.Invalid
+unpack_some (some vs) = unpack vs
+
+-- What jq's `@base64d` makes of its input's bytes.
+abbrev pub decode : List ℕ → Result (List ℕ) Error
+decode bytes = unpack_some (sextets bytes)

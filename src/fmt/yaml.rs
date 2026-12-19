@@ -2774,7 +2774,7 @@ impl Writer<'_, '_> {
                 self.styled(NUM, &t);
             }
             Value::Str(_) | Value::Tiny(..) => self.string(STR, v.as_str().unwrap_or("")),
-            Value::Bytes(b) => self.styled(STR, &format!("!!binary {}", crate::builtins::base64_encode(b))),
+            Value::Bytes(b) => self.styled(STR, &format!("!!binary {}", rjq_base64::encode(b))),
             Value::Arr(a) if block && !a.is_empty() => {
                 let n = a.len();
                 for (i, x) in a.iter().enumerate() {

@@ -6,6 +6,7 @@ version = 4
 name = "rjq"
 version = "0.2.0"
 dependencies = [
+ "rjq_base64",
  "rjq_codepoint",
  "rjq_formats",
  "rjq_slice",
@@ -13,6 +14,10 @@ dependencies = [
  "rjq_uri",
  "rjq_utf8",
 ]
+
+[[package]]
+name = "rjq_base64"
+version = "0.2.0"
 
 [[package]]
 name = "rjq_codepoint"

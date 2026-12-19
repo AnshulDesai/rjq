@@ -191,7 +191,7 @@ pub fn text_op(input: &Value, name: &str) -> Result<Value, String> {
             out
         }
         "decode_uri" => json::utf8_lossy(decode_uri(s.as_bytes())),
-        "encode_base64" => crate::builtins::base64_encode(s.as_bytes()),
+        "encode_base64" => rjq_base64::encode(s.as_bytes()),
         _ => json::utf8_lossy(decode_base64(s.as_bytes())?),
     };
     Ok(Value::string(out))

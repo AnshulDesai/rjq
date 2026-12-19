@@ -981,13 +981,14 @@ fn format(input: &Value, fmt: &Value) -> R {
         }
         "base64" => {
             let s = tostring(input);
-            Ok(Value::string(base64_encode(s.as_str().unwrap_or("").as_bytes())))
+            Ok(Value::string(rjq_base64::encode(s.as_str().unwrap_or("").as_bytes())))
         }
         "base64d" => {
             let s = tostring(input);
-            match base64_decode(s.as_str().unwrap_or("").as_bytes()) {
+            match rjq_base64::decode(s.as_str().unwrap_or("").as_bytes()) {
                 Ok(bytes) => Ok(Value::string(json::utf8_lossy(bytes))),
-                Err(m) => Err(type_error(&s, m)),
+                Err(rjq_base64::Error::Invalid) => Err(type_error(&s, "is not valid base64 data")),
+                Err(rjq_base64::Error::Trailing) => Err(type_error(&s, "trailing base64 byte found")),
             }
         }
         "base32" => {
@@ -1003,80 +1004,6 @@ fn format(input: &Value, fmt: &Value) -> R {
         }
         _ => Err(msg(&format!("{} is not a valid format", f))),
     }
-}
-
-const B64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-
-pub fn base64_encode(data: &[u8]) -> String {
-    let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
-    let mut i = 0;
-    while i < data.len() {
-        let n = (data.len() - i).min(3);
-        let mut code: u32 = 0;
-        for j in 0..3 {
-            code <<= 8;
-            if j < n {
-                code |= data[i + j] as u32;
-            }
-        }
-        let mut buf = [0u8; 4];
-        for j in 0..4 {
-            buf[j] = B64[((code >> (18 - j * 6)) & 0x3f) as usize];
-        }
-        if n < 3 {
-            buf[3] = b'=';
-        }
-        if n < 2 {
-            buf[2] = b'=';
-        }
-        for c in buf {
-            out.push(c as char);
-        }
-        i += 3;
-    }
-    out
-}
-
-fn b64_val(c: u8) -> Option<u32> {
-    match c {
-        b'A'..=b'Z' => Some((c - b'A') as u32),
-        b'a'..=b'z' => Some((c - b'a' + 26) as u32),
-        b'0'..=b'9' => Some((c - b'0' + 52) as u32),
-        b'+' => Some(62),
-        b'/' => Some(63),
-        _ => None,
-    }
-}
-
-fn base64_decode(data: &[u8]) -> Result<Vec<u8>, &'static str> {
-    let mut out = Vec::with_capacity(data.len() * 3 / 4 + 1);
-    let mut code: u32 = 0;
-    let mut n = 0;
-    for &c in data {
-        if c == b'=' {
-            break;
-        }
-        let v = b64_val(c).ok_or("is not valid base64 data")?;
-        code = (code << 6) | v;
-        n += 1;
-        if n == 4 {
-            out.push((code >> 16) as u8);
-            out.push((code >> 8) as u8);
-            out.push(code as u8);
-            n = 0;
-            code = 0;
-        }
-    }
-    match n {
-        3 => {
-            out.push((code >> 10) as u8);
-            out.push((code >> 2) as u8);
-        }
-        2 => out.push((code >> 4) as u8),
-        1 => return Err("trailing base64 byte found"),
-        _ => {}
-    }
-    Ok(out)
 }
 
 const B32: &[u8; 32] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";

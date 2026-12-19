@@ -1,0 +1,28 @@
+-- The decoder's state between bytes, which its loop's invariant names.
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌/◌
+from Rattle.rjq_base64.specs.Base64 use sextets, unpack_some
+from Rattle.rjq_base64.types use Error
+from RattleGenerated.Prelude use Result
+from native.Bool use eqb
+from std.Bool use cond
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+
+-- 64 to the power of n, for n < 4.
+abbrev pub bound : ℕ → ℕ
+bound n = cond (eqb n 0) 1 (cond (eqb n 1) 64 (cond (eqb n 2) 4096 262144))
+
+-- The n sextets that `code` holds, first first.
+abbrev pub pending : ℕ → ℕ → List ℕ
+pending n code = cond (eqb n 0) [] (cond (eqb n 1) [ code ] (cond (eqb n 2) [ code / 64, code % 64 ]
+    [ code / 4096, code / 64 % 64, code % 64 ]))
+
+abbrev pub append_some : List ℕ → Option (List ℕ) → Option (List ℕ)
+append_some p none = none
+append_some p (some vs) = some (p ++ vs)
+
+-- What decoding `rest` gives after the sextets `p`.
+abbrev pub resume : List ℕ → List ℕ → Result (List ℕ) Error
+resume p rest = unpack_some (append_some p (sextets rest))
+

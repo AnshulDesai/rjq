@@ -14,6 +14,7 @@ rattle_library(
     const_eval = True,
     visibility = ["//visibility:public"],
     deps = [
+        "//proved/base64:rjq_base64",
         "//proved/codepoint:rjq_codepoint",
         "//proved/formats:rjq_formats",
         "//proved/slice:rjq_slice",

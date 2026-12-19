@@ -19,6 +19,7 @@ Some kernels go further. Each is a crate under `proved/` in plain Rattle, with `
 | Kernel | Contract | Spec |
 |---|---|---|
 | `implode` codepoints | `result ≡ specs.implode_char cp`: a Unicode scalar value is kept, anything else becomes U+FFFD | [`proved/codepoint`](../proved/codepoint/specs/Lib.antt) |
+| `@base64` / `@base64d` | `encode` and `decode` match an RFC 4648 spec with jq's decode rules (stop at the first `=`, a lone last symbol fails); `decode (encode data) ≡ Ok data` for any bytes | [`proved/base64`](../proved/base64/specs/Base64.antt) |
 | Slices and indices | `.[a:b]`, `.[i]` and `setpath` follow jq's rules; slice ends always fall inside the value; a `setpath` index stops at 2^29−1, jq's fix for CVE-2024-23337 | [`proved/slice`](../proved/slice/specs/Lib.antt) |
 | Invalid UTF-8 input | `result ≡ specs.lossy bytes`: one U+FFFD per bad sequence, as jq does (not Rust's rule); valid UTF-8 comes back unchanged | [`proved/utf8`](../proved/utf8/specs/Lib.antt) |
 | `@uri` / `@urid` | `encode` and `decode` match the spec; `uri_decode (uri_encode s) ≡ some s` for any UTF-8 text | [`proved/uri`](../proved/uri/specs/Lib.antt), [round trip](../proved/uri/lemmas/RoundTrip.antt) |
