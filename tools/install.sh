@@ -1,0 +1,199 @@
+#!/bin/sh
+# Installs a prebuilt rjq from GitHub releases, verified against the release's SHA256SUMS.
+# Usage: install.sh [--as-jq] [--dry-run]
+# Env: RJQ_VERSION (tag, default latest), PREFIX (default $HOME/.local),
+#      RJQ_REPO (default AnshulDesai/rjq), RJQ_BASE_URL (mirror of the release downloads).
+set -eu
+
+repo=${RJQ_REPO:-AnshulDesai/rjq}
+prefix=${PREFIX:-$HOME/.local}
+bindir=$prefix/bin
+as_jq=0
+dry_run=0
+glibc_floor=2.28
+
+say() { printf 'rjq install: %s\n' "$*"; }
+die() { printf 'rjq install: error: %s\n' "$*" >&2; exit 1; }
+
+usage() {
+  cat <<EOF
+Usage: install.sh [--as-jq] [--dry-run]
+
+Installs rjq to \${PREFIX:-\$HOME/.local}/bin/rjq.
+
+  --as-jq     also create a jq symlink next to rjq
+  --dry-run   print what would be installed and stop, with no network access
+  -h, --help  show this help
+
+Environment:
+  RJQ_VERSION   release tag to install, e.g. v0.1.0 (default: latest release)
+  PREFIX        install prefix (default: \$HOME/.local)
+  RJQ_REPO      GitHub repository (default: AnshulDesai/rjq)
+  RJQ_BASE_URL  base URL holding <tag>/<asset> (default: GitHub release downloads)
+EOF
+}
+
+for arg in "$@"; do
+  case $arg in
+    --as-jq) as_jq=1 ;;
+    --dry-run) dry_run=1 ;;
+    -h|--help) usage; exit 0 ;;
+    *) usage >&2; die "unknown option: $arg" ;;
+  esac
+done
+
+# Succeeds when dotted version $1 >= $2.
+version_ge() {
+  awk -v a="$1" -v b="$2" 'BEGIN {
+    na = split(a, x, "."); nb = split(b, y, ".")
+    n = na > nb ? na : nb
+    for (i = 1; i <= n; i++) {
+      if ((x[i] + 0) > (y[i] + 0)) exit 0
+      if ((x[i] + 0) < (y[i] + 0)) exit 1
+    }
+    exit 0
+  }'
+}
+
+check_glibc() {
+  libc=$(getconf GNU_LIBC_VERSION 2>/dev/null || true)
+  case $libc in
+    glibc\ *) ;;
+    *)
+      if ldd --version 2>&1 | grep -qi musl; then
+        die "this system uses musl libc; rjq ships glibc builds only (build from source with cargo)"
+      fi
+      die "could not find glibc; rjq's Linux builds need glibc $glibc_floor or newer"
+      ;;
+  esac
+  ver=${libc#glibc }
+  if ! version_ge "$ver" "$glibc_floor"; then
+    die "glibc $ver is older than $glibc_floor, which rjq's Linux builds need"
+  fi
+}
+
+detect_target() {
+  os=$(uname -s)
+  arch=$(uname -m)
+  case $arch in
+    x86_64|amd64) arch=x86_64 ;;
+    aarch64|arm64) arch=aarch64 ;;
+    *) die "unsupported CPU: $arch (supported: x86_64, aarch64)" ;;
+  esac
+  case $os in
+    Linux)
+      check_glibc
+      target=$arch-unknown-linux-gnu
+      ;;
+    Darwin)
+      # A shell under Rosetta reports x86_64 on Apple silicon; prefer the native build.
+      if [ "$arch" = x86_64 ] && [ "$(sysctl -n sysctl.proc_translated 2>/dev/null || echo 0)" = 1 ]; then
+        arch=aarch64
+      fi
+      target=$arch-apple-darwin
+      ;;
+    *) die "unsupported OS: $os (supported: Linux, macOS)" ;;
+  esac
+}
+
+fetch() {
+  if command -v curl >/dev/null 2>&1; then
+    curl --proto '=https,file' -sSfL -o "$2" "$1"
+  elif command -v wget >/dev/null 2>&1; then
+    wget -q -O "$2" "$1"
+  else
+    die "need curl or wget"
+  fi
+}
+
+latest_tag() {
+  if command -v curl >/dev/null 2>&1; then
+    url=$(curl --proto '=https' -sSfL -o /dev/null -w '%{url_effective}' "https://github.com/$repo/releases/latest") ||
+      die "could not look up the latest release of $repo"
+    tag=${url##*/}
+  else
+    tag=$(wget -q -O - "https://api.github.com/repos/$repo/releases/latest" |
+      sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' | head -n 1)
+  fi
+  case $tag in
+    v[0-9]*) printf '%s\n' "$tag" ;;
+    *) die "no release found for $repo" ;;
+  esac
+}
+
+sha256_of() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$1" | awk '{print $1}'
+  elif command -v shasum >/dev/null 2>&1; then
+    shasum -a 256 "$1" | awk '{print $1}'
+  elif command -v openssl >/dev/null 2>&1; then
+    openssl dgst -sha256 -r "$1" | awk '{print $1}'
+  else
+    die "need sha256sum, shasum or openssl to verify the download"
+  fi
+}
+
+detect_target
+
+tag=${RJQ_VERSION:-}
+case $tag in
+  '') ;;
+  v*) ;;
+  *) tag=v$tag ;;
+esac
+
+if [ "$dry_run" = 1 ]; then
+  shown=${tag:-"<latest release>"}
+  base=${RJQ_BASE_URL:-https://github.com/$repo/releases/download}
+  say "target:  $target"
+  say "version: $shown"
+  say "asset:   $base/$shown/rjq-$shown-$target.tar.gz"
+  say "sums:    $base/$shown/SHA256SUMS"
+  say "install: $bindir/rjq"
+  [ "$as_jq" = 1 ] && say "symlink: $bindir/jq -> rjq"
+  exit 0
+fi
+
+[ -n "$tag" ] || tag=$(latest_tag)
+base=${RJQ_BASE_URL:-https://github.com/$repo/releases/download}
+name=rjq-$tag-$target
+asset=$name.tar.gz
+
+tmp=$(mktemp -d 2>/dev/null || mktemp -d -t rjq)
+trap 'rm -rf "$tmp"' EXIT
+trap 'exit 1' INT TERM
+
+say "downloading $asset"
+fetch "$base/$tag/$asset" "$tmp/$asset" || die "download failed: $base/$tag/$asset"
+fetch "$base/$tag/SHA256SUMS" "$tmp/SHA256SUMS" || die "download failed: $base/$tag/SHA256SUMS"
+
+want=$(awk -v f="$asset" '$2 == f || $2 == "*" f { print $1; exit }' "$tmp/SHA256SUMS")
+[ -n "$want" ] || die "$asset is not listed in SHA256SUMS"
+got=$(sha256_of "$tmp/$asset")
+if [ "$got" != "$want" ]; then
+  die "checksum mismatch for $asset (expected $want, got $got); nothing was installed"
+fi
+say "checksum OK"
+
+tar -xzf "$tmp/$asset" -C "$tmp"
+[ -f "$tmp/$name/rjq" ] || die "archive has no $name/rjq"
+
+if [ "$as_jq" = 1 ] && [ -e "$bindir/jq" ] && [ "$(readlink "$bindir/jq" 2>/dev/null || true)" != rjq ]; then
+  die "$bindir/jq already exists and is not a link to rjq; remove it or install without --as-jq"
+fi
+
+mkdir -p "$bindir"
+cp "$tmp/$name/rjq" "$bindir/.rjq.new.$$"
+chmod 755 "$bindir/.rjq.new.$$"
+mv -f "$bindir/.rjq.new.$$" "$bindir/rjq"
+say "installed $bindir/rjq ($tag)"
+
+if [ "$as_jq" = 1 ]; then
+  ln -sf rjq "$bindir/jq"
+  say "linked $bindir/jq -> rjq"
+fi
+
+case :${PATH}: in
+  *:"$bindir":*) ;;
+  *) say "add $bindir to your PATH, e.g. export PATH=\"$bindir:\$PATH\"" ;;
+esac

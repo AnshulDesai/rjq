@@ -1,0 +1,108 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  # sha256 of sha256sum.txt from https://github.com/jqlang/jq/releases/tag/jq-1.8.1
+  JQ_SUMS_SHA256: 43580cdaf04c3ac63b9baa7fe68f28c79c5e30c3cc4fc594f87daf520626bbfa
+
+jobs:
+  linux:
+    name: linux x86-64 (full suite vs jq 1.8.1)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustc --version
+
+      - name: Install jq 1.8.1
+        # The runner ships an older jq at /usr/bin/jq, so tests get this one by path.
+        run: |
+          dir="$RUNNER_TEMP/jq"
+          mkdir -p "$dir"
+          cd "$dir"
+          base=https://github.com/jqlang/jq/releases/download/jq-1.8.1
+          curl -sSfLO "$base/sha256sum.txt"
+          curl -sSfLO "$base/jq-linux-amd64"
+          echo "$JQ_SUMS_SHA256  sha256sum.txt" | sha256sum -c -
+          grep ' jq-linux-amd64$' sha256sum.txt | sha256sum -c -
+          chmod +x jq-linux-amd64
+          test "$(./jq-linux-amd64 --version)" = jq-1.8.1
+          echo "JQ=$dir/jq-linux-amd64" >> "$GITHUB_ENV"
+
+      - name: Build
+        run: cargo build --release --locked
+
+      - name: jq's test files
+        env:
+          PAGER: less
+        run: |
+          for t in jq man onig manonig base64 uri optional; do
+            echo "== $t.test"
+            ./target/release/rjq -L tests/upstream/modules --run-tests "tests/upstream/$t.test" > "$RUNNER_TEMP/$t.out" 2>&1 || { cat "$RUNNER_TEMP/$t.out"; exit 1; }
+            tail -n 1 "$RUNNER_TEMP/$t.out"
+          done
+
+      - name: jq's shell tests
+        run: tools/shtest.sh
+
+      - name: Differential test against jq 1.8.1
+        # @base32 differs on purpose (COMPAT.md); any other difference fails.
+        run: |
+          out="$RUNNER_TEMP/difftest.out"
+          tools/difftest.sh tests/diff/cases.txt target/release/rjq "$JQ" > "$out" 2>&1 || true
+          cat "$out"
+          known='DIFF @base32, (@base32 | @base32d) <<< "hello"'
+          unexpected=$(grep '^DIFF ' "$out" | grep -vxF "$known" || true)
+          if [ -n "$unexpected" ]; then
+            echo "::error::unexpected differences from jq 1.8.1"
+            exit 1
+          fi
+          tail -n 1 "$out" | grep -Eq '^[0-9]+ passed, [01] differ$'
+
+      - name: cargo test
+        run: cargo test --release --locked
+
+      - name: Comment check
+        run: python3 tools/check_comments.py
+
+  macos:
+    name: macOS arm64 (build + jq.test)
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustc --version
+
+      - name: Build
+        run: cargo build --release --locked
+
+      # Only jq.test: macOS libm can round math differently from Linux jq.
+      - name: jq.test
+        run: ./target/release/rjq -L tests/upstream/modules --run-tests tests/upstream/jq.test
