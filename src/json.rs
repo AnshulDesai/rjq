@@ -157,7 +157,7 @@ impl Parser {
     /// A scanned number token as a value.
     fn number(&mut self, t: num::Token) -> Value {
         match t {
-            num::Token::Short(x) => Value::Short(self.short_id(), x),
+            num::Token::Short(x, s) => Value::Short(s, self.short_id(), x),
             num::Token::Kept(n) => number_value(n),
         }
     }
@@ -751,7 +751,7 @@ pub fn number_value(n: num::Number) -> Value {
 /// A scanned number token as a value.
 pub fn token_value(t: num::Token) -> Value {
     match t {
-        num::Token::Short(x) => Value::short(x),
+        num::Token::Short(x, s) => Value::short(x, s),
         num::Token::Kept(n) => number_value(n),
     }
 }
@@ -1071,7 +1071,8 @@ fn push_u_escape(u: u32, out: &mut String) {
 
 pub fn dump_number(v: &Value, out: &mut String) {
     match v {
-        Value::Num(x) | Value::Short(_, x) => push_f64(*x, out),
+        Value::Num(x) => push_f64(*x, out),
+        Value::Short(s, _, x) => num::push_short(*x, *s, out),
         Value::Lit(n) => num::push_number(n, out),
         _ => {}
     }

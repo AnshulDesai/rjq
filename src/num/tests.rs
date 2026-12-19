@@ -168,7 +168,10 @@ fn short_tokens_print_as_doubles() {
             s = format!("{}0.{}{}", if neg { "-" } else { "" }, "0".repeat(point - len), digits);
         }
         match scan_number(s.as_bytes(), true) {
-            Some(Token::Short(x)) => {
+            Some(Token::Short(x, shape)) => {
+                let mut p = String::new();
+                push_short(x, shape, &mut p);
+                assert_eq!(p, s, "{}", s);
                 assert_eq!(format_f64(x), s, "{}", s);
                 assert_eq!(x, s.parse::<f64>().unwrap_or(0.0), "{}", s);
             }
@@ -200,4 +203,42 @@ fn long_mantissas_round_like_strtod() {
     // Exact halfway cases between two doubles.
     assert_eq!(div_pow10(9007199254740993, 1), "900719925474099.3".parse::<f64>().unwrap_or(0.0));
     assert_eq!(div_pow10(90071992547409930, 1), 9007199254740993.0);
+}
+
+#[test]
+fn shortest_doubles_scan_as_short() {
+    let mut seed: u64 = 5;
+    for _ in 0..1000000 {
+        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        let scale = [1e-3, 1.0, 1e3, 1e8, 1e14][(seed >> 61) as usize % 5];
+        let x = (seed >> 11) as f64 / (1u64 << 53) as f64 * scale;
+        let s = format_f64(x);
+        if s.contains('e') || x == 0.0 {
+            continue;
+        }
+        match scan_number(s.as_bytes(), true) {
+            Some(Token::Short(y, shape)) => {
+                assert_eq!(y, x, "{}", s);
+                let mut p = String::new();
+                push_short(y, shape, &mut p);
+                assert_eq!(p, s, "{}", s);
+            }
+            _ => panic!("{}", s),
+        }
+        // The exact check agrees with ryu whenever it decides.
+        let digits: String = s.chars().filter(|c| c.is_ascii_digit()).collect();
+        let digits = digits.trim_start_matches('0');
+        let frac = s.find('.').map(|p| s.len() - p - 1).unwrap_or(0) as i32;
+        if digits.len() >= 16 && frac > 0 {
+            let t: u64 = digits.parse().unwrap_or(0);
+            let n = digits.len() as i32;
+            assert_ne!(shortest_is(x, t, n, n - frac), Some(false), "{}", s);
+            assert_eq!(shortest_is(x, t + 1, n, n - frac).unwrap_or(false), false, "{}", s);
+        }
+        // One more digit is never the shortest form.
+        let longer = if s.contains('.') { format!("{}1", s) } else { format!("{}.1", s) };
+        if let Some(Token::Short(y, _)) = scan_number(longer.as_bytes(), true) {
+            assert_eq!(format_f64(y), longer, "{}", longer);
+        }
+    }
 }

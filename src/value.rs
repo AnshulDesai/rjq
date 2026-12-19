@@ -16,7 +16,7 @@ pub enum Value {
     /// A number that keeps its source literal, as jq 1.8 does.
     Lit(Rc<Number>),
     /// A kept literal that prints as `format_f64` does; the id tells apart copies of different parses.
-    Short(u32, f64),
+    Short(num::Shape, u32, f64),
     Str(Rc<String>),
     Arr(Rc<Vec<Value>>),
     Obj(Rc<Map>),
@@ -159,8 +159,8 @@ impl Value {
     }
 
     /// A fresh parsed literal that prints as `format_f64(x)`.
-    pub fn short(x: f64) -> Value {
-        Value::Short(SHORT_IDS.fetch_add(1, AtomicOrdering::Relaxed), x)
+    pub fn short(x: f64, shape: num::Shape) -> Value {
+        Value::Short(shape, SHORT_IDS.fetch_add(1, AtomicOrdering::Relaxed), x)
     }
 
     /// Reserves `n` consecutive ids for `Value::Short`s made in bulk.
@@ -169,8 +169,8 @@ impl Value {
     }
 
     /// Unary minus on a `Short`: jq negates literal zeros to plain `0`.
-    pub fn short_negated(x: f64) -> Value {
-        Value::short(if x == 0.0 { 0.0 } else { -x })
+    pub fn short_negated(x: f64, shape: num::Shape) -> Value {
+        Value::short(if x == 0.0 { 0.0 } else { -x }, shape)
     }
 
     pub fn is_truthy(&self) -> bool {
@@ -204,7 +204,7 @@ impl Value {
         match self {
             Value::Num(x) => Some(*x),
             Value::Lit(n) => Some(n.value),
-            Value::Short(_, x) => Some(*x),
+            Value::Short(_, _, x) => Some(*x),
             _ => None,
         }
     }
@@ -220,7 +220,7 @@ impl Value {
     pub fn plain(self) -> Value {
         match self {
             Value::Lit(n) => Value::Num(n.value),
-            Value::Short(_, x) => Value::Num(x),
+            Value::Short(_, _, x) => Value::Num(x),
             v => v,
         }
     }
@@ -292,8 +292,8 @@ pub fn compare(a: &Value, b: &Value) -> Ordering {
 fn compare_numbers(a: &Value, b: &Value) -> Ordering {
     match (a, b) {
         (Value::Lit(x), Value::Lit(y)) => num::compare(x, y),
-        (Value::Lit(x), Value::Short(_, y)) => num::compare(x, &num::short_number(*y)),
-        (Value::Short(_, x), Value::Lit(y)) => num::compare(&num::short_number(*x), y),
+        (Value::Lit(x), Value::Short(_, _, y)) => num::compare(x, &num::short_number(*y)),
+        (Value::Short(_, _, x), Value::Lit(y)) => num::compare(&num::short_number(*x), y),
         _ => compare_f64(a.as_f64().unwrap_or(0.0), b.as_f64().unwrap_or(0.0)),
     }
 }

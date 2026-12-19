@@ -218,7 +218,7 @@ fn identical(a: &Value, b: &Value) -> bool {
         (Value::Null, Value::Null) | (Value::True, Value::True) | (Value::False, Value::False) => true,
         (Value::Num(x), Value::Num(y)) => x.to_bits() == y.to_bits(),
         (Value::Lit(x), Value::Lit(y)) => Rc::ptr_eq(x, y),
-        (Value::Short(i, x), Value::Short(j, y)) => i == j && x.to_bits() == y.to_bits(),
+        (Value::Short(_, i, x), Value::Short(_, j, y)) => i == j && x.to_bits() == y.to_bits(),
         (Value::Str(x), Value::Str(y)) => Rc::ptr_eq(x, y),
         (Value::Arr(x), Value::Arr(y)) => Rc::ptr_eq(x, y),
         (Value::Obj(x), Value::Obj(y)) => Rc::ptr_eq(x, y),
@@ -273,7 +273,7 @@ fn take_key(root: &mut Value, k: &Value) -> Option<Value> {
             }
             Rc::make_mut(m).get_mut(key).map(|v| std::mem::replace(v, Value::Null))
         }
-        (Value::Arr(a), Value::Num(x) | Value::Short(_, x)) => {
+        (Value::Arr(a), Value::Num(x) | Value::Short(_, _, x)) => {
             let n = a.len() as f64;
             let i = if *x < 0.0 { *x + n } else { *x };
             if i < 0.0 || i >= n {

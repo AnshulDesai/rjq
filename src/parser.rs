@@ -887,7 +887,7 @@ pub fn constant(a: &Ast) -> Option<Value> {
         Ast::Neg(x) => match constant(x)? {
             Value::Num(n) => Some(Value::Num(-n)),
             Value::Lit(n) => Some(crate::json::number_value(crate::num::negate(&n))),
-            Value::Short(_, x) => Some(Value::short_negated(x)),
+            Value::Short(s, _, x) => Some(Value::short_negated(x, s)),
             _ => None,
         },
         Ast::Array(None) => Some(Value::arr(Vec::new())),

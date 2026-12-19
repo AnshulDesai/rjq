@@ -1015,7 +1015,7 @@ fn const_path(a: &Ast) -> Option<Value> {
             Ast::Index(t, k) => {
                 match strip(k) {
                     Ast::Literal(Value::Str(s)) => keys.push(Value::Str(s.clone())),
-                    Ast::Literal(Value::Num(x) | Value::Short(_, x)) if x.fract() == 0.0 && x.abs() < 1e9 => keys.push(Value::Num(*x)),
+                    Ast::Literal(Value::Num(x) | Value::Short(_, _, x)) if x.fract() == 0.0 && x.abs() < 1e9 => keys.push(Value::Num(*x)),
                     _ => return None,
                 }
                 cur = strip(t);

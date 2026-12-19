@@ -71,9 +71,20 @@ impl std::fmt::Debug for LitText {
 
 /// A parsed number token: `Short` when its kept literal is exactly what `format_f64` prints.
 pub enum Token {
-    Short(f64),
+    Short(f64, Shape),
     Kept(Number),
 }
+
+/// How a `Short` number prints: `digits` significant digits (0 when unknown) with the decimal
+/// point `point` places after the first one, as format_f64's decpt.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Shape {
+    pub digits: u8,
+    pub point: i8,
+}
+
+/// A shape that leaves printing to the general shortest-digits path.
+pub const ANY_SHAPE: Shape = Shape { digits: 0, point: 0 };
 
 const POW10: [f64; 23] = [
     1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15, 1e16, 1e17, 1e18, 1e19, 1e20,
@@ -124,7 +135,7 @@ fn simple_number(t: &[u8]) -> Option<Token> {
     if sig == 0 {
         let value = if neg { -0.0 } else { 0.0 };
         if frac_len == 0 {
-            return Some(Token::Short(value));
+            return Some(Token::Short(value, ANY_SHAPE));
         }
         return Some(Token::Kept(Number { value, literal: Some(LitText::new(std::str::from_utf8(t).ok()?)) }));
     }
@@ -140,7 +151,9 @@ fn simple_number(t: &[u8]) -> Option<Token> {
     };
     let value = if neg { -mag } else { mag };
     if prints_as_double(m, frac_len, sig, mag, t[t.len() - 1]) {
-        return Some(Token::Short(value));
+        // A fraction ends in a nonzero digit, so all sig digits print; integers take push_f64's own path.
+        let shape = if frac_len == 0 { ANY_SHAPE } else { Shape { digits: sig as u8, point: (sig as i64 - frac_len as i64) as i8 } };
+        return Some(Token::Short(value, shape));
     }
     Some(Token::Kept(Number { value, literal: Some(LitText::new(std::str::from_utf8(t).ok()?)) }))
 }
@@ -200,12 +213,63 @@ fn prints_as_double(m: u64, frac_len: usize, sig: usize, mag: f64, last: u8) -> 
     if e > 15 {
         return false;
     }
+    if frac_len > 0 {
+        if let Some(b) = shortest_is(mag, m, sig as i32, sig as i32 - frac_len as i32) {
+            return b;
+        }
+    }
     let (mut m2, mut e2) = ryu::shortest(mag);
     while m2 % 10 == 0 {
         m2 /= 10;
         e2 += 1;
     }
     m2 == mt && e2 == e
+}
+
+// Whether the n digits t, with the decimal point `point` places after the first, are the shortest
+// form of a, decided exactly from its bits; None for boundary and out-of-range cases, left to ryu.
+fn shortest_is(a: f64, t: u64, n: i32, point: i32) -> Option<bool> {
+    let k = n - point;
+    if !(1..20).contains(&k) || !a.is_normal() {
+        return None;
+    }
+    let bits = a.to_bits();
+    let be = (bits >> 52) as i32;
+    let mant = (bits & ((1u64 << 52) - 1)) | (1u64 << 52);
+    let sh = 1075 - be;
+    if sh <= 2 || sh > 70 {
+        return None;
+    }
+    // t must be the n-digit decimal nearest a.
+    let prod = (mant as u128) * (POW10_U64[k as usize] as u128);
+    let rem = prod & ((1u128 << sh) - 1);
+    let half = 1u128 << (sh - 1);
+    if rem == half {
+        return None;
+    }
+    let near = (prod >> sh) + (rem > half) as u128;
+    if near != t as u128 {
+        return Some(false);
+    }
+    // And no decimal with fewer digits may lie in a's rounding interval; all in units of 2^-(sh+2).
+    let unit = POW10_U64[(k - 1) as usize] as u128;
+    let p4 = ((mant as u128) * unit) << 2;
+    let hi = 2 * unit;
+    let lo = if mant == 1u64 << 52 && be > 1 { unit } else { 2 * unit };
+    let d = p4 >> (sh + 2);
+    let mut c = d;
+    while c <= d + 1 {
+        let c4 = c << (sh + 2);
+        let (dist, bound) = if c4 >= p4 { (c4 - p4, hi) } else { (p4 - c4, lo) };
+        if dist == bound {
+            return None;
+        }
+        if dist < bound {
+            return Some(false);
+        }
+        c += 1;
+    }
+    Some(true)
 }
 
 /// The kept-literal form of a `Value::Short` number, for exact comparison with other literals.
@@ -532,7 +596,7 @@ pub fn scan_number(text: &[u8], strict: bool) -> Option<Token> {
 
 fn token_number(t: Token) -> Number {
     match t {
-        Token::Short(x) => short_number(x),
+        Token::Short(x, _) => short_number(x),
         Token::Kept(n) => n,
     }
 }
@@ -582,7 +646,7 @@ pub fn push_f64(x: f64, out: &mut String) {
     let mut buf = [0u8; 20];
     // Integers up to 2^53 have at most 16 digits, so they always print plain.
     if a <= 9007199254740992.0 && a.fract() == 0.0 {
-        out.push_str(digits(a as u64, &mut buf));
+        push_ascii(digits(a as u64, &mut buf), out);
         return;
     }
     let (mut m, mut e) = ryu::shortest(a);
@@ -591,13 +655,65 @@ pub fn push_f64(x: f64, out: &mut String) {
         e += 1;
     }
     let s = digits(m, &mut buf);
+    let decpt = e + s.len() as i32;
+    emit(s, decpt, out);
+}
+
+/// Appends `format_f64(x)` for a `Short` of this shape, finding its digits without a shortest search.
+pub fn push_short(x: f64, shape: Shape, out: &mut String) {
+    let t = match shape_digits(x.abs(), shape) {
+        Some(t) => t,
+        None => return push_f64(x, out),
+    };
+    if x.is_sign_negative() {
+        out.push('-');
+    }
+    let mut buf = [0u8; 20];
+    emit(digits(t, &mut buf), shape.point as i32, out);
+}
+
+const POW10_U64: [u64; 20] = [
+    1, 10, 100, 1000, 10000, 100000, 1000000, 10000000, 100000000, 1000000000, 10000000000, 100000000000,
+    1000000000000, 10000000000000, 100000000000000, 1000000000000000, 10000000000000000, 100000000000000000,
+    1000000000000000000, 10000000000000000000,
+];
+
+// The shortest digits of `a` are its digits rounded to `shape.digits` places, computed exactly from
+// the double's bits; None when out of this method's range or when the result doesn't fit the shape.
+fn shape_digits(a: f64, shape: Shape) -> Option<u64> {
+    let n = shape.digits as i32;
+    let k = n - shape.point as i32;
+    if n == 0 || n > 17 || !(0..20).contains(&k) || !a.is_normal() {
+        return None;
+    }
+    let bits = a.to_bits();
+    let mant = (bits & ((1u64 << 52) - 1)) | (1u64 << 52);
+    let sh = 1075 - ((bits >> 52) as i32);
+    if sh <= 0 || sh > 120 {
+        return None;
+    }
+    let prod = (mant as u128) * (POW10_U64[k as usize] as u128);
+    let mut t = prod >> sh;
+    let rem = prod & ((1u128 << sh) - 1);
+    let half = 1u128 << (sh - 1);
+    if rem > half || (rem == half && t & 1 == 1) {
+        t += 1;
+    }
+    let t = t as u64;
+    if t < POW10_U64[(n - 1) as usize] || t >= POW10_U64[n as usize] || t % 10 == 0 {
+        return None;
+    }
+    Some(t)
+}
+
+// format_f64's notation for digits `s` with the decimal point `decpt` places after the first.
+fn emit(s: &[u8], decpt: i32, out: &mut String) {
     let n = s.len() as i32;
-    let decpt = e + n;
     if decpt <= -4 || decpt > n + 15 {
-        out.push_str(&s[..1]);
+        push_ascii(&s[..1], out);
         if n > 1 {
             out.push('.');
-            out.push_str(&s[1..]);
+            push_ascii(&s[1..], out);
         }
         out.push('e');
         let x = decpt - 1;
@@ -612,40 +728,58 @@ pub fn push_f64(x: f64, out: &mut String) {
         for _ in 0..(-decpt) {
             out.push('0');
         }
-        out.push_str(&s);
+        push_ascii(s, out);
     } else if decpt >= n {
-        out.push_str(&s);
+        push_ascii(s, out);
         for _ in 0..(decpt - n) {
             out.push('0');
         }
     } else {
-        out.push_str(&s[..decpt as usize]);
+        push_ascii(&s[..decpt as usize], out);
         out.push('.');
-        out.push_str(&s[decpt as usize..]);
+        push_ascii(&s[decpt as usize..], out);
     }
+}
+
+fn push_ascii(s: &[u8], out: &mut String) {
+    out.extend(s.iter().map(|c| *c as char));
 }
 
 const PAIRS: &[u8; 200] = b"0001020304050607080910111213141516171819202122232425262728293031323334353637383940414243444546474849\
 5051525354555657585960616263646566676869707172737475767778798081828384858687888990919293949596979899";
 
-fn digits(mut m: u64, buf: &mut [u8; 20]) -> &str {
+// The decimal digits of m, written two at a time, eight-digit blocks in 32-bit arithmetic.
+fn digits(m: u64, buf: &mut [u8; 20]) -> &[u8] {
     let mut k = buf.len();
-    while m >= 100 {
-        let r = (m % 100) as usize * 2;
-        m /= 100;
+    let mut m = m;
+    while m >= 100_000_000 {
+        let mut lo = (m % 100_000_000) as u32;
+        m /= 100_000_000;
+        for _ in 0..4 {
+            let r = (lo % 100) as usize * 2;
+            lo /= 100;
+            k -= 2;
+            buf[k] = PAIRS[r];
+            buf[k + 1] = PAIRS[r + 1];
+        }
+    }
+    let mut v = m as u32;
+    while v >= 100 {
+        let r = (v % 100) as usize * 2;
+        v /= 100;
         k -= 2;
         buf[k] = PAIRS[r];
         buf[k + 1] = PAIRS[r + 1];
     }
-    if m >= 10 {
+    if v >= 10 {
         k -= 2;
-        buf[k] = PAIRS[m as usize * 2];
-        buf[k + 1] = PAIRS[m as usize * 2 + 1];
+        buf[k] = PAIRS[v as usize * 2];
+        buf[k + 1] = PAIRS[v as usize * 2 + 1];
     } else {
         k -= 1;
-        buf[k] = b'0' + m as u8;
+        buf[k] = b'0' + v as u8;
     }
-    std::str::from_utf8(&buf[k..]).unwrap_or("0")
+    &buf[k..]
 }
 
 fn literal_decimal(lit: &str) -> Option<Decimal> {

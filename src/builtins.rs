@@ -612,7 +612,7 @@ fn negate(v: Value) -> R {
     match v {
         Value::Num(x) => Ok(Value::Num(-x)),
         Value::Lit(n) => Ok(json::number_value(num::negate(&n))),
-        Value::Short(_, x) => Ok(Value::short_negated(x)),
+        Value::Short(s, _, x) => Ok(Value::short_negated(x, s)),
         other => Err(type_error(&other, "cannot be negated")),
     }
 }
@@ -704,7 +704,7 @@ pub fn length(v: &Value) -> R {
         Value::Str(s) => Ok(Value::Num(s.chars().count() as f64)),
         Value::Num(x) => Ok(Value::Num(x.abs())),
         Value::Lit(n) => Ok(json::number_value(num::abs(n))),
-        Value::Short(_, x) => Ok(Value::short(x.abs())),
+        Value::Short(s, _, x) => Ok(Value::short(x.abs(), *s)),
         Value::Null => Ok(Value::Num(0.0)),
         _ => Err(type_error(v, "has no length")),
     }
@@ -1213,7 +1213,7 @@ fn sub_const(ctx: &mut Ctx, input: &Value, re: &Value, flags: &Value, rep: &Valu
 
 fn sub_pos(v: &Value) -> usize {
     match v {
-        Value::Num(n) | Value::Short(_, n) => *n as usize,
+        Value::Num(n) | Value::Short(_, _, n) => *n as usize,
         _ => 0,
     }
 }
