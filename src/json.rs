@@ -64,6 +64,13 @@ pub struct Parser {
     resume: Option<fast::Resume>,
     /// How far the cut token of `resume` is scanned, so one cut by many blocks is scanned once.
     cut: Option<fast::Scan>,
+    /// The value `resume` holds is a top-level string whose quote is consumed: its body starts at `pos`.
+    in_text: bool,
+    /// The decoded body of an `in_text` string with escapes, in text_out[..text_len].
+    text_out: Vec<u8>,
+    text_len: usize,
+    /// Absolute offsets of a run of input known to hold no quote, backslash or control byte.
+    plain: (u64, u64),
     keys: KeyCache,
     scratch: fast::Scratch,
     // Ids for Value::Short, taken from the global count a block at a time.
@@ -111,6 +118,10 @@ impl Parser {
             dead: false,
             resume: None,
             cut: None,
+            in_text: false,
+            text_out: Vec::new(),
+            text_len: 0,
+            plain: (0, 0),
             keys,
             scratch: fast::Scratch::default(),
             ids: 0,
@@ -145,13 +156,39 @@ impl Parser {
             self.buf.extend_from_slice(&data[i..]);
         }
         if last {
+            if self.in_text {
+                // The jq-exact scanner reports the unfinished string.
+                self.in_text = false;
+                self.text_out = Vec::new();
+                self.resume = None;
+                self.cut = None;
+                self.st = State::Str;
+            }
             self.eof = true;
         }
     }
 
+    /// The input not yet parsed, lent out so more can be read straight into it; `put_buf` gives it back.
+    pub fn take_buf(&mut self) -> Vec<u8> {
+        if self.pos > 0 {
+            let at = self.pos;
+            self.drop_front(at);
+            self.buf.drain(0..at);
+        }
+        std::mem::take(&mut self.buf)
+    }
+
+    /// Takes back the buffer from `take_buf`, with whole fgets chunks added; b[from..to] holds no quote, backslash or control byte.
+    pub fn put_buf(&mut self, b: Vec<u8>, from: usize, to: usize) {
+        self.buf = b;
+        self.plain = (self.base + from as u64, self.base + to as u64);
+    }
+
     // Counts buf[..at] as gone, at most up to pos; the caller removes those bytes.
     fn drop_front(&mut self, at: usize) {
-        if self.counted > at {
+        if self.counted > at && first_newline(&self.buf[at..self.counted]).is_none() {
+            self.counted = at;
+        } else if self.counted > at {
             self.counted = 0;
             self.counted_nl = 0;
             self.counted_line_start = None;
@@ -747,6 +784,29 @@ fn word(b: &[u8], at: usize) -> u64 {
     u64::from_le_bytes(a)
 }
 
+// Flags the bytes of w that are a quote, a backslash or below 0x20; the lowest flag is always a real one.
+fn text_stops(w: u64) -> u64 {
+    let q = w ^ 0x2222_2222_2222_2222;
+    let s = w ^ 0x5c5c_5c5c_5c5c_5c5c;
+    let ones = 0x0101_0101_0101_0101u64;
+    (q.wrapping_sub(ones) & !q | s.wrapping_sub(ones) & !s | w.wrapping_sub(0x2020_2020_2020_2020) & !w) & 0x8080_8080_8080_8080
+}
+
+/// The first index from `at` holding a quote, a backslash or a control byte, or `b.len()`.
+pub fn text_stop(b: &[u8], mut at: usize) -> usize {
+    while at + 8 <= b.len() {
+        let m = text_stops(word(b, at));
+        if m != 0 {
+            return at + (m.trailing_zeros() / 8) as usize;
+        }
+        at += 8;
+    }
+    while at < b.len() && b[at] != b'"' && b[at] != b'\\' && b[at] >= 0x20 {
+        at += 1;
+    }
+    at
+}
+
 /// Where the first newline in `b` is, checking eight bytes at a time.
 pub fn first_newline(b: &[u8]) -> Option<usize> {
     let mut at = 0;
@@ -830,58 +890,165 @@ fn hex4(b: &[u8]) -> Option<u32> {
 
 /// Decodes the inside of a JSON string literal.
 pub fn decode_string(t: &[u8]) -> Result<String, String> {
-    let mut out: Vec<u8> = Vec::with_capacity(t.len());
+    if text_stop(t, 0) == t.len() {
+        return Ok(utf8_lossy(t.to_vec()));
+    }
+    let mut out = vec![0u8; t.len()];
     let mut i = 0;
-    while i < t.len() {
-        let c = t[i];
-        i += 1;
-        if c == b'\\' {
-            if i >= t.len() {
-                return Err("Expected escape character at end of string".to_string());
+    let mut o = 0;
+    loop {
+        let (ni, no, run) = decode_run(t, i, &mut out, o, true);
+        i = ni;
+        o = no;
+        match run {
+            Run::End => break,
+            Run::Quote => {
+                out[o] = b'"';
+                o += 1;
+                i += 1;
             }
-            let e = t[i];
-            i += 1;
-            match e {
-                b'\\' | b'"' | b'/' => out.push(e),
-                b'b' => out.push(8),
-                b'f' => out.push(12),
-                b't' => out.push(b'\t'),
-                b'n' => out.push(b'\n'),
-                b'r' => out.push(b'\r'),
-                b'u' => {
-                    if i + 4 > t.len() {
-                        return Err("Invalid \\uXXXX escape".to_string());
-                    }
-                    let mut cp = match hex4(&t[i..i + 4]) {
-                        Some(h) => h,
-                        None => return Err("Invalid characters in \\uXXXX escape".to_string()),
-                    };
-                    i += 4;
-                    if (0xD800..=0xDBFF).contains(&cp) {
-                        if i + 6 > t.len() || t[i] != b'\\' || t[i + 1] != b'u' {
-                            return Err("Invalid \\uXXXX\\uXXXX surrogate pair escape".to_string());
-                        }
-                        let lo = hex4(&t[i + 2..i + 6]).unwrap_or(0);
-                        if !(0xDC00..=0xDFFF).contains(&lo) {
-                            return Err("Invalid \\uXXXX\\uXXXX surrogate pair escape".to_string());
-                        }
-                        i += 6;
-                        cp = 0x10000 + (((cp - 0xD800) << 10) | (lo - 0xDC00));
-                    }
-                    let ch = char::from_u32(cp).unwrap_or('\u{FFFD}');
-                    let mut b = [0u8; 4];
-                    out.extend_from_slice(ch.encode_utf8(&mut b).as_bytes());
-                }
-                _ => return Err("Invalid escape".to_string()),
-            }
-        } else {
-            if c < 0x20 {
-                return Err("Invalid string: control characters from U+0000 through U+001F must be escaped".to_string());
-            }
-            out.push(c);
+            Run::Ctrl => return Err("Invalid string: control characters from U+0000 through U+001F must be escaped".to_string()),
+            Run::Bad(m) => return Err(m.to_string()),
         }
     }
+    out.truncate(o);
     Ok(utf8_lossy(out))
+}
+
+/// Where a run of string decoding stopped.
+pub enum Run {
+    /// At the end of the input, or at an escape it cuts off.
+    End,
+    Quote,
+    Ctrl,
+    Bad(&'static str),
+}
+
+/// Decodes t[i..] into out[o..] (room for t.len() - i) up to a stop; unless `whole`, an escape t cuts off waits.
+pub fn decode_run(t: &[u8], mut i: usize, out: &mut [u8], mut o: usize, whole: bool) -> (usize, usize, Run) {
+    loop {
+        if i + 8 <= t.len() {
+            // All eight bytes are stored; only those before the first quote, backslash or control byte count.
+            let w = word(t, i);
+            out[o..o + 8].copy_from_slice(&w.to_le_bytes());
+            let m = text_stops(w);
+            if m == 0 {
+                i += 8;
+                o += 8;
+                continue;
+            }
+            let k = (m.trailing_zeros() / 8) as usize;
+            i += k;
+            o += k;
+        } else {
+            while i < t.len() && t[i] != b'"' && t[i] != b'\\' && t[i] >= 0x20 {
+                out[o] = t[i];
+                i += 1;
+                o += 1;
+            }
+            if i >= t.len() {
+                return (i, o, Run::End);
+            }
+        }
+        if t[i] == b'"' {
+            return (i, o, Run::Quote);
+        }
+        if t[i] < 0x20 {
+            return (i, o, Run::Ctrl);
+        }
+        if !whole && !escape_here(t, i) {
+            return (i, o, Run::End);
+        }
+        match escape(t, i + 1) {
+            Ok((cp, next)) => {
+                o = put_utf8(out, o, cp);
+                i = next;
+            }
+            Err(m) => return (i, o, Run::Bad(m)),
+        }
+    }
+}
+
+// Whether t holds all of the escape whose backslash is at i.
+fn escape_here(t: &[u8], i: usize) -> bool {
+    if i + 1 >= t.len() {
+        return false;
+    }
+    if t[i + 1] != b'u' {
+        return true;
+    }
+    if i + 6 > t.len() {
+        return false;
+    }
+    match hex4(&t[i + 2..i + 6]) {
+        Some(cp) if (0xD800..=0xDBFF).contains(&cp) => i + 12 <= t.len(),
+        _ => true,
+    }
+}
+
+// The code point of the escape after a backslash at t[i - 1], and where it ends.
+fn escape(t: &[u8], mut i: usize) -> Result<(u32, usize), &'static str> {
+    if i >= t.len() {
+        return Err("Expected escape character at end of string");
+    }
+    let e = t[i];
+    i += 1;
+    let byte = match e {
+        b'\\' | b'"' | b'/' => e,
+        b'b' => 8,
+        b'f' => 12,
+        b't' => b'\t',
+        b'n' => b'\n',
+        b'r' => b'\r',
+        b'u' => {
+            if i + 4 > t.len() {
+                return Err("Invalid \\uXXXX escape");
+            }
+            let mut cp = match hex4(&t[i..i + 4]) {
+                Some(h) => h,
+                None => return Err("Invalid characters in \\uXXXX escape"),
+            };
+            i += 4;
+            if (0xD800..=0xDBFF).contains(&cp) {
+                if i + 6 > t.len() || t[i] != b'\\' || t[i + 1] != b'u' {
+                    return Err("Invalid \\uXXXX\\uXXXX surrogate pair escape");
+                }
+                let lo = hex4(&t[i + 2..i + 6]).unwrap_or(0);
+                if !(0xDC00..=0xDFFF).contains(&lo) {
+                    return Err("Invalid \\uXXXX\\uXXXX surrogate pair escape");
+                }
+                i += 6;
+                cp = 0x10000 + (((cp - 0xD800) << 10) | (lo - 0xDC00));
+            }
+            return Ok((cp, i));
+        }
+        _ => return Err("Invalid escape"),
+    };
+    Ok((byte as u32, i))
+}
+
+// Writes code point cp as UTF-8 at out[o..], a lone surrogate as U+FFFD; gives where it ends.
+fn put_utf8(out: &mut [u8], o: usize, cp: u32) -> usize {
+    if cp < 0x80 {
+        out[o] = cp as u8;
+        o + 1
+    } else if cp < 0x800 {
+        out[o] = 0xC0 | (cp >> 6) as u8;
+        out[o + 1] = 0x80 | (cp & 0x3F) as u8;
+        o + 2
+    } else if cp < 0x10000 {
+        let cp = if (0xD800..=0xDFFF).contains(&cp) { 0xFFFD } else { cp };
+        out[o] = 0xE0 | (cp >> 12) as u8;
+        out[o + 1] = 0x80 | ((cp >> 6) & 0x3F) as u8;
+        out[o + 2] = 0x80 | (cp & 0x3F) as u8;
+        o + 3
+    } else {
+        out[o] = 0xF0 | (cp >> 18) as u8;
+        out[o + 1] = 0x80 | ((cp >> 12) & 0x3F) as u8;
+        out[o + 2] = 0x80 | ((cp >> 6) & 0x3F) as u8;
+        out[o + 3] = 0x80 | (cp & 0x3F) as u8;
+        o + 4
+    }
 }
 
 pub use rjq_utf8::{replace_bad, utf8_lossy};

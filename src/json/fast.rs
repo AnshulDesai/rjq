@@ -68,6 +68,7 @@ enum Part {
 
 const ESC: u8 = 1;
 const CTRL: u8 = 2;
+const BAD: u8 = 4;
 
 enum Stop {
     Cut,
@@ -156,6 +157,9 @@ impl Parser {
                         match self.buf[i] {
                             b'"' => match self.fast_string(i) {
                                 Some((v, end)) => {
+                                    if stack.is_empty() {
+                                        self.pass_text(i, end);
+                                    }
                                     i = end;
                                     top = attach(&mut stack, sc, v);
                                     phase = Phase::After;
@@ -317,7 +321,7 @@ impl Parser {
     /// Whether the value being read is cut by the end of the input so far and can't go on without more.
     #[inline(never)]
     pub fn waiting(&mut self) -> bool {
-        if self.eof {
+        if self.eof || self.dead {
             return false;
         }
         let r = match self.resume.take() {
@@ -337,11 +341,55 @@ impl Parser {
             None => Scan { at: r.at, part: Part::Space, flags: 0, close: 0 },
         };
         let key = matches!(r.phase, Phase::Key);
-        let (cut, s) = self.scan_on(from, key);
+        let (cut, mut s) = if self.in_text { self.text_on(from) } else { self.scan_on(from, key) };
         if cut {
+            if !self.in_text && !key && r.stack.is_empty() && matches!(r.phase, Phase::Value) && s.part == Part::Text {
+                // Consumes the white space and quote of a long top-level string, so its body leads the buffer.
+                let open = self.skip_ws(self.pos + r.at);
+                self.last_ws = false;
+                self.advance(open + 1);
+                // text_on reads the body again from its start, decoding as it goes.
+                s = Scan { at: 0, part: Part::Text, flags: 0, close: 0 };
+                r.at = 0;
+                self.in_text = true;
+            }
             self.cut = Some(s);
             self.resume = Some(r);
             return true;
+        }
+        if self.in_text {
+            self.in_text = false;
+            let end = self.pos + s.at;
+            let out = std::mem::take(&mut self.text_out);
+            let v = if s.flags & (CTRL | BAD) != 0 {
+                None
+            } else if s.flags & ESC != 0 {
+                let mut out = out;
+                out.truncate(self.text_len);
+                self.pass_body(end + 1);
+                Some(utf8_lossy(out))
+            } else if s.flags == 0 && 2 * (end - self.pos) > self.buf.len() {
+                Some(utf8_lossy(self.take_body(end)))
+            } else {
+                match self.text_of(self.pos, end, s.flags) {
+                    Some(t) => {
+                        self.pass_body(end + 1);
+                        Some(t)
+                    }
+                    None => None,
+                }
+            };
+            match v {
+                Some(t) => {
+                    r.top = Some(Value::string(t));
+                    r.phase = Phase::After;
+                    r.at = 0;
+                    self.resume = Some(r);
+                }
+                // The jq-exact scanner goes on inside the string, to report what is wrong with it.
+                None => self.st = super::State::Str,
+            }
+            return false;
         }
         if s.flags & CTRL == 0 && (s.part == Part::Text || s.part == Part::AfterKey) {
             self.read_cut(&mut r, sc, s, key);
@@ -379,10 +427,42 @@ impl Parser {
             return;
         }
         if let Some(t) = self.text_of(open + 1, end, s.flags) {
+            if r.stack.is_empty() {
+                self.pass_text(open, end + 1);
+            }
             r.top = attach(&mut r.stack, sc, Value::string(t));
             r.phase = Phase::After;
             r.at = end + 1 - self.pos;
         }
+    }
+
+    // Consumes up to the string buf[open..end], quotes included, without scanning it: it holds no byte below 0x20.
+    fn pass_text(&mut self, open: usize, end: usize) {
+        self.advance(open);
+        self.pass_body(end);
+    }
+
+    // Consumes buf[pos..end], which holds no byte below 0x20.
+    fn pass_body(&mut self, end: usize) {
+        self.column += (end - self.pos) as i64;
+        if self.counted == self.pos {
+            self.counted = end;
+        }
+        self.pos = end;
+    }
+
+    // Ends the top-level string whose quote is consumed and whose body is buf[pos..q], giving its bytes without a copy.
+    fn take_body(&mut self, q: usize) -> Vec<u8> {
+        let s = self.pos;
+        self.pass_body(q + 1);
+        self.drop_front(q);
+        let rest = self.buf[q..].to_vec();
+        let mut body = std::mem::replace(&mut self.buf, rest);
+        body.truncate(q);
+        if s > 0 {
+            body.drain(..s);
+        }
+        body
     }
 
     // The text of the string body buf[s..q]; `None` if an escape is bad.
@@ -395,6 +475,58 @@ impl Parser {
             Ok(t) => t.to_string(),
             Err(_) => replace_bad(body),
         })
+    }
+
+    // Goes on with the body of the in_text string from `s`, decoding it once an escape shows up.
+    fn text_on(&mut self, s: Scan) -> (bool, Scan) {
+        if s.flags & (CTRL | BAD) != 0 {
+            return self.scan_on(s, false);
+        }
+        let len = self.buf.len();
+        let mut from = self.pos + s.at;
+        let mut flags = s.flags;
+        if flags & ESC == 0 {
+            let at = self.base + from as u64;
+            if self.plain.0 <= at && at < self.plain.1 {
+                from = (self.plain.1 - self.base) as usize;
+            }
+            from = super::text_stop(&self.buf, from);
+            if from >= len || self.buf[from] != b'\\' {
+                let ended = from < len && self.buf[from] == b'"';
+                if from < len && !ended {
+                    return self.scan_on(Scan { at: from - self.pos, part: Part::Text, flags: flags | CTRL, close: 0 }, false);
+                }
+                return (!ended, Scan { at: from - self.pos, part: Part::Text, flags, close: 0 });
+            }
+            flags |= ESC;
+            self.text_out = self.buf[self.pos..from].to_vec();
+            self.text_len = from - self.pos;
+        }
+        // A block at a time, so text_out runs at most a block ahead of what it holds.
+        let mut i = from;
+        let mut run = super::Run::End;
+        while i < len {
+            let stop = len.min(i + (1 << 16));
+            let room = self.text_len + (stop - i);
+            if self.text_out.len() < room {
+                self.text_out.resize(room, 0);
+            }
+            let (ni, o, r) = super::decode_run(&self.buf[..stop], i, &mut self.text_out, self.text_len, false);
+            self.text_len = o;
+            let stuck = ni == i;
+            i = ni;
+            run = r;
+            if !matches!(run, super::Run::End) || stop == len || stuck {
+                break;
+            }
+        }
+        let at = i - self.pos;
+        match run {
+            super::Run::End => (true, Scan { at, part: Part::Text, flags, close: 0 }),
+            super::Run::Quote => (false, Scan { at, part: Part::Text, flags, close: 0 }),
+            super::Run::Ctrl => self.scan_on(Scan { at, part: Part::Text, flags: flags | CTRL, close: 0 }, false),
+            super::Run::Bad(_) => self.scan_on(Scan { at, part: Part::Text, flags: flags | BAD, close: 0 }, false),
+        }
     }
 
     // Scans on from `s`: true and where it stops if the buffer ends first, else false and the byte that ends it.
@@ -420,9 +552,7 @@ impl Parser {
                     j += 1;
                 }
                 Part::Text => {
-                    while j < len && b[j] != b'"' && b[j] != b'\\' && b[j] >= 0x20 {
-                        j += 1;
-                    }
+                    j = super::text_stop(b, j);
                     if j >= len {
                         break;
                     }
@@ -458,7 +588,7 @@ impl Parser {
     // Ends the top-level string whose body is buf[s..q] and gives its bytes without a copy.
     fn take_text(&mut self, s: usize, q: usize) -> Vec<u8> {
         self.last_ws = false;
-        self.advance(q + 1);
+        self.pass_text(s - 1, q + 1);
         self.drop_front(q);
         let rest = self.buf[q..].to_vec();
         let mut body = std::mem::replace(&mut self.buf, rest);
@@ -476,12 +606,12 @@ impl Parser {
 
     // A string the fast path can't take is cut off if its closing quote isn't here yet.
     fn bad_string(&self, q: usize) -> Stop {
-        let mut j = q + 1;
+        let mut j = super::text_stop(&self.buf, q + 1);
         while j < self.buf.len() {
             match self.buf[j] {
                 b'"' => return Stop::Fallback,
-                b'\\' => j += 2,
-                _ => j += 1,
+                b'\\' => j = super::text_stop(&self.buf, j + 2),
+                _ => j = super::text_stop(&self.buf, j + 1),
             }
         }
         Stop::Cut
@@ -538,22 +668,18 @@ impl Parser {
     fn fast_text(&self, q: usize) -> Option<(String, usize)> {
         let b = &self.buf;
         let s = q + 1;
-        let mut j = s;
+        let mut j = super::text_stop(b, s);
         let mut esc = false;
         while j < b.len() {
             let c = b[j];
             if c == b'"' {
                 break;
             }
-            if c == b'\\' {
-                esc = true;
-                j += 2;
-                continue;
-            }
-            if c < 0x20 {
+            if c != b'\\' {
                 return None;
             }
-            j += 1;
+            esc = true;
+            j = super::text_stop(b, j + 2);
         }
         if j >= b.len() {
             return None;

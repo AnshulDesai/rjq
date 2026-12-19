@@ -35,8 +35,13 @@ impl Reader {
 
     // Appends up to one block of input.
     fn read_block(&mut self, buf: &mut Vec<u8>) -> std::io::Result<usize> {
+        self.read_up_to(buf, BLOCK)
+    }
+
+    // Appends up to n bytes of input with one read.
+    fn read_up_to(&mut self, buf: &mut Vec<u8>, n: usize) -> std::io::Result<usize> {
         let old = buf.len();
-        buf.resize(old + BLOCK, 0);
+        buf.resize(old + n, 0);
         let r = loop {
             let r = match self {
                 Reader::Stdin(r) => r.read(&mut buf[old..]),
@@ -117,6 +122,8 @@ pub struct Inputs {
 }
 
 const BLOCK: usize = 1 << 16;
+// How much a long token reads at a time.
+const LONG: usize = 1 << 20;
 
 impl Inputs {
     pub fn new(files: Vec<String>, raw: bool, slurp: bool, stream: bool, seq: bool, stream_errors: bool, strict: bool) -> Inputs {
@@ -380,8 +387,56 @@ impl Inputs {
     fn pull(&mut self) {
         self.pull_once();
         while !self.eof && self.parser.as_mut().map_or(false, |p| p.waiting()) {
-            self.pull_once();
+            self.pull_long();
         }
+    }
+
+    // While a long token waits, reads a file straight into the parser's buffer, so its bytes are copied once.
+    fn pull_long(&mut self) {
+        let p = match self.parser.as_mut() {
+            Some(p) if self.block && !self.new_file => p,
+            _ => return self.pull_once(),
+        };
+        let f = match self.cur.as_mut() {
+            Some(f @ Reader::File(_)) => f,
+            _ => return self.pull_once(),
+        };
+        let mut buf = p.take_buf();
+        let start = buf.len();
+        buf.extend_from_slice(&self.pending);
+        self.pending.clear();
+        // Reads go a block at a time, so the end of the file leaves at most a block of zeroed room.
+        let mut got = Ok(0);
+        while buf.len() - start < LONG {
+            got = f.read_up_to(&mut buf, BLOCK);
+            match got {
+                Ok(n) if n == BLOCK => {}
+                _ => break,
+            }
+        }
+        let plain = crate::json::text_stop(&buf, start);
+        let end = match got {
+            Ok(_) if buf.len() == start => {
+                self.cur = None;
+                buf.len()
+            }
+            Ok(0) => {
+                self.cur = None;
+                buf.len()
+            }
+            // A newline stops text_stop, so with no stop the chunks are all 4095 bytes long.
+            Ok(_) if plain == buf.len() => start + (buf.len() - start) / CHUNK * CHUNK,
+            Ok(_) => start + chunk_boundary(&buf[start..]),
+            Err(e) => {
+                eprintln!("jq: error: {}", os_error_text(&e));
+                self.failures += 1;
+                self.cur = None;
+                buf.len()
+            }
+        };
+        self.pending.extend_from_slice(&buf[end..]);
+        buf.truncate(end);
+        p.put_buf(buf, start, plain.min(end));
     }
 
     // Feeds the parser the next block or line, or its end.
