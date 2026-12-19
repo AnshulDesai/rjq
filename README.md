@@ -22,7 +22,7 @@ jq: parse error: Unfinished JSON term at EOF at line 2, column 0
 ## Why rjq
 
 - **Drop-in.** Same filters, flags, output format, error text and exit codes as jq 1.8.1.
-- **Fastest and smallest.** Quicker than both jq 1.8.1 and jaq on every workload in the [benchmarks](#performance), with the lowest peak memory on each: about 10x faster than jq and 6x faster than jaq on the whole set.
+- **Fastest and smallest.** Quicker than both jq 1.8.1 and jaq on every workload in the [benchmarks](#performance), with the lowest peak memory on each: the Rattle release build is about 12x faster than jq and 8x faster than jaq on the whole set.
 - **Speaks more than JSON.** jaq's `--from`/`--to` for YAML, TOML, XML, CSV, TSV and CBOR, plus `-i` (edit in place) and `-o FILE`, all [faster than jaq](#other-formats).
 - **No stack overflows.** The interpreter keeps its own stacks on the heap, so deep JSON or deep recursion in a jq program can't crash it.
 - **Linear where jq is quadratic.** `join` and repeated string appends are linear. Regexes like `(a+)+$`, which make jq fail with a retry limit, answer in linear time.
@@ -145,41 +145,41 @@ $ rjq -nj '{"a": 1} | tocbor' | od -An -tx1
 
 Time and peak memory against jq 1.8.1 (C) and [jaq](https://github.com/01mf02/jaq) 3.2 (Rust). Lower is better; the best in each row is in bold.
 
-| Workload | jq | jaq | rjq | jq MB | jaq MB | rjq MB |
-|---|--:|--:|--:|--:|--:|--:|
-| Pretty print, 35 MB array of 200k objects | 1.265 s | 0.524 s | **0.204 s** | 206 | 280 | **102** |
-| Compact print, same file | 1.099 s | 0.449 s | **0.201 s** | 206 | 280 | **102** |
-| Array of 1M numbers | 0.525 s | 0.164 s | **0.090 s** | 125 | 119 | **37** |
-| 300k lines of JSON, identity | 1.408 s | 1.220 s\* | **0.354 s** | 9 | 51\* | **7** |
-| 300k lines, `.name` | 0.765 s | 0.881 s | **0.222 s** | 9 | 53 | **7** |
-| 300k lines, `select` + object | 0.845 s | 0.901 s | **0.295 s** | 9 | 53 | **7** |
-| `map(. * 2) \| add`, 1M numbers | 1.140 s | 0.544 s | **0.185 s** | 112 | 155 | **52** |
-| `sort`, 1M numbers | 1.966 s | 1.485 s | **0.293 s** | 140 | 127 | **83** |
-| `group_by`, 200k objects | 1.455 s | 0.634 s | **0.330 s** | 204 | 325 | **138** |
-| `-s` slurp + reduce, 300k lines | 1.462 s | 0.707 s | **0.304 s** | 485 | 599 | **146** |
-| `map(tostring) \| join`, 100k numbers | 5.043 s | 0.188 s | **0.083 s** | 92 | 121 | **52** |
-| String ops (`ascii_upcase`, `ltrimstr`, `tonumber`) | 2.510 s | 1.620 s | **0.348 s** | 9 | 51 | **7** |
-| Regex `test`, 300k lines | 1.273 s | 1.596 s | **0.406 s** | 9 | 51 | **7** |
-| Regex `gsub`, 300k lines of text | 31.915 s | 23.557 s | **0.643 s** | 9 | 23 | **7** |
-| `-R` + `split`, 300k lines of text | 0.310 s | 1.198 s | **0.139 s** | 9 | 23 | **7** |
-| `reduce range(3000000)` | 0.680 s | 0.598 s | **0.240 s** | 9 | 13 | **7** |
-| `[range(1000000)] \| map(. % 7) \| add` | 0.610 s | 0.445 s | **0.173 s** | 52 | 61 | **34** |
-| `[paths]` on a deep tree | 0.463 s | 0.266 s | **0.136 s** | 134 | 148 | **94** |
-| `walk` on a deep tree | 1.129 s | 0.826 s | **0.197 s** | 80 | 74 | **21** |
-| `map(.price \|= floor)`, 200k objects | 1.497 s | 0.362 s | **0.242 s** | 264 | 286 | **105** |
-| `with_entries` on a deep tree | 0.154 s | 0.082 s | **0.044 s** | 57 | 84 | **24** |
-| `tojson` / `fromjson` round trip | 1.787 s | 0.619 s | **0.385 s** | 387 | 286 | **105** |
-| `--stream` on a deep tree | 0.328 s | unsupported | **0.201 s** | 9 | unsupported | **7** |
-| `unique_by`, 200k objects | 1.505 s | 0.455 s | **0.246 s** | 204 | 315 | **134** |
-| `@csv`, 200k rows | 1.030 s | 0.854 s | **0.274 s** | 200 | 280 | **102** |
-| Startup, 200 runs of `-n 1` | 0.516 s | 0.462 s | **0.249 s** | | | |
-| **Total** | 62.682 s | 40.639 s | **6.485 s** | | | |
+| Workload | jq | jaq | rjq (cargo) | rjq (Rattle) | jq MB | jaq MB | cargo MB | Rattle MB |
+|---|--:|--:|--:|--:|--:|--:|--:|--:|
+| Pretty print, 35 MB array of 200k objects | 1.267 s | 0.522 s | 0.216 s | **0.173 s** | 206 | 280 | 102 | **100** |
+| Compact print, same file | 1.103 s | 0.466 s | 0.205 s | **0.177 s** | 206 | 280 | 102 | **100** |
+| Array of 1M numbers | 0.551 s | 0.167 s | 0.088 s | **0.085 s** | 125 | 119 | 37 | **36** |
+| 300k lines of JSON, identity | 1.414 s | 1.226 s\* | 0.357 s | **0.337 s** | 9 | 51\* | **7** | **7** |
+| 300k lines, `.name` | 0.764 s | 0.915 s | **0.225 s** | 0.238 s | 9 | 53 | **7** | **7** |
+| 300k lines, `select` + object | 0.851 s | 0.931 s | 0.299 s | **0.293 s** | 9 | 53 | **7** | **7** |
+| `map(. * 2) \| add`, 1M numbers | 1.179 s | 0.539 s | 0.183 s | **0.155 s** | 112 | 155 | 52 | **51** |
+| `sort`, 1M numbers | 2.049 s | 1.690 s | 0.289 s | **0.281 s** | 140 | 127 | **82** | 89 |
+| `group_by`, 200k objects | 1.562 s | 0.670 s | 0.337 s | **0.237 s** | 204 | 324 | 137 | **135** |
+| `-s` slurp + reduce, 300k lines | 1.539 s | 0.711 s | 0.325 s | **0.227 s** | 485 | 599 | 146 | **144** |
+| `map(tostring) \| join`, 100k numbers | 5.043 s | 0.194 s | 0.088 s | **0.067 s** | 92 | 121 | **52** | 55 |
+| String ops (`ascii_upcase`, `ltrimstr`, `tonumber`) | 2.508 s | 1.621 s | 0.348 s | **0.339 s** | 9 | 51 | **7** | **7** |
+| Regex `test`, 300k lines | 1.273 s | 1.590 s | 0.409 s | **0.356 s** | 9 | 52 | **7** | **7** |
+| Regex `gsub`, 300k lines of text | 31.737 s | 23.523 s | 0.632 s | **0.522 s** | 9 | 23 | **7** | **7** |
+| `-R` + `split`, 300k lines of text | 0.309 s | 1.177 s | 0.142 s | **0.099 s** | 9 | 23 | **7** | **7** |
+| `reduce range(3000000)` | 0.677 s | 0.590 s | 0.232 s | **0.169 s** | 9 | 13 | **7** | **7** |
+| `[range(1000000)] \| map(. % 7) \| add` | 0.613 s | 0.447 s | 0.174 s | **0.139 s** | 52 | 61 | 33 | **32** |
+| `[paths]` on a deep tree | 0.478 s | 0.267 s | 0.141 s | **0.066 s** | 134 | 148 | 94 | **89** |
+| `walk` on a deep tree | 1.134 s | 0.829 s | 0.201 s | **0.155 s** | 80 | 74 | **21** | **21** |
+| `map(.price \|= floor)`, 200k objects | 1.497 s | 0.364 s | 0.248 s | **0.175 s** | 264 | 286 | **105** | **105** |
+| `with_entries` on a deep tree | 0.156 s | 0.082 s | 0.045 s | **0.032 s** | 57 | 84 | **24** | **24** |
+| `tojson` / `fromjson` round trip | 1.787 s | 0.618 s | 0.385 s | **0.304 s** | 387 | 286 | 105 | **104** |
+| `--stream` on a deep tree | 0.330 s | unsupported | 0.198 s | **0.159 s** | 9 | unsupported | **7** | **7** |
+| `unique_by`, 200k objects | 1.585 s | 0.464 s | 0.254 s | **0.192 s** | 204 | 314 | 134 | **130** |
+| `@csv`, 200k rows | 1.037 s | 0.850 s | 0.278 s | **0.216 s** | 200 | 280 | 102 | **101** |
+| Startup, 200 runs of `-n 1` | 0.520 s | 0.521 s | 0.245 s | **0.119 s** |  |  |  |  |
+| **Total** | 62.962 s | 40.977 s | 6.544 s | **5.312 s** | | | | |
 
 \* jaq's output differs from jq's here: it prints numbers like `6.244e-05` in a different form. jaq has no `--stream` flag; its total includes that failed 0.002 s run.
 
-rjq is the fastest of the three on every workload, and uses the least memory on every workload. In total it is about 10x faster than jq and 6x faster than jaq. The closest row is `update |=`, where rjq takes 33% less time than jaq; every row is at least that far ahead.
+Both rjq builds beat jq and jaq on every workload, in time and in peak memory. The Rattle build (the Linux x86-64 release) is the fastest on 25 of 26 rows, and in total is about 12x faster than jq and 8x faster than jaq; the cargo build is about 10x and 6x. The closest row against jaq is `update |=`, where the cargo build takes 32% less time and the Rattle build 52% less.
 
-Measured with `tools/bench.py --runs 5 --with jaq=...`: best time of 5 runs, peak RSS, on a 32-core x86-64 Linux machine (Intel Xeon Platinum 8488C), with rjq built by `cargo build --release`. Startup memory isn't measured. The script generates its test data in `$BENCH_DIR` and needs jq on `PATH`.
+Measured with `tools/bench.py <rattle rjq> --runs 3 --with cargo=... --with jaq=...`: best time of 3 runs, peak RSS, on a 32-core x86-64 Linux machine (Intel Xeon Platinum 8488C). "rjq (cargo)" is `cargo build --release`; "rjq (Rattle)" is the v0.2.0 release binary. Startup memory isn't measured. The script generates its test data in `$BENCH_DIR` and needs jq on `PATH`.
 
 ### Other formats
 
