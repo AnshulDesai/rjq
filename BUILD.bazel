@@ -19,6 +19,7 @@ rattle_library(
         "//proved/formats:rjq_formats",
         "//proved/number:rjq_number",
         "//proved/slice:rjq_slice",
+        "//proved/strings:rjq_strings",
         "//proved/text:rjq_text",
         "//proved/uri:rjq_uri",
         "//proved/utf8:rjq_utf8",

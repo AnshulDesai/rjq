@@ -1,0 +1,45 @@
+-- jq's escape of a string on output.
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌+◌, ◌-◌, ◌/◌
+from Rattle.core.specs.Text.Characters use characters_of
+from Rattle.core.specs.Text.Utf8 use encode
+from native.Bool use eqb, leb, ltb
+from std.Bool use Bool, cond, not, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+
+-- A digit of jq's `\u%04x`, which is lowercase.
+abbrev pub hex_digit : ℕ → ℕ
+hex_digit d = cond (ltb d 10) (0x30 + d) (0x57 + d)
+
+-- `\uXXXX` for a code unit below 0x10000.
+abbrev pub u_escape : ℕ → List ℕ
+u_escape n =
+    [ 0x5c, 0x75, hex_digit (n / 0x1000 % 0x10), hex_digit (n / 0x100 % 0x10), hex_digit (n / 0x10 % 0x10),
+      hex_digit (n % 0x10) ]
+
+-- With `-a`, a character above U+FFFF is a UTF-16 surrogate pair.
+abbrev pub u_escape_wide : ℕ → List ℕ
+u_escape_wide c =
+    cond (ltb c 0x1_0000) (u_escape c)
+      (u_escape (0xd800 + (c - 0x1_0000) / 0x400) ++ u_escape (0xdc00 + (c - 0x1_0000) % 0x400))
+
+-- jq's `jvp_dump_string`: short escapes, `\u00XX` for other controls and DEL, and with `-a` `\uXXXX` above ASCII.
+abbrev pub escape_char : Bool → ℕ → List ℕ
+escape_char ascii c =
+    cond (eqb c 0x22) [ 0x5c, 0x22 ] (
+      cond (eqb c 0x5c) [ 0x5c, 0x5c ] (
+        cond (eqb c 0x08) [ 0x5c, 0x62 ] (
+          cond (eqb c 0x09) [ 0x5c, 0x74 ] (
+            cond (eqb c 0x0a) [ 0x5c, 0x6e ] (
+              cond (eqb c 0x0c) [ 0x5c, 0x66 ] (
+                cond (eqb c 0x0d) [ 0x5c, 0x72 ] (
+                  cond (ltb c 0x20 || eqb c 0x7f) (u_escape c) (
+                    cond (ascii && leb 0x80 c) (u_escape_wide c) (encode c)))))))))
+
+abbrev pub escape_chars : Bool → List ℕ → List ℕ
+escape_chars _ [] = []
+escape_chars ascii (c ∷ rest) = escape_char ascii c ++ escape_chars ascii rest
+
+-- What jq prints between a string's quotes, from the string's UTF-8 bytes.
+abbrev pub escape : Bool → List ℕ → List ℕ
+escape ascii text = escape_chars ascii (characters_of text)

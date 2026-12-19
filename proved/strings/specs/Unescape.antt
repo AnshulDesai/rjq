@@ -1,0 +1,59 @@
+-- jq's reading of a JSON string between its quotes, as in `jv_parse.c`'s `found_string`, for text that is UTF-8.
+
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌
+from Rattle.core.specs.Text.Utf8 use encode
+from native.Bool use eqb, leb, ltb
+from std.Bool use Bool, cond, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+
+-- A hex digit in either case, or 16 for any other byte.
+abbrev pub hex_value : ℕ → ℕ
+hex_value b =
+    cond (leb 0x30 b && leb b 0x39) (b - 0x30)
+      (cond (leb 0x61 b && leb b 0x66) (b - 0x57) (cond (leb 0x41 b && leb b 0x46) (b - 0x37) 16))
+
+-- The byte that `\` and `e` stand for, or 0x100 if `\e` isn't an escape.
+abbrev pub short_unescape : ℕ → ℕ
+short_unescape e =
+    cond (eqb e 0x22) 0x22 (cond (eqb e 0x5c) 0x5c (cond (eqb e 0x2f) 0x2f (cond (eqb e 0x62) 0x08 (
+      cond (eqb e 0x66) 0x0c (cond (eqb e 0x6e) 0x0a (cond (eqb e 0x72) 0x0d (cond (eqb e 0x74) 0x09 0x100)))))))
+
+abbrev pub is_high : ℕ → Bool
+is_high u = leb 0xd800 u && leb u 0xdbff
+
+abbrev pub is_low : ℕ → Bool
+is_low u = leb 0xdc00 u && leb u 0xdfff
+
+abbrev pub surrogates : ℕ → ℕ → ℕ
+surrogates high low = 0x1_0000 + (high - 0xd800) * 0x400 + (low - 0xdc00)
+
+abbrev pub after : List ℕ → Option (List ℕ) → Option (List ℕ)
+after _ none = none
+after front (some back) = some (front ++ back)
+
+-- Modes: 0 between escapes, 1 after `\`, 2-5 the digits of `\u`, 6 and 7 the `\u` that must follow a high surrogate,
+-- 8-11 its digits. jq 1.8.1 rejects a high surrogate without a low one, and reads a lone low one as U+FFFD.
+abbrev pub reading : (mode unit high : ℕ) → List ℕ → Option (List ℕ)
+reading mode _ _ [] = cond (eqb mode 0) (some []) none
+reading mode unit high (b ∷ rest) =
+    cond (eqb mode 0)
+      (cond (eqb b 0x5c) (reading 1 0 0 rest) (cond (ltb b 0x20 || eqb b 0x22) none (after [ b ] (reading 0 0 0 rest))))
+      (cond (eqb mode 1)
+        (cond (eqb b 0x75) (reading 2 0 0 rest)
+          (cond (eqb (short_unescape b) 0x100) none (after [ short_unescape b ] (reading 0 0 0 rest))))
+        (cond (eqb mode 6) (cond (eqb b 0x5c) (reading 7 0 high rest) none)
+          (cond (eqb mode 7) (cond (eqb b 0x75) (reading 8 0 high rest) none)
+            (cond (eqb (hex_value b) 16) none
+              (cond (eqb mode 5)
+                (cond (is_high (unit * 16 + hex_value b)) (reading 6 0 (unit * 16 + hex_value b) rest)
+                  (after (encode (cond (is_low (unit * 16 + hex_value b)) 0xfffd (unit * 16 + hex_value b)))
+                    (reading 0 0 0 rest)))
+                (cond (eqb mode 11)
+                  (cond (is_low (unit * 16 + hex_value b))
+                    (after (encode (surrogates high (unit * 16 + hex_value b))) (reading 0 0 0 rest)) none)
+                  (reading (mode + 1) (unit * 16 + hex_value b) high rest)))))))
+
+-- The text a JSON string's body stands for, or `none` if it isn't valid.
+abbrev pub unescape : List ℕ → Option (List ℕ)
+unescape text = reading 0 0 0 text

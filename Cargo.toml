@@ -15,6 +15,7 @@ rjq_codepoint = { path = "proved/codepoint" }
 rjq_formats = { path = "proved/formats" }
 rjq_number = { path = "proved/number" }
 rjq_slice = { path = "proved/slice" }
+rjq_strings = { path = "proved/strings" }
 rjq_text = { path = "proved/text" }
 rjq_uri = { path = "proved/uri" }
 rjq_utf8 = { path = "proved/utf8" }

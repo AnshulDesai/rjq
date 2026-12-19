@@ -1,0 +1,126 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod Escape
+pub mod Unescape
+pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
+use Rattle.rjq_strings.crate.needs as needs
+from Prim.Native.Nat use ◌≤◌
+from Rattle.core.specs.Lemmas.Text.Utf8 use encode_ascii
+from Rattle.core.specs.Text.Str use between
+from Rattle.rjq_strings.crate.proofs.Escape use
+    between_same, byte_is, of_utf8, scanned_cast, scanned_end, scanned_escaped, scanned_plain, scanned_range, scanned_rest,
+    scanned_start
+from Rattle.rjq_strings.crate.proofs.Unescape use round_trip
+from Rattle.rjq_strings.specs.Bytes use Scanned
+from Rattle.rjq_strings.specs.Escape use escape
+from Rattle.rjq_strings.specs.Unescape use unescape
+from native.List use drop, drop_left, drop_of_length-le, get_elem?, get_elem?-eq-get_or, get_or-eq_default, length
+from std.List use append-nil, append_assoc, ◌++◌
+from std.Logic use inl, inr
+from std.Option use some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub byte_at-returns {𝓁} : needs.byte_at-returns-goal {𝓁}
+byte_at-returns known = elim known.if-k-len.branch [
+  | inl way ↦ grind (way.value-is, way.element-bytes.is, known.len.ensures.value,
+      get_elem?-eq-get_or known.args.bytes.now 255 {n = known.args.k} (grind (way.if-k-len.is, known.len.ensures.value)))
+  | inr way ↦ grind (way.value-is, known.len.ensures.value,
+      get_or-eq_default known.args.bytes.now 255 {n = known.args.k} (grind (way.if-k-len.is, known.len.ensures.value)))
+]
+
+pub push_u_escape-returns {𝓁} : needs.push_u_escape-returns-goal {𝓁}
+push_u_escape-returns known = grind (known.push.ensures.value, known.push-2.ensures.value, known.push-3.ensures.value,
+    known.push-4.ensures.value, known.push-5.ensures.value, known.push-6.ensures.value,
+    known.hex_digit.ensures.value, known.hex_digit-2.ensures.value, known.hex_digit-3.ensures.value, known.hex_digit-4.ensures.value,
+    encode_ascii known.hex_digit.ensures.small, encode_ascii known.hex_digit-2.ensures.small,
+    encode_ascii known.hex_digit-3.ensures.small, encode_ascii known.hex_digit-4.ensures.small, append_assoc)
+
+pub push_wide-returns {𝓁} : needs.push_wide-returns-goal {𝓁}
+push_wide-returns known = elim known.if-c-lt65536.branch [
+  | inl way ↦ grind (way.if-c-lt65536.is, way.push_u_escape.ensures.value)
+  | inr way ↦ grind (way.if-c-lt65536.is, way.push_u_escape-else-c-lt65536.ensures.value, way.push_u_escape-else-c-lt65536-2.ensures.value, append_assoc)
+]
+
+pub push_byte-returns {𝓁} : needs.push_byte-returns-goal {𝓁}
+push_byte-returns known =
+    let at = byte_is known.args.bytes.now known.args.i known.element-bytes.value known.element-bytes.is in
+    elim known.if-c-lt128.branch [
+      | inl way ↦ grind (way.push_ascii.ensures.value, way.if-c-lt128.is, at.1)
+      | inr way ↦ elim way.if-c-ge192.branch [
+          | inl w ↦ grind (w.push_wide.ensures.value, w.lead_character.ensures.value, at.1, at.2, known.requires.plain,
+              way.if-c-lt128.is, w.if-c-ge192.is)
+          | inr w ↦ grind (w.end-out, append-nil known.args.out.old, at.1, known.requires.plain, way.if-c-lt128.is, w.if-c-ge192.is)
+        ]
+    ]
+
+pub escape_in-bytes-init {𝓁} : needs.escape_in-bytes-init-goal {𝓁}
+escape_in-bytes-init known =
+    (refl, refl, known.as_bytes-bytes.ensures.same, scanned_start known.args.ascii known.args.s.now known.args.out.old)
+
+pub escape_in-index-requires {𝓁} : needs.escape_in-index-requires-goal {𝓁}
+escape_in-index-requires known =
+    let found : get_elem? known.args.s.now known.bytes.i ≡ some known.element-bytes.value
+          = grind (known.element-bytes.is, known.as_bytes-bytes.ensures.same) in
+    scanned_range known.args.ascii (known.as_bytes-bytes.ensures.is_utf8) known.bytes.invariant.3 known.if-start-i.is
+      found (grind (known.is_plain.ensures.value, known.if-is_plain.is))
+
+pub escape_in-push_byte-requires-clause-plain {𝓁} : needs.escape_in-push_byte-requires-clause-plain-goal {𝓁}
+escape_in-push_byte-requires-clause-plain known =
+    let at = byte_is known.as_bytes-bytes.result.now known.bytes.i known.element-bytes.value known.element-bytes.is in
+    grind (at.1, known.is_plain.ensures.value, known.if-is_plain.is)
+
+pub escape_in-bytes-preserved {𝓁} : needs.escape_in-bytes-preserved-goal {𝓁}
+escape_in-bytes-preserved known =
+    let inv = known.bytes.invariant in
+    let same = known.as_bytes-bytes.ensures.same in
+    let found : get_elem? known.args.s.now known.bytes.i ≡ some known.element-bytes.value
+          = grind (known.element-bytes.is, same) in
+    let at = byte_is known.args.s.now known.bytes.i known.element-bytes.value found in
+    let scanned : Scanned known.args.ascii known.args.s.now known.args.out.old known.if-is_plain.out known.if-is_plain.start
+          known.if-is_plain.i = elim known.if-is_plain.branch [
+      | inl way ↦
+          scanned_cast (scanned_plain inv.3 found (grind (known.is_plain.ensures.value, way.if-is_plain.is)))
+            (sym way.out-is) (sym way.start-is) (grind (way.i.is, way.i-is))
+      | inr way ↦
+          let mid : way.if-start-i.out ≡ known.bytes.out ++ between known.args.s.now known.bytes.start known.bytes.i
+                = elim way.if-start-i.branch [
+                    | inl w ↦ grind (w.out-is, w.push_str.ensures.value, w.index.ensures.value)
+                    | inr w ↦ grind (w.out-is, inv.3.0, w.if-start-i.is, between_same known.args.s.now known.bytes.i,
+                        append-nil known.bytes.out)
+                  ] in
+          scanned_cast (scanned_escaped known.as_bytes-bytes.ensures.is_utf8 inv.3 found
+              (grind (known.is_plain.ensures.value, way.if-is_plain.is)))
+            (grind (mid, way.out-is, way.push_byte.ensures.value, at.1, same))
+            (grind (way.i.is, way.start-is)) (grind (way.i.is, way.i-is))
+    ] in
+    (refl, refl, same, scanned)
+
+pub escape_in-index-then-start-len-requires {𝓁} : needs.escape_in-index-then-start-len-requires-goal {𝓁}
+escape_in-index-then-start-len-requires known =
+    let inv = known.bytes.invariant in
+    scanned_rest known.args.ascii inv.3 (grind (known.bytes-test.is, known.len.ensures.value, known.as_bytes-bytes.ensures.same))
+      (grind (known.if-start-len.is, known.len-2.ensures.value, known.as_bytes-bytes.ensures.same))
+
+pub escape_in-returns {𝓁} : needs.escape_in-returns-goal {𝓁}
+escape_in-returns known =
+    let inv = known.bytes.invariant in
+    let same = known.as_bytes-bytes.ensures.same in
+    let done : length known.args.s.now ≤ known.bytes.i = grind (known.bytes-test.is, known.len.ensures.value, same) in
+    let whole = scanned_end inv.3 done in
+    let tail : known.args.out.new ≡ known.bytes.out ++ drop known.bytes.start known.args.s.now = elim known.if-start-len.branch [
+      | inl way ↦ grind (way.push_str-then-start-len.ensures.value, way.index-then-start-len.ensures.value)
+      | inr way ↦
+          let gone = drop_of_length-le known.args.s.now {i = known.bytes.start}
+                (grind (way.if-start-len.is, known.len-2.ensures.value, same)) in
+          grind (way.end-out, gone, append-nil known.bytes.out)
+    ] in
+    tail ∙ whole ∙ ap (λ t. known.args.out.old ++ t) (of_utf8 known.args.ascii known.args.s.now known.as_bytes-bytes.ensures.is_utf8)
+
+pub escape_in-returns-clause-read_back {𝓁} : needs.escape_in-returns-clause-read_back-goal {𝓁}
+escape_in-returns-clause-read_back known =
+    let written = escape_in-returns known in
+    let s = known.args.s.now in
+    ap (λ out. unescape (drop (length known.args.out.old) out)) written
+    ∙ ap unescape (drop_left known.args.out.old (escape known.args.ascii s))
+    ∙ round_trip known.args.ascii s known.as_bytes-bytes.ensures.is_utf8

@@ -1,0 +1,16 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ◌-◌
+from Rattle.rjq_strings.crate.given use escape_in-given
+from Rattle.rjq_strings.specs.Bytes use Scanned
+from native.List use length
+from std.Path use ◌≡◌
+
+abbrev pub escape_in {𝓁} : escape_in-given {𝓁, _}
+escape_in = record {
+  bytes = λ now.
+      (now.s ≡ now.args.s) × (now.ascii ≡ now.args.ascii) × (now.bytes.now ≡ now.s.now)
+      × Scanned now.ascii now.s.now now.args.out.old now.out.old now.start now.i;
+  bytes-measure = λ now. length now.bytes - now.i;
+}

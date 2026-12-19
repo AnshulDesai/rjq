@@ -1011,46 +1011,8 @@ fn dump_bytes(b: &[u8], ascii: bool, out: &mut String) {
 
 pub fn dump_string(s: &str, ascii: bool, out: &mut String) {
     out.push('"');
-    let bytes = s.as_bytes();
-    let mut start = 0;
-    let mut i = 0;
-    while i < bytes.len() {
-        let b = bytes[i];
-        let plain = (0x20..0x7f).contains(&b) && b != b'"' && b != b'\\' || (b >= 0x80 && !ascii);
-        if plain {
-            i += 1;
-            continue;
-        }
-        out.push_str(&s[start..i]);
-        let c = match s[i..].chars().next() {
-            Some(c) => c,
-            None => break,
-        };
-        let u = c as u32;
-        match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\u{8}' => out.push_str("\\b"),
-            '\t' => out.push_str("\\t"),
-            '\r' => out.push_str("\\r"),
-            '\n' => out.push_str("\\n"),
-            '\u{c}' => out.push_str("\\f"),
-            _ => push_u_escape(u, out),
-        }
-        i += c.len_utf8();
-        start = i;
-    }
-    out.push_str(&s[start..]);
+    rjq_strings::escape(s, ascii, out);
     out.push('"');
-}
-
-fn push_u_escape(u: u32, out: &mut String) {
-    if u <= 0xffff {
-        out.push_str(&format!("\\u{:04x}", u));
-    } else {
-        let c = u - 0x10000;
-        out.push_str(&format!("\\u{:04x}\\u{:04x}", 0xD800 | ((c & 0xffc00) >> 10), 0xDC00 | (c & 0x3ff)));
-    }
 }
 
 pub fn dump_number(v: &Value, out: &mut String) {

@@ -1,0 +1,35 @@
+-- The escape, a byte at a time, as the kernel computes it; for UTF-8 it is `escape`.
+
+from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌
+from Rattle.core.specs.Text.Str use IsBoundary, between
+from Rattle.core.specs.Text.Utf8 use byte_at
+from native.List use drop, length
+from std.Path use ◌≡◌
+from Rattle.core.specs.Text.Characters use first_character
+from Rattle.rjq_strings.specs.Escape use escape_char, u_escape_wide
+from native.Bool use eqb, leb, ltb
+from std.Bool use Bool, false, true, cond, not, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+
+-- A byte that the escape copies as it is.
+abbrev pub plain : Bool → ℕ → Bool
+plain ascii b =
+    (leb 0x20 b && ltb b 0x7f && not (eqb b 0x22) && not (eqb b 0x5c)) || (leb 0x80 b && not ascii)
+
+-- With `-a` a lead byte stands for its character, and the bytes after it for nothing.
+abbrev pub escape_byte : Bool → ℕ → List ℕ → List ℕ
+escape_byte ascii b rest =
+    cond (ltb b 0x80) (escape_char ascii b)
+      (cond ascii (cond (leb 0xc0 b) (u_escape_wide (first_character (b ∷ rest))) []) [ b ])
+
+abbrev pub escape_bytes : Bool → List ℕ → List ℕ
+escape_bytes _ [] = []
+escape_bytes ascii (b ∷ rest) = escape_byte ascii b rest ++ escape_bytes ascii rest
+
+-- The loop has copied the plain bytes before `i`, from `start` on, and escaped the rest before `start`.
+abbrev pub Scanned : (ascii : Bool) (text before out : List ℕ) (start i : ℕ) → Type 0
+Scanned ascii text before out start i =
+    (start ≤ i) × (i ≤ length text)
+    × ((k : ℕ) → start ≤ k → k < i → plain ascii (byte_at text k) ≡ true)
+    × (ascii ≡ false → IsBoundary text start)
+    × ((out ++ between text start i) ++ escape_bytes ascii (drop i text) ≡ before ++ escape_bytes ascii text)

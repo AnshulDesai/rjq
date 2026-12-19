@@ -1,0 +1,94 @@
+-- Reading the escape back gives the text.
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Text.Characters use has_its_characters
+from Rattle.core.specs.Lemmas.Text.Utf8 use encode_ascii
+from Rattle.core.specs.Text.Characters use characters_of
+from Rattle.core.specs.Text.Utf8 use AreScalars, IsScalar, IsUtf8, encode, encode_all
+from Rattle.rjq_strings.crate.proofs.Escape use continuations, parts, wide_char
+from Rattle.rjq_strings.specs.Escape use escape, escape_char, escape_chars, hex_digit, u_escape, u_escape_wide
+from Rattle.rjq_strings.specs.Unescape use after, hex_value, is_high, is_low, reading, surrogates, unescape
+from native.Bool use eqb, leb
+from std.Bool use Bool, false, true, cond, ◌&&◌
+from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+hex_back : (d : ℕ) → d < 16 → hex_value (hex_digit d) ≡ d
+hex_back d small = grind
+
+after_nil : (r : Option (List ℕ)) → after [] r ≡ r
+after_nil none = refl
+after_nil (some back) = refl
+
+after_after : (front middle : List ℕ) (r : Option (List ℕ)) → after front (after middle r) ≡ after (front ++ middle) r
+after_after front middle none = refl
+after_after front middle (some back) = ap some (sym (append_assoc front middle back))
+
+u_first : (n : ℕ) (tail : List ℕ) → n < 0x1_0000
+    → reading 0 0 0 (u_escape n ++ tail)
+      ≡ cond (is_high n) (reading 6 0 n tail) (after (encode (cond (is_low n) 0xfffd n)) (reading 0 0 0 tail))
+u_first n tail small =
+    grind (hex_back (n / 0x1000 % 0x10) omega, hex_back (n / 0x100 % 0x10) omega, hex_back (n / 0x10 % 0x10) omega,
+      hex_back (n % 0x10) omega)
+
+u_second : (high n : ℕ) (tail : List ℕ) → n < 0x1_0000
+    → reading 6 0 high (u_escape n ++ tail)
+      ≡ cond (is_low n) (after (encode (surrogates high n)) (reading 0 0 0 tail)) none
+u_second high n tail small =
+    grind (hex_back (n / 0x1000 % 0x10) omega, hex_back (n / 0x100 % 0x10) omega, hex_back (n / 0x10 % 0x10) omega,
+      hex_back (n % 0x10) omega)
+
+abbrev high_bytes : List ℕ → Bool
+high_bytes [] = true
+high_bytes (b ∷ rest) = leb 0x80 b && high_bytes rest
+
+copy_bytes : (bytes tail : List ℕ) → high_bytes bytes ≡ true
+    → reading 0 0 0 (bytes ++ tail) ≡ after bytes (reading 0 0 0 tail)
+copy_bytes [] tail _ = sym (after_nil (reading 0 0 0 tail))
+copy_bytes (b ∷ bytes) tail h =
+    grind (h, copy_bytes bytes tail (grind only h), after_after [ b ] bytes (reading 0 0 0 tail))
+
+continuations_high : (bytes : List ℕ) → continuations bytes ≡ true → high_bytes bytes ≡ true
+continuations_high [] _ = refl
+continuations_high (b ∷ bytes) h = grind (h, continuations_high bytes (grind only h))
+
+one_ascii : (ascii : Bool) (c : ℕ) (tail : List ℕ) → c < 0x80
+    → reading 0 0 0 (escape_char ascii c ++ tail) ≡ after (encode c) (reading 0 0 0 tail)
+one_ascii ascii c tail small = grind (encode_ascii small, u_first c tail (omega only small))
+
+one_wide : (ascii : Bool) (c : ℕ) (tail : List ℕ) → 0x80 ≤ c → IsScalar c
+    → reading 0 0 0 (escape_char ascii c ++ tail) ≡ after (encode c) (reading 0 0 0 tail)
+one_wide false c tail wide h =
+    let (lead, conts, split, lead_ok, conts_ok) = parts c wide h in
+    let copied = copy_bytes (lead ∷ conts) tail (grind (lead_ok, continuations_high conts conts_ok)) in
+    grind (wide_char false c wide, split, copied)
+one_wide true c tail wide h =
+    let ways : (c < 0x1_0000) ⊎ (0x1_0000 ≤ c) = omega in
+    elim ways [
+      | inl narrow ↦ grind (wide_char true c wide, u_first c tail narrow, h)
+      | inr wider ↦
+          let high = 0xd800 + (c - 0x1_0000) / 0x400 in
+          let low = 0xdc00 + (c - 0x1_0000) % 0x400 in
+          let first = u_first high (u_escape low ++ tail) (grind (h)) in
+          let second = u_second high low tail omega in
+          let same : surrogates high low ≡ c = grind (h, wider) in
+          grind (wide_char true c wide, wider, append_assoc (u_escape high) (u_escape low) tail, first, second, same, h)
+    ]
+
+one : (ascii : Bool) (c : ℕ) (tail : List ℕ) → IsScalar c
+    → reading 0 0 0 (escape_char ascii c ++ tail) ≡ after (encode c) (reading 0 0 0 tail)
+one ascii c tail h =
+    let ways : (c < 0x80) ⊎ (0x80 ≤ c) = omega in
+    elim ways [ | inl small ↦ one_ascii ascii c tail small | inr wide ↦ one_wide ascii c tail wide h ]
+
+all : (ascii : Bool) (characters : List ℕ) → AreScalars characters
+    → reading 0 0 0 (escape_chars ascii characters) ≡ some (encode_all characters)
+all _ [] _ = refl
+all ascii (c ∷ rest) h = one ascii c (escape_chars ascii rest) h.0 ∙ ap (after (encode c)) (all ascii rest h.1)
+
+pub round_trip : (ascii : Bool) (text : List ℕ) → IsUtf8 text → unescape (escape ascii text) ≡ some text
+round_trip ascii text h =
+    let found = has_its_characters text h in
+    all ascii (characters_of text) found.0 ∙ ap some (sym found.1)

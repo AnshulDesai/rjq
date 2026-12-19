@@ -1,0 +1,9 @@
+-- The vocabulary of rjq's proved string contracts: jq's escapes on output, and its unescapes on input.
+pub mod Escape
+pub mod Bytes
+pub mod Unescape
+pub from Escape use *
+pub from Rattle.core.specs.Text.Characters use first_character, tail_bits
+pub from Rattle.core.specs.Text.Utf8 use byte_at
+pub from Bytes use *
+pub from Unescape use *

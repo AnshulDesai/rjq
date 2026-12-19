@@ -1,0 +1,187 @@
+-- The escape a byte at a time is the escape a character at a time.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Text.Characters use has_its_characters
+from Rattle.core.specs.Lemmas.Text.Utf8 use encode_ascii
+from Rattle.core.specs.Text.Characters use characters_of, first_character
+from Rattle.core.specs.Text.Utf8 use AreScalars, IsScalar, IsUtf8, byte_at, encode, encode_all, last_bits
+from std.Option use some
+from Rattle.rjq_strings.specs.Bytes use Scanned, escape_byte, escape_bytes, plain
+from Rattle.core.specs.Text.Str use IsBoundary, IsRange, between
+from Rattle.core.specs.Lemmas.Text.Str use after_ascii, before_ascii, test_in
+from Rattle.rjq_strings.specs.Escape use escape, escape_char, escape_chars, u_escape_wide
+from native.Bool use eqb, leb, ltb
+from native.List use
+    drop, drop-append_of_le, drop-eq-get_or-cons, drop_of_length-le, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none,
+    get_or, length, length-take_of_le, take, take-suc, take_of_length-le
+from std.Bool use Bool, false, true, cond, ◌&&◌
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+first_is_read : (c : ℕ) (rest : List ℕ) → IsScalar c → first_character (encode c ++ rest) ≡ c
+first_is_read c rest is_scalar = grind
+
+pub plain_byte : (ascii : Bool) (b : ℕ) (rest : List ℕ) → plain ascii b ≡ true → escape_byte ascii b rest ≡ [ b ]
+plain_byte ascii b rest h = grind
+
+abbrev pub continuations : List ℕ → Bool
+continuations [] = true
+continuations (b ∷ rest) = leb 0x80 b && ltb b 0xc0 && continuations rest
+
+after_lead : (ascii : Bool) (conts rest : List ℕ)
+    → continuations conts ≡ true
+    → escape_bytes ascii (conts ++ rest) ≡ cond ascii [] conts ++ escape_bytes ascii rest
+after_lead true [] rest _ = refl
+after_lead false [] rest _ = refl
+after_lead true (b ∷ conts) rest h = grind (h, after_lead true conts rest (grind only h))
+after_lead false (b ∷ conts) rest h = grind (h, after_lead false conts rest (grind only h))
+
+pub wide_char : (ascii : Bool) (c : ℕ) → 0x80 ≤ c → escape_char ascii c ≡ cond ascii (u_escape_wide c) (encode c)
+wide_char ascii c wide = grind
+
+pub parts : (c : ℕ) → 0x80 ≤ c → IsScalar c
+    → (lead : ℕ) × (conts : List ℕ) × (encode c ≡ lead ∷ conts) × (0xc0 ≤ lead) × (continuations conts ≡ true)
+parts c wide h =
+    let ways : (c < 0x800) ⊎ ((0x800 ≤ c × c < 0x1_0000) ⊎ (0x1_0000 ≤ c)) = omega in
+    elim ways [
+      | inl two ↦ (0xc0 + c / 0x40, [ last_bits c ], grind (wide, two), grind (wide, two), grind)
+      | inr (inl three) ↦
+          (0xe0 + c / 0x1000, [ last_bits (c / 0x40), last_bits c ], grind (wide, three), omega, grind)
+      | inr (inr four) ↦
+          (0xf0 + c / 0x4_0000, [ last_bits (c / 0x1000), last_bits (c / 0x40), last_bits c ], grind (wide, four), omega,
+            grind)
+    ]
+
+one_character : (ascii : Bool) (c : ℕ) (rest : List ℕ)
+    → IsScalar c
+    → escape_bytes ascii (encode c ++ rest) ≡ escape_char ascii c ++ escape_bytes ascii rest
+one_character ascii c rest h =
+    let ways : (c < 0x80) ⊎ (0x80 ≤ c) = omega in
+    elim ways [
+      | inl small ↦ ap (λ it. escape_bytes ascii (it ++ rest)) (encode_ascii small) ∙ grind (small)
+      | inr wide ↦
+          let (lead, conts, split, lead_ok, conts_ok) = parts c wide h in
+          let read = first_is_read c rest h in
+          ap (λ it. escape_bytes ascii (it ++ rest)) split
+          ∙ grind (split, lead_ok, after_lead ascii conts rest conts_ok, read, wide_char ascii c wide)
+    ]
+
+of_characters : (ascii : Bool) (characters : List ℕ)
+    → AreScalars characters
+    → escape_bytes ascii (encode_all characters) ≡ escape_chars ascii characters
+of_characters _ [] _ = refl
+of_characters ascii (c ∷ rest) h =
+    one_character ascii c (encode_all rest) h.0 ∙ ap (λ it. escape_char ascii c ++ it) (of_characters ascii rest h.1)
+
+pub of_utf8 : (ascii : Bool) (text : List ℕ) → IsUtf8 text → escape_bytes ascii text ≡ escape ascii text
+of_utf8 ascii text h =
+    let found = has_its_characters text h in
+    ap (escape_bytes ascii) found.1 ∙ of_characters ascii (characters_of text) found.0
+
+pub byte_is : (bytes : List ℕ) (i v : ℕ)
+    → get_elem? bytes i ≡ some v
+    → (i < length bytes) × (byte_at bytes i ≡ v) × (drop i bytes ≡ v ∷ drop (i + 1) bytes)
+byte_is bytes i v found =
+    let inside : i < length bytes = grind (found, get_elem?-eq-none bytes {n = i}) in
+    let same : get_or bytes i 255 ≡ v = grind (found, get_elem?-eq-get_or bytes 255 {n = i} inside) in
+    (inside, same, grind (same, drop-eq-get_or-cons bytes i 255 inside))
+
+between_step : (text : List ℕ) (start i b : ℕ) → start ≤ i → get_elem? text i ≡ some b
+    → between text start (i + 1) ≡ between text start i ++ [ b ]
+between_step text start i b le found =
+    let at = byte_is text i b found in
+    let taken = take-suc text i 255 at.0 in
+    let kept = drop-append_of_le start (take i text) [ get_or text i 255 ] (grind (le, length-take_of_le i text (omega only at.0))) in
+    grind (taken, kept, at.1)
+
+pub scanned_start : (ascii : Bool) (text before : List ℕ) → Scanned ascii text before before 0 0
+scanned_start ascii text before =
+    (omega, omega, λ k low high. absurd (omega only (low, high)), λ _. (omega, λ byte later. absurd (omega only later)),
+      grind (append-nil before))
+
+pub scanned_plain : {ascii : Bool} {text before out : List ℕ} {start i b : ℕ}
+    → Scanned ascii text before out start i
+    → get_elem? text i ≡ some b
+    → plain ascii b ≡ true
+    → Scanned ascii text before out start (i + 1)
+scanned_plain {ascii} {text} {before} {out} {start} {i} {b} h found is_plain =
+    let at = byte_is text i b found in
+    let step = between_step text start i b h.0 found in
+    (omega only h.0, omega only at.0,
+      λ k low high.
+        let ways : (k < i) ⊎ (k ≡ i) = omega only high in
+        elim ways [ | inl lt ↦ h.2 k low lt | inr same ↦ grind (same, at.1, is_plain) ],
+      h.3,
+      grind (h.4, step, at.2, plain_byte ascii b (drop (i + 1) text) is_plain, append_assoc))
+
+pub scanned_escaped : {ascii : Bool} {text before out : List ℕ} {start i b : ℕ}
+    → IsUtf8 text
+    → Scanned ascii text before out start i
+    → get_elem? text i ≡ some b
+    → plain ascii b ≡ false
+    → Scanned ascii text before ((out ++ between text start i) ++ escape_byte ascii b (drop (i + 1) text)) (i + 1) (i + 1)
+scanned_escaped {ascii} {text} {before} {out} {start} {i} {b} utf8 h found not_plain =
+    let at = byte_is text i b found in
+    (omega, omega only at.0, λ k low high. absurd (omega only (low, high)),
+      λ no.
+        let next : suc i ≡ i + 1 = omega in
+        subst (IsBoundary text) next (after_ascii text i b (test_in utf8) found (grind (no, not_plain))),
+      let empty : between text (i + 1) (i + 1) ≡ []
+            = drop_of_length-le (take (i + 1) text) {i = i + 1} (grind (length-take_of_le (i + 1) text (omega only at.0))) in
+      let unfolded : escape_bytes ascii (drop i text) ≡ escape_byte ascii b (drop (i + 1) text) ++ escape_bytes ascii (drop (i + 1) text)
+            = ap (escape_bytes ascii) at.2 in
+      grind (h.4, empty, unfolded, append-nil (((out ++ between text start i) ++ escape_byte ascii b (drop (i + 1) text))),
+        append_assoc (out ++ between text start i) (escape_byte ascii b (drop (i + 1) text)) (escape_bytes ascii (drop (i + 1) text))))
+
+pub scanned_range : (ascii : Bool) {text before out : List ℕ} {start i b : ℕ}
+    → IsUtf8 text
+    → Scanned ascii text before out start i
+    → start < i
+    → get_elem? text i ≡ some b
+    → plain ascii b ≡ false
+    → IsRange text start i
+scanned_range false {text} {before} {out} {start} {i} {b} utf8 h lt found not_plain =
+    (h.0, h.3 refl, before_ascii text i b found (grind only not_plain))
+scanned_range true {text} {before} {out} {start} {i} {b} utf8 h lt found not_plain =
+    let at = byte_is text i b found in
+    let first = h.2 start (omega) lt in
+    let first_at = get_elem?-eq-get_or text 255 {n = start} (omega only (lt, at.0)) in
+    let last = h.2 (i - 1) (omega only lt) (omega only lt) in
+    let last_at = get_elem?-eq-get_or text 255 {n = i - 1} (omega only (lt, at.0)) in
+    let after = after_ascii text (i - 1) (get_or text (i - 1) 255) (test_in utf8) last_at (grind only last) in
+    (h.0, before_ascii text start (get_or text start 255) first_at (grind only first),
+      grind (after, lt))
+
+pub scanned_rest : (ascii : Bool) {text before out : List ℕ} {start i : ℕ}
+    → Scanned ascii text before out start i
+    → length text ≤ i
+    → start < length text
+    → IsBoundary text start
+scanned_rest false h done inside = h.3 refl
+scanned_rest true {text} {before} {out} {start} {i} h done inside =
+    let first = h.2 start (omega) (omega only (done, inside)) in
+    let first_at = get_elem?-eq-get_or text 255 {n = start} inside in
+    before_ascii text start (get_or text start 255) first_at (grind only first)
+
+pub scanned_end : {ascii : Bool} {text before out : List ℕ} {start i : ℕ}
+    → Scanned ascii text before out start i
+    → length text ≤ i
+    → out ++ drop start text ≡ before ++ escape_bytes ascii text
+scanned_end {ascii} {text} {before} {out} {start} {i} h done =
+    grind (h.4, take_of_length-le text {i = i} done, drop_of_length-le text {i = i} done, append-nil)
+
+pub scanned_cast : {ascii : Bool} {text before out out' : List ℕ} {start start' i i' : ℕ}
+    → Scanned ascii text before out start i → out ≡ out' → start ≡ start' → i ≡ i'
+    → Scanned ascii text before out' start' i'
+scanned_cast {ascii} {text} {before} {out} {out'} {start} {start'} {i} {i'} h o st e =
+    subst (λ x. Scanned ascii text before x start' i') o (
+      subst (λ x. Scanned ascii text before out x i') st (subst (λ x. Scanned ascii text before out start x) e h))
+
+pub between_same : (text : List ℕ) (i : ℕ) → between text i i ≡ []
+between_same text i =
+    let ways : (i ≤ length text) ⊎ (length text < i) = omega in
+    elim ways [
+      | inl inside ↦ drop_of_length-le (take i text) {i = i} (grind (length-take_of_le i text inside))
+      | inr outside ↦ grind (take_of_length-le text {i = i} (omega only outside), drop_of_length-le text {i = i} (omega only outside))
+    ]
