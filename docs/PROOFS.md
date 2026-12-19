@@ -22,6 +22,7 @@ Some kernels go further. Each is a crate under `proved/` in plain Rattle, with `
 | Slices and indices | `.[a:b]`, `.[i]` and `setpath` follow jq's rules; slice ends always fall inside the value; a `setpath` index stops at 2^29−1, jq's fix for CVE-2024-23337 | [`proved/slice`](../proved/slice/specs/Lib.antt) |
 | Invalid UTF-8 input | `result ≡ specs.lossy bytes`: one U+FFFD per bad sequence, as jq does (not Rust's rule); valid UTF-8 comes back unchanged | [`proved/utf8`](../proved/utf8/specs/Lib.antt) |
 | `@uri` / `@urid` | `encode` and `decode` match the spec; `uri_decode (uri_encode s) ≡ some s` for any UTF-8 text | [`proved/uri`](../proved/uri/specs/Lib.antt), [round trip](../proved/uri/lemmas/RoundTrip.antt) |
+| `ascii_downcase` `ascii_upcase` `startswith` `endswith` `ltrimstr` `rtrimstr` | Match jq's spec, including `rtrimstr("")` giving `""`; proved laws: case changes are idempotent and leave non-ASCII bytes alone; `prefix + ltrimstr(prefix) == text` when it starts with `prefix` | [`proved/text`](../proved/text/specs/Lib.antt), [laws](../proved/text/lemmas/Laws.antt) |
 | `@html` `@sh` `@csv` `@tsv` | Output matches jq byte for byte; `@html` output has no raw `< > "`; a POSIX shell reads `@sh` output as exactly one word; `@tsv` output has no raw tab or line break | [`proved/formats`](../proved/formats/specs/Lib.antt) |
 
 To check a contract, you only read its clause in `src/lib.rt` and the spec it names. You don't need to read the proof; AnTT checks it. `bazel build //proved/NAME:rjq_NAME` rechecks one crate in seconds.

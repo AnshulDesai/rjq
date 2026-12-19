@@ -17,6 +17,7 @@ rattle_library(
         "//proved/codepoint:rjq_codepoint",
         "//proved/formats:rjq_formats",
         "//proved/slice:rjq_slice",
+        "//proved/text:rjq_text",
         "//proved/uri:rjq_uri",
         "//proved/utf8:rjq_utf8",
         "@rattle//library/std",

@@ -9,6 +9,7 @@ dependencies = [
  "rjq_codepoint",
  "rjq_formats",
  "rjq_slice",
+ "rjq_text",
  "rjq_uri",
  "rjq_utf8",
 ]
@@ -23,6 +24,10 @@ version = "0.2.0"
 
 [[package]]
 name = "rjq_slice"
+version = "0.2.0"
+
+[[package]]
+name = "rjq_text"
 version = "0.2.0"
 
 [[package]]

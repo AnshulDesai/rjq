@@ -1,0 +1,12 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.rjq_text.crate.given use has_ascii_lower-given, has_ascii_upper-given
+from Rattle.rjq_text.specs use has_lower, has_upper
+from std.Path use ◌≡◌
+
+abbrev pub has_ascii_upper {𝓁} : has_ascii_upper-given {𝓁, _}
+has_ascii_upper = record { loop-b = λ now. has_upper now.b-iterator ≡ has_upper now.args.bytes.now; }
+
+abbrev pub has_ascii_lower {𝓁} : has_ascii_lower-given {𝓁, _}
+has_ascii_lower = record { loop-b = λ now. has_lower now.b-iterator ≡ has_lower now.args.bytes.now; }

@@ -1,0 +1,24 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
+from Rattle.core.specs.Lemmas.Text.Pattern use text_eq-eq
+from Rattle.rjq_text.crate.needs use endswith-returns-goal, ltrimstr-returns-goal, rtrimstr-returns-goal, startswith-returns-goal
+from native.List use drop, length, take
+from Prim.Native.Nat use ◌-◌
+
+pub startswith-returns {𝓁} : startswith-returns-goal {𝓁}
+startswith-returns known =
+    grind (text_eq-eq (take (length known.args.prefix.now) known.args.text.now) known.args.prefix.now)
+
+pub endswith-returns {𝓁} : endswith-returns-goal {𝓁}
+endswith-returns known =
+    grind (text_eq-eq (drop (length known.args.text.now - length known.args.suffix.now) known.args.text.now) known.args.suffix.now)
+
+pub ltrimstr-returns {𝓁} : ltrimstr-returns-goal {𝓁}
+ltrimstr-returns known =
+    grind (text_eq-eq (take (length known.args.prefix.now) known.args.text.now) known.args.prefix.now)
+
+pub rtrimstr-returns {𝓁} : rtrimstr-returns-goal {𝓁}
+rtrimstr-returns known =
+    grind (text_eq-eq (drop (length known.args.text.now - length known.args.suffix.now) known.args.text.now) known.args.suffix.now)

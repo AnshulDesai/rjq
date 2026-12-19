@@ -1,0 +1,53 @@
+-- The vocabulary of rjq's proved string builtins. A string is its UTF-8 bytes.
+
+pub mod Lemmas
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌
+from Rattle.core.specs.Traits.Cmp use text_eq
+from native.Bool use eqb, leb
+from native.List use drop, length, take
+from std.Bool use Bool, cond, false, ◌&&◌, ◌||◌
+from std.List use List, [], map, ◌∷◌
+
+-- jq's ascii_downcase and ascii_upcase change only the bytes A-Z and a-z.
+abbrev pub is_upper : ℕ → Bool
+is_upper b = leb 0x41 b && leb b 0x5a
+
+abbrev pub is_lower : ℕ → Bool
+is_lower b = leb 0x61 b && leb b 0x7a
+
+abbrev pub lower : ℕ → ℕ
+lower b = cond (is_upper b) (b + 0x20) b
+
+abbrev pub upper : ℕ → ℕ
+upper b = cond (is_lower b) (b - 0x20) b
+
+abbrev pub ascii_downcase : List ℕ → List ℕ
+ascii_downcase = map lower
+
+abbrev pub ascii_upcase : List ℕ → List ℕ
+ascii_upcase = map upper
+
+abbrev pub has_upper : List ℕ → Bool
+has_upper [] = false
+has_upper (b ∷ rest) = is_upper b || has_upper rest
+
+abbrev pub has_lower : List ℕ → Bool
+has_lower [] = false
+has_lower (b ∷ rest) = is_lower b || has_lower rest
+
+-- jq's startswith and endswith compare bytes; `text_eq` is byte-list equality.
+abbrev pub starts_with : List ℕ → List ℕ → Bool
+starts_with text prefix = text_eq (take (length prefix) text) prefix
+
+abbrev pub ends_with : List ℕ → List ℕ → Bool
+ends_with text suffix = text_eq (drop (length text - length suffix) text) suffix
+
+-- jq's ltrimstr drops the prefix if the text starts with it.
+abbrev pub ltrimstr : List ℕ → List ℕ → List ℕ
+ltrimstr text prefix = cond (starts_with text prefix) (drop (length prefix) text) text
+
+-- jq's rtrimstr; rtrimstr("") gives "", because jq 1.8.1 slices with `.[:-0]`.
+abbrev pub rtrimstr : List ℕ → List ℕ → List ℕ
+rtrimstr text suffix =
+    cond (eqb (length suffix) 0) [] (cond (ends_with text suffix) (take (length text - length suffix) text) text)

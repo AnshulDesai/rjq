@@ -1,0 +1,62 @@
+-- Laws of jq's string builtins, as rjq's kernels compute them.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌-◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Text.Pattern use text_eq-eq
+from Rattle.rjq_text.specs use ascii_downcase, ascii_upcase, ends_with, has_lower, has_upper, lower, ltrimstr, rtrimstr, starts_with, upper
+from native.List use drop, drop-length, get_or, length, take, take-append-drop
+from std.Bool use false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use refl, ◌≡◌
+
+pub lower-twice : (b : ℕ) → lower (lower b) ≡ lower b
+lower-twice b = grind
+
+pub downcase-idempotent : (text : List ℕ) → ascii_downcase (ascii_downcase text) ≡ ascii_downcase text
+downcase-idempotent [] = refl
+downcase-idempotent (b ∷ rest) = grind only (lower-twice b, downcase-idempotent rest)
+
+-- A byte of 0x80 or more is part of a multibyte character.
+pub downcase-keeps-non-ascii : (text : List ℕ) (i : ℕ) → 0x80 ≤ get_or text i 0 → get_or (ascii_downcase text) i 0 ≡ get_or text i 0
+downcase-keeps-non-ascii [] i _ = refl
+downcase-keeps-non-ascii (b ∷ rest) zero high = grind
+downcase-keeps-non-ascii (b ∷ rest) (suc i) high = downcase-keeps-non-ascii rest i high
+
+pub downcase-no-upper : (text : List ℕ) → has_upper text ≡ false → ascii_downcase text ≡ text
+downcase-no-upper [] _ = refl
+downcase-no-upper (b ∷ rest) none = grind (downcase-no-upper rest)
+
+pub upper-twice : (b : ℕ) → upper (upper b) ≡ upper b
+upper-twice b = grind
+
+pub upcase-idempotent : (text : List ℕ) → ascii_upcase (ascii_upcase text) ≡ ascii_upcase text
+upcase-idempotent [] = refl
+upcase-idempotent (b ∷ rest) = grind only (upper-twice b, upcase-idempotent rest)
+
+pub upcase-keeps-non-ascii : (text : List ℕ) (i : ℕ) → 0x80 ≤ get_or text i 0 → get_or (ascii_upcase text) i 0 ≡ get_or text i 0
+upcase-keeps-non-ascii [] i _ = refl
+upcase-keeps-non-ascii (b ∷ rest) zero high = grind
+upcase-keeps-non-ascii (b ∷ rest) (suc i) high = upcase-keeps-non-ascii rest i high
+
+pub upcase-no-lower : (text : List ℕ) → has_lower text ≡ false → ascii_upcase text ≡ text
+upcase-no-lower [] _ = refl
+upcase-no-lower (b ∷ rest) none = grind (upcase-no-lower rest)
+
+pub ltrimstr-starts : (text prefix : List ℕ) → starts_with text prefix ≡ true → prefix ++ ltrimstr text prefix ≡ text
+ltrimstr-starts text prefix starts =
+    grind (text_eq-eq (take (length prefix) text) prefix, take-append-drop (length prefix) text)
+
+pub ltrimstr-otherwise : (text prefix : List ℕ) → starts_with text prefix ≡ false → ltrimstr text prefix ≡ text
+ltrimstr-otherwise text prefix other = grind (text_eq-eq (take (length prefix) text) prefix)
+
+pub rtrimstr-ends : (text suffix : List ℕ) → ends_with text suffix ≡ true → ¬ (suffix ≡ []) → rtrimstr text suffix ++ suffix ≡ text
+rtrimstr-ends text [] ends full = absurd (full refl)
+rtrimstr-ends text (c ∷ rest) ends full =
+    grind (text_eq-eq (drop (length text - length (c ∷ rest)) text) (c ∷ rest), take-append-drop (length text - length (c ∷ rest)) text)
+
+-- jq 1.8.1's quirk: every text ends with "", and rtrimstr("") is "".
+pub rtrimstr-empty : (text : List ℕ) → (ends_with text [] ≡ true) × (rtrimstr text [] ≡ [])
+rtrimstr-empty text = (grind (drop-length text), refl)
+
+pub rtrimstr-otherwise : (text suffix : List ℕ) → ends_with text suffix ≡ false → rtrimstr text suffix ≡ text
+rtrimstr-otherwise text [] other = grind only (rtrimstr-empty text, other)
+rtrimstr-otherwise text (c ∷ rest) other = grind (text_eq-eq (drop (length text - length (c ∷ rest)) text) (c ∷ rest))

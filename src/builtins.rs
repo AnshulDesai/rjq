@@ -1393,15 +1393,15 @@ fn ascii_case(input: Value, up: bool) -> R {
         Some(t) => t.as_bytes(),
         None => return Err(msg("explode input must be a string")),
     };
-    let hit = |c: &u8| if up { c.is_ascii_lowercase() } else { c.is_ascii_uppercase() };
-    if !b.iter().any(hit) {
+    let hit = if up { rjq_text::has_ascii_lower(b) } else { rjq_text::has_ascii_upper(b) };
+    if !hit {
         return Ok(input);
     }
     if let Value::Tiny(n, mut t) = input {
         if up {
-            t.make_ascii_uppercase();
+            rjq_text::ascii_upcase_bytes(&mut t);
         } else {
-            t.make_ascii_lowercase();
+            rjq_text::ascii_downcase_bytes(&mut t);
         }
         return Ok(Value::Tiny(n, t));
     }
@@ -1411,14 +1411,13 @@ fn ascii_case(input: Value, up: bool) -> R {
     };
     let m = Rc::make_mut(&mut s);
     if up {
-        m.make_ascii_uppercase();
+        rjq_text::ascii_upcase(m);
     } else {
-        m.make_ascii_lowercase();
+        rjq_text::ascii_downcase(m);
     }
     Ok(Value::Str(s))
 }
 
-// jq's ltrimstr and rtrimstr; rtrimstr("") gives "" because jq slices with `.[:-0]`.
 // A byte string and another string, which jaq's affix builtins take as bytes.
 fn is_bytes_pair(a: &Value, b: &Value) -> bool {
     (matches!(a, Value::Bytes(_)) || matches!(b, Value::Bytes(_))) && a.kind() == Kind::String && b.kind() == Kind::String
@@ -1441,19 +1440,11 @@ fn trim_str(input: Value, affix: &Value, left: bool) -> R {
         (Some(s), Some(a)) => (s, a),
         _ => return Err(msg(if left { "startswith() requires string inputs" } else { "endswith() requires string inputs" })),
     };
-    if left {
-        if !s.starts_with(a) || a.is_empty() {
-            return Ok(input.clone());
-        }
-        return Ok(Value::str(&s[a.len()..]));
-    }
-    if !s.ends_with(a) {
+    let rest = if left { rjq_text::ltrimstr(s, a) } else { rjq_text::rtrimstr(s, a) };
+    if rest.len() == s.len() {
         return Ok(input.clone());
     }
-    if a.is_empty() {
-        return Ok(Value::str(""));
-    }
-    Ok(Value::str(&s[..s.len() - a.len()]))
+    Ok(Value::str(rest))
 }
 
 // The one-argument forms of match and test: a pattern, or an array of pattern and flags.
@@ -1643,12 +1634,12 @@ pub fn call(id: usize, ctx: &mut Ctx, input: Value, args: Vec<Value>) -> R {
             _ => Err(type_error(&input, "has no keys")),
         },
         N::StartsWith => match (input.as_str(), a0().as_str()) {
-            (Some(a), Some(b)) => Ok(Value::from_bool(a.starts_with(b))),
+            (Some(a), Some(b)) => Ok(Value::from_bool(rjq_text::startswith(a, b))),
             _ if is_bytes_pair(&input, r0) => Ok(Value::from_bool(str_bytes(&input).starts_with(str_bytes(r0)))),
             _ => Err(msg("startswith() requires string inputs")),
         },
         N::EndsWith => match (input.as_str(), a0().as_str()) {
-            (Some(a), Some(b)) => Ok(Value::from_bool(a.ends_with(b))),
+            (Some(a), Some(b)) => Ok(Value::from_bool(rjq_text::endswith(a, b))),
             _ if is_bytes_pair(&input, r0) => Ok(Value::from_bool(str_bytes(&input).ends_with(str_bytes(r0)))),
             _ => Err(msg("endswith() requires string inputs")),
         },
