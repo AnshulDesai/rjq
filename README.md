@@ -147,39 +147,50 @@ Time and peak memory against jq 1.8.1 (C) and [jaq](https://github.com/01mf02/ja
 
 | Workload | jq | jaq | rjq (cargo) | rjq (Rattle) | jq MB | jaq MB | cargo MB | Rattle MB |
 |---|--:|--:|--:|--:|--:|--:|--:|--:|
-| Pretty print, 35 MB array of 200k objects | 1.267 s | 0.522 s | 0.216 s | **0.173 s** | 206 | 280 | 102 | **100** |
-| Compact print, same file | 1.103 s | 0.466 s | 0.205 s | **0.177 s** | 206 | 280 | 102 | **100** |
-| Array of 1M numbers | 0.551 s | 0.167 s | 0.088 s | **0.085 s** | 125 | 119 | 37 | **36** |
-| 300k lines of JSON, identity | 1.414 s | 1.226 s\* | 0.357 s | **0.337 s** | 9 | 51\* | **7** | **7** |
-| 300k lines, `.name` | 0.764 s | 0.915 s | **0.225 s** | 0.238 s | 9 | 53 | **7** | **7** |
-| 300k lines, `select` + object | 0.851 s | 0.931 s | 0.299 s | **0.293 s** | 9 | 53 | **7** | **7** |
-| `map(. * 2) \| add`, 1M numbers | 1.179 s | 0.539 s | 0.183 s | **0.155 s** | 112 | 155 | 52 | **51** |
-| `sort`, 1M numbers | 2.049 s | 1.690 s | 0.289 s | **0.281 s** | 140 | 127 | **82** | 89 |
-| `group_by`, 200k objects | 1.562 s | 0.670 s | 0.337 s | **0.237 s** | 204 | 324 | 137 | **135** |
-| `-s` slurp + reduce, 300k lines | 1.539 s | 0.711 s | 0.325 s | **0.227 s** | 485 | 599 | 146 | **144** |
-| `map(tostring) \| join`, 100k numbers | 5.043 s | 0.194 s | 0.088 s | **0.067 s** | 92 | 121 | **52** | 55 |
-| String ops (`ascii_upcase`, `ltrimstr`, `tonumber`) | 2.508 s | 1.621 s | 0.348 s | **0.339 s** | 9 | 51 | **7** | **7** |
-| Regex `test`, 300k lines | 1.273 s | 1.590 s | 0.409 s | **0.356 s** | 9 | 52 | **7** | **7** |
-| Regex `gsub`, 300k lines of text | 31.737 s | 23.523 s | 0.632 s | **0.522 s** | 9 | 23 | **7** | **7** |
-| `-R` + `split`, 300k lines of text | 0.309 s | 1.177 s | 0.142 s | **0.099 s** | 9 | 23 | **7** | **7** |
-| `reduce range(3000000)` | 0.677 s | 0.590 s | 0.232 s | **0.169 s** | 9 | 13 | **7** | **7** |
-| `[range(1000000)] \| map(. % 7) \| add` | 0.613 s | 0.447 s | 0.174 s | **0.139 s** | 52 | 61 | 33 | **32** |
-| `[paths]` on a deep tree | 0.478 s | 0.267 s | 0.141 s | **0.066 s** | 134 | 148 | 94 | **89** |
-| `walk` on a deep tree | 1.134 s | 0.829 s | 0.201 s | **0.155 s** | 80 | 74 | **21** | **21** |
-| `map(.price \|= floor)`, 200k objects | 1.497 s | 0.364 s | 0.248 s | **0.175 s** | 264 | 286 | **105** | **105** |
-| `with_entries` on a deep tree | 0.156 s | 0.082 s | 0.045 s | **0.032 s** | 57 | 84 | **24** | **24** |
-| `tojson` / `fromjson` round trip | 1.787 s | 0.618 s | 0.385 s | **0.304 s** | 387 | 286 | 105 | **104** |
-| `--stream` on a deep tree | 0.330 s | unsupported | 0.198 s | **0.159 s** | 9 | unsupported | **7** | **7** |
-| `unique_by`, 200k objects | 1.585 s | 0.464 s | 0.254 s | **0.192 s** | 204 | 314 | 134 | **130** |
-| `@csv`, 200k rows | 1.037 s | 0.850 s | 0.278 s | **0.216 s** | 200 | 280 | 102 | **101** |
-| Startup, 200 runs of `-n 1` | 0.520 s | 0.521 s | 0.245 s | **0.119 s** |  |  |  |  |
-| **Total** | 62.962 s | 40.977 s | 6.544 s | **5.312 s** | | | | |
+| Pretty print, 35 MB array of 200k objects | 1.257 s | 0.538 s | 0.189 s | **0.162 s** | 206 | 280 | 102 | **100** |
+| Compact print, same file | 1.112 s | 0.452 s | 0.188 s | **0.166 s** | 206 | 280 | 102 | **100** |
+| Array of 1M numbers | 0.524 s | 0.168 s | 0.087 s | **0.085 s** | 125 | 119 | 37 | **36** |
+| 300k lines of JSON, identity | 1.415 s | 1.214 s\* | 0.346 s | **0.330 s** | 9 | 51\* | **7** | **7** |
+| 300k lines, `.name` | 0.765 s | 0.895 s | **0.214 s** | 0.230 s | 9 | 53 | **7** | **7** |
+| 300k lines, `select` + object | 0.842 s | 0.899 s | **0.289 s** | 0.291 s | 9 | 53 | **7** | **7** |
+| `map(. * 2) \| add`, 1M numbers | 1.168 s | 0.540 s | 0.183 s | **0.151 s** | 112 | 155 | 52 | **51** |
+| `sort`, 1M numbers | 1.955 s | 1.617 s | 0.301 s | **0.285 s** | 140 | 127 | **82** | 89 |
+| `group_by`, 200k objects | 1.529 s | 0.644 s | 0.311 s | **0.222 s** | 204 | 324 | 137 | **135** |
+| `-s` slurp + reduce, 300k lines | 1.475 s | 0.708 s | 0.301 s | **0.218 s** | 485 | 599 | 146 | **144** |
+| `map(tostring) \| join`, 100k numbers | 5.018 s | 0.187 s | 0.080 s | **0.065 s** | 92 | 121 | **52** | 55 |
+| String ops (`ascii_upcase`, `ltrimstr`, `tonumber`) | 2.510 s | 1.639 s | **0.336 s** | 0.348 s | 9 | 51 | **7** | **7** |
+| Regex `test`, 300k lines | 1.278 s | 1.619 s | 0.405 s | **0.361 s** | 9 | 51 | **7** | **7** |
+| Regex `gsub`, 300k lines of text | 31.909 s | 23.332 s | 0.642 s | **0.524 s** | 9 | 25 | **7** | **7** |
+| `-R` + `split`, 300k lines of text | 0.308 s | 1.197 s | 0.138 s | **0.091 s** | 9 | 23 | **7** | **7** |
+| `reduce range(3000000)` | 0.682 s | 0.606 s | 0.235 s | **0.169 s** | 9 | 13 | **7** | **7** |
+| `[range(1000000)] \| map(. % 7) \| add` | 0.612 s | 0.453 s | 0.176 s | **0.134 s** | 52 | 61 | 33 | **32** |
+| `[paths]` on a deep tree | 0.465 s | 0.269 s | 0.135 s | **0.065 s** | 134 | 148 | 94 | **89** |
+| `walk` on a deep tree | 1.120 s | 0.829 s | 0.200 s | **0.152 s** | 80 | 74 | **21** | **21** |
+| `map(.price \|= floor)`, 200k objects | 1.503 s | 0.369 s | 0.238 s | **0.165 s** | 264 | 286 | **105** | **105** |
+| `with_entries` on a deep tree | 0.157 s | 0.081 s | 0.044 s | **0.031 s** | 57 | 84 | **23** | 24 |
+| `tojson` / `fromjson` round trip | 1.789 s | 0.624 s | 0.367 s | **0.288 s** | 387 | 286 | 105 | **103** |
+| `--stream` on a deep tree | 0.329 s | unsupported | 0.200 s | **0.165 s** | 9 | unsupported | **7** | **7** |
+| `unique_by`, 200k objects | 1.563 s | 0.462 s | 0.250 s | **0.183 s** | 204 | 314 | 134 | **130** |
+| `@csv`, 200k rows | 1.035 s | 0.862 s | 0.270 s | **0.212 s** | 200 | 280 | 102 | **100** |
+| Startup, 200 runs of `-n 1` | 0.517 s | 0.484 s | 0.235 s | **0.127 s** |  |  |  |  |
+| **Total** | 62.882 s | 40.692 s | 6.407 s | **5.278 s** | | | | |
 
 \* jaq's output differs from jq's here: it prints numbers like `6.244e-05` in a different form. jaq has no `--stream` flag; its total includes that failed 0.002 s run.
 
-Both rjq builds beat jq and jaq on every workload, in time and in peak memory. The Rattle build (the Linux x86-64 release) is the fastest on 25 of 26 rows, and in total is about 12x faster than jq and 8x faster than jaq; the cargo build is about 10x and 6x. The closest row against jaq is `update |=`, where the cargo build takes 32% less time and the Rattle build 52% less.
+Both rjq builds beat jq and jaq on every workload, in time and in peak memory. The Rattle build (the Linux x86-64 release) is the fastest on 23 of 26 rows, and in total is about 12x faster than jq and 8x faster than jaq; the cargo build is about 10x and 6x. The closest row against jaq is `update |=` for the cargo build (35% less time) and the 1M-number array for the Rattle build (49% less).
 
-Measured with `tools/bench.py <rattle rjq> --runs 3 --with cargo=... --with jaq=...`: best time of 3 runs, peak RSS, on a 32-core x86-64 Linux machine (Intel Xeon Platinum 8488C). "rjq (cargo)" is `cargo build --release`; "rjq (Rattle)" is the v0.2.0 release binary. Startup memory isn't measured. The script generates its test data in `$BENCH_DIR` and needs jq on `PATH`.
+Measured with `tools/bench.py <rattle rjq> --runs 3 --with cargo=... --with jaq=...`: best time of 3 runs, peak RSS, on a 32-core x86-64 Linux machine (Intel Xeon Platinum 8488C). "rjq (cargo)" is `cargo build --release`; "rjq (Rattle)" is the proved Bazel build of the same commit. Rows that looked off by more than noise were rerun with `--runs 10` (`tools/readme_table.py` merges them). Startup memory isn't measured. The script generates its test data in `$BENCH_DIR` and needs jq on `PATH`.
+
+### Hard inputs
+
+Inputs that stress string handling, not in `tools/bench.py`. Best of 5 to 10 runs, same machine.
+
+| Workload | jq | jaq | rjq (cargo) | rjq (Rattle) | jaq MB | rjq MB |
+|---|--:|--:|--:|--:|--:|--:|
+| `length`, 65 MB of non-ASCII strings | 0.678 s | 0.265 s | **0.124 s** | 0.135 s | 75 | **13** |
+| `-c .`, same file | 1.545 s | 0.338 s | **0.173 s** | 0.179 s | 75 | **13** |
+| One 200 MB string, `length` | 1.546 s | 0.182 s | 0.178 s | **0.158 s** | 396 | **192** |
+| `@base64d` of random bytes | 5.261 s | 1.144 s | 1.055 s | **0.910 s** | 153 | **13** |
 
 ### Other formats
 

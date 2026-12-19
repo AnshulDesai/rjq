@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.3.0
+
+- Proved kernels: implode codepoints, slices and indices, invalid UTF-8 replacement, UTF-8 checking, `@uri`/`@urid`, `@html`/`@sh`/`@csv`/`@tsv`, `ascii_downcase`/`ascii_upcase`/`startswith`/`endswith`/`ltrimstr`/`rtrimstr`, `@base64`/`@base64d`, `@base32`/`@base32d`, JSON number syntax and JSON string escaping. Each has an `ensures` contract Rattle proves, listed in [docs/PROOFS.md](docs/PROOFS.md).
+- Huge JSON strings parse in linear time and beat jaq: a 200 MB string takes 0.16 s and half jaq's memory.
+- Faster non-ASCII text, `@base64d` and invalid UTF-8 in both builds; the cargo build is about 2x faster on non-ASCII input.
+- `-R`, `-R -s` and `input` under `-R` decode bad UTF-8 per 4095-byte line chunk, as jq does, so a cut-off character at a line end now swallows the newline as in jq.
+
 ## v0.2.0
 
 - Linux x86-64: a build from Rattle, `rjq-v0.2.0-x86_64-unknown-linux-rattle.tar.gz`, with its proofs passing. It needs an x86-64-v3 CPU (AVX2, BMI2, FMA). `tools/install.sh` picks it by default there; `--cargo` picks the static cargo build.
