@@ -87,7 +87,12 @@ fn lead_character(bytes: &[u8], i: usize) -> u32
 #[inline]
 fn is_plain(c: u8, ascii: bool) -> bool
 {
-    (c >= 0x20 && c < 0x7f && c != b'"' && c != b'\\') || (c >= 0x80 && !ascii)
+    if ascii {
+        c >= 0x20 && c < 0x7f && c != b'"' && c != b'\\'
+    } else {
+        // `&` not `&&`: in mixed text a branch on whether a byte is ASCII is a coin toss.
+        (c >= 0x20) & (c != b'"') & (c != b'\\') & (c != 0x7f)
+    }
 }
 
 /// Appends the escape of the byte at `i`, which isn't plain.
