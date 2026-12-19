@@ -321,7 +321,7 @@ fn run() -> i32 {
         Some(p) => p,
         None => usage(2),
     };
-    let mut color = stdout_tty;
+    let mut color = stdout_tty && (!cfg!(windows) || vt_console());
     if color {
         if let Ok(nc) = std::env::var("NO_COLOR") {
             if !nc.is_empty() {
@@ -423,7 +423,7 @@ fn run() -> i32 {
             let (tmp, file) = match temp_beside(path) {
                 Ok(t) => t,
                 Err(e) => {
-                    eprintln!("jq: error: Could not open {}: {}", path, os_text(&e));
+                    eprintln!("jq: error: Could not open {}: {}", path, rjq::os_error_text(&e));
                     return ERROR_SYSTEM;
                 }
             };
@@ -568,7 +568,7 @@ fn in_place(compiled: &Program, files: &[String], f: &Flags, style: &Style, raw_
         Some(path) => match temp_beside(path) {
             Ok((tmp, _)) => Some((tmp, path.clone())),
             Err(e) => {
-                eprintln!("jq: error: Could not open {}: {}", path, os_text(&e));
+                eprintln!("jq: error: Could not open {}: {}", path, rjq::os_error_text(&e));
                 return ERROR_SYSTEM;
             }
         },
@@ -596,7 +596,7 @@ fn in_place(compiled: &Program, files: &[String], f: &Flags, style: &Style, raw_
             let (tmp, handle) = match temp_beside(file) {
                 Ok(t) => t,
                 Err(e) => {
-                    eprintln!("jq: error: Could not open {}: {}", file, os_text(&e));
+                    eprintln!("jq: error: Could not open {}: {}", file, rjq::os_error_text(&e));
                     total.ret = ERROR_SYSTEM;
                     total.bad = true;
                     break;
@@ -662,17 +662,9 @@ fn finish(tmp: &std::path::Path, path: &str, bad: bool) -> bool {
         Ok(()) => true,
         Err(e) => {
             let _ = std::fs::remove_file(tmp);
-            eprintln!("jq: error: Could not write {}: {}", path, os_text(&e));
+            eprintln!("jq: error: Could not write {}: {}", path, rjq::os_error_text(&e));
             false
         }
-    }
-}
-
-fn os_text(e: &std::io::Error) -> String {
-    let s = e.to_string();
-    match s.find(" (os error") {
-        Some(i) => s[..i].to_string(),
-        None => s,
     }
 }
 
@@ -689,6 +681,16 @@ fn origin_dir() -> String {
         Ok(p) => p.parent().map(|d| d.to_string_lossy().into_owned()).unwrap_or_default(),
         Err(_) => String::new(),
     }
+}
+
+// jq.exe switches the console to VT mode, which needs unsafe; so color only where a terminal already has it on.
+fn vt_console() -> bool {
+    for k in ["WT_SESSION", "ANSICON", "TERM", "TERM_PROGRAM"] {
+        if std::env::var_os(k).is_some() {
+            return true;
+        }
+    }
+    std::env::var("ConEmuANSI").map(|v| v == "ON").unwrap_or(false)
 }
 
 fn isatty(fd: i32) -> bool {

@@ -31,13 +31,17 @@ jq: parse error: Unfinished JSON term at EOF at line 2, column 0
 
 ## Install
 
-Tagged releases ship prebuilt binaries for Linux (x86-64 and arm64, glibc 2.28 or newer) and macOS (Intel and Apple silicon). Once the first release is out, install with:
+Tagged releases ship prebuilt binaries for Linux (x86-64 and arm64), macOS (Intel and Apple silicon) and Windows (x86-64). On Linux and macOS, install with:
 
 ```sh
 curl -sSfL https://raw.githubusercontent.com/AnshulDesai/rjq/main/tools/install.sh | sh
 ```
 
 It downloads the latest release, checks it against the release's `SHA256SUMS`, and installs `rjq` to `~/.local/bin`. Add `sh -s -- --as-jq` to also link `jq` to rjq (it never replaces an existing `jq`), set `RJQ_VERSION=v0.1.0` for a specific release or `PREFIX=/usr/local` for another location, or pass `--dry-run` to see the plan.
+
+On Linux the script installs the static build (`rjq-<tag>-<arch>-unknown-linux-gnu-static.tar.gz`), which runs on any Linux, musl systems such as Alpine included, and starts faster. Like jq's own Linux releases, it links glibc statically, so math output matches glibc's. `--dynamic` installs the build linked to the system's glibc (2.28 or newer) instead.
+
+On Windows, download `rjq-<tag>-x86_64-pc-windows-msvc.zip` from the [releases page](https://github.com/AnshulDesai/rjq/releases), check it against `SHA256SUMS`, and put `rjq.exe` on your `PATH`. It needs no runtime installed. [COMPAT.md](COMPAT.md#on-windows) lists how it differs from `jq.exe`.
 
 To build from source, use Rust 1.85 or newer (the crate uses edition 2024):
 
@@ -48,7 +52,7 @@ cargo build --release
 ./target/release/rjq --version   # jq-1.8.1
 ```
 
-The binary is `target/release/rjq`. Copy it onto your `PATH`, or name it `jq` to use it in place of jq. rjq is not on crates.io; the `rjq` crate there is a different project. On musl systems such as Alpine, build from source: the Linux builds use glibc's math library so that math output matches jq.
+The binary is `target/release/rjq`. Copy it onto your `PATH`, or name it `jq` to use it in place of jq. rjq is not on crates.io; the `rjq` crate there is a different project.
 
 ### Building with Rattle
 

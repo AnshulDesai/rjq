@@ -702,6 +702,11 @@ pub fn read_file(path: &str) -> Result<Vec<u8>, String> {
     io::read_file(path)
 }
 
+/// An OS error as jq words it, without Rust's "(os error N)".
+pub fn os_error_text(e: &std::io::Error) -> String {
+    io::os_error_text(e)
+}
+
 /// Text from bytes that may not be UTF-8, with bad bytes replaced as jq replaces them.
 pub fn text_from_bytes(bytes: Vec<u8>) -> String {
     json::utf8_lossy(bytes)

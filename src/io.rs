@@ -470,6 +470,14 @@ impl InputSource for Inputs {
 
 /// The C library's wording for an I/O error, without Rust's " (os error N)".
 pub fn os_error_text(e: &std::io::Error) -> String {
+    // jq.exe prints strerror's words, not Windows' own.
+    if cfg!(windows) {
+        match e.kind() {
+            std::io::ErrorKind::NotFound => return "No such file or directory".to_string(),
+            std::io::ErrorKind::PermissionDenied => return "Permission denied".to_string(),
+            _ => {}
+        }
+    }
     let s = e.to_string();
     match s.find(" (os error") {
         Some(i) => s[..i].to_string(),

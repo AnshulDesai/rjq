@@ -1,6 +1,6 @@
 #!/bin/sh
 # Installs a prebuilt rjq from GitHub releases, verified against the release's SHA256SUMS.
-# Usage: install.sh [--as-jq] [--dry-run]
+# Usage: install.sh [--as-jq] [--dynamic] [--dry-run]
 # Env: RJQ_VERSION (tag, default latest), PREFIX (default $HOME/.local),
 #      RJQ_REPO (default AnshulDesai/rjq), RJQ_BASE_URL (mirror of the release downloads).
 set -eu
@@ -9,6 +9,7 @@ repo=${RJQ_REPO:-AnshulDesai/rjq}
 prefix=${PREFIX:-$HOME/.local}
 bindir=$prefix/bin
 as_jq=0
+dynamic=0
 dry_run=0
 glibc_floor=2.28
 
@@ -17,11 +18,13 @@ die() { printf 'rjq install: error: %s\n' "$*" >&2; exit 1; }
 
 usage() {
   cat <<EOF
-Usage: install.sh [--as-jq] [--dry-run]
+Usage: install.sh [--as-jq] [--dynamic] [--dry-run]
 
 Installs rjq to \${PREFIX:-\$HOME/.local}/bin/rjq.
 
   --as-jq     also create a jq symlink next to rjq
+  --dynamic   on Linux, install the build linked to the system's glibc
+              (2.28 or newer) instead of the static one
   --dry-run   print what would be installed and stop, with no network access
   -h, --help  show this help
 
@@ -36,6 +39,7 @@ EOF
 for arg in "$@"; do
   case $arg in
     --as-jq) as_jq=1 ;;
+    --dynamic) dynamic=1 ;;
     --dry-run) dry_run=1 ;;
     -h|--help) usage; exit 0 ;;
     *) usage >&2; die "unknown option: $arg" ;;
@@ -59,16 +63,11 @@ check_glibc() {
   libc=$(getconf GNU_LIBC_VERSION 2>/dev/null || true)
   case $libc in
     glibc\ *) ;;
-    *)
-      if ldd --version 2>&1 | grep -qi musl; then
-        die "this system uses musl libc; rjq ships glibc builds only (build from source with cargo)"
-      fi
-      die "could not find glibc; rjq's Linux builds need glibc $glibc_floor or newer"
-      ;;
+    *) die "could not find glibc, which rjq's glibc-linked build needs" ;;
   esac
   ver=${libc#glibc }
   if ! version_ge "$ver" "$glibc_floor"; then
-    die "glibc $ver is older than $glibc_floor, which rjq's Linux builds need"
+    die "glibc $ver is older than $glibc_floor, which rjq's glibc-linked build needs"
   fi
 }
 
@@ -82,8 +81,12 @@ detect_target() {
   esac
   case $os in
     Linux)
-      check_glibc
-      target=$arch-unknown-linux-gnu
+      # The static build is the default: it runs on any Linux and starts faster.
+      target=$arch-unknown-linux-gnu-static
+      if [ "$dynamic" = 1 ]; then
+        check_glibc
+        target=$arch-unknown-linux-gnu
+      fi
       ;;
     Darwin)
       # A shell under Rosetta reports x86_64 on Apple silicon; prefer the native build.
@@ -92,7 +95,7 @@ detect_target() {
       fi
       target=$arch-apple-darwin
       ;;
-    *) die "unsupported OS: $os (supported: Linux, macOS)" ;;
+    *) die "unsupported OS: $os (supported: Linux, macOS; on Windows, download the .zip from the release page)" ;;
   esac
 }
 
@@ -156,16 +159,29 @@ fi
 
 [ -n "$tag" ] || tag=$(latest_tag)
 base=${RJQ_BASE_URL:-https://github.com/$repo/releases/download}
-name=rjq-$tag-$target
-asset=$name.tar.gz
 
 tmp=$(mktemp -d 2>/dev/null || mktemp -d -t rjq)
 trap 'rm -rf "$tmp"' EXIT
 trap 'exit 1' INT TERM
 
+fetch "$base/$tag/SHA256SUMS" "$tmp/SHA256SUMS" || die "download failed: $base/$tag/SHA256SUMS"
+listed() { awk -v f="$1" '$2 == f || $2 == "*" f { found = 1 } END { exit !found }' "$tmp/SHA256SUMS"; }
+
+# v0.1.0 has no static build.
+case $target in
+  *-static)
+    if ! listed "rjq-$tag-$target.tar.gz"; then
+      check_glibc
+      target=${target%-static}
+      say "$tag has no static build; using the glibc one"
+    fi
+    ;;
+esac
+name=rjq-$tag-$target
+asset=$name.tar.gz
+
 say "downloading $asset"
 fetch "$base/$tag/$asset" "$tmp/$asset" || die "download failed: $base/$tag/$asset"
-fetch "$base/$tag/SHA256SUMS" "$tmp/SHA256SUMS" || die "download failed: $base/$tag/SHA256SUMS"
 
 want=$(awk -v f="$asset" '$2 == f || $2 == "*" f { print $1; exit }' "$tmp/SHA256SUMS")
 [ -n "$want" ] || die "$asset is not listed in SHA256SUMS"

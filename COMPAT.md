@@ -19,6 +19,14 @@ rjq matches jq 1.8.1 by default. It differs only where jq is clearly wrong or li
 | `fromjson` error text for a string with a NUL | the quoted input stops at the NUL (`"\u0000" \| fromjson` says `while parsing ''`) | shows the whole string (`while parsing '\u0000'`) | jq prints the message from a C string |
 | `strftime`/`mktime` on times far outside the 32-bit year range (`[1e1000,1e1000] \| strftime(...)`) | wraps around to a nonsense date (`-2147481749--2147483648-00...`) | the error `invalid gmtime representation` | jq converts to `int` without a range check |
 
+## On Windows
+
+| Area | jq 1.8.1 (`jq.exe`) | rjq | Why |
+|---|---|---|---|
+| Line endings | writes `\r\n` unless given `-b` | always writes `\n`, as with `-b`; input is read as bytes | Output is the same on every platform; `-b` is accepted and does nothing |
+| Color by default | turns on the console's VT mode and colors | colors only in terminals that already handle VT codes (Windows Terminal, VS Code, ConEmu, ANSICON, mintty); `-C` forces it | Turning on VT mode needs a Win32 call, and rjq has no `unsafe` |
+| Local time zone (`localtime`, `mktime`, `strflocaltime`, `%Z`) | the zone Windows is set to | UTC, unless `TZ` holds a POSIX rule such as `EST5EDT,M3.2.0,M11.1.0` or `TZDIR` points to a zoneinfo directory | rjq reads time zones from tzdata files, which Windows doesn't have |
+
 ## Extensions over jq
 
 rjq has jaq's format and file options, which jq 1.8.1 lacks: `--from FORMAT`, `--to FORMAT` (`raw`, `raw0`, `json`, `cbor`, `yaml`, `toml`, `xml`, `csv`, `tsv`), `--raw-input0`, `-i`/`--in-place` and `-o`/`--output FILE`. Without them rjq behaves exactly as jq. `--stream`, `--seq` and `--strict` apply to JSON input only.

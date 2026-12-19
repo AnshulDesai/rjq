@@ -252,8 +252,7 @@ pub fn compile(src: &str, vars: &[(String, Value)], opts: &Options) -> Result<Co
 
 // jq includes a ~/.jq file (not directory) into every program (jq#479).
 fn home_jq() -> Option<Vec<FuncDef>> {
-    let home = std::env::var("HOME").ok()?;
-    let path = format!("{}/.jq", home);
+    let path = format!("{}/.jq", home_dir()?);
     if !std::fs::metadata(&path).ok()?.is_file() {
         return None;
     }
@@ -329,11 +328,27 @@ fn describe_module(m: &Module) -> Value {
     Value::obj(info)
 }
 
+// jq's get_home: $HOME, then on Windows %USERPROFILE% or %HOMEDRIVE%%HOMEPATH%.
+fn home_dir() -> Option<String> {
+    let var = |k: &str| std::env::var_os(k).map(|v| v.to_string_lossy().into_owned());
+    if let Some(h) = var("HOME") {
+        return Some(h);
+    }
+    if !cfg!(windows) {
+        return None;
+    }
+    if let Some(h) = var("USERPROFILE") {
+        return Some(h);
+    }
+    let path = var("HOMEPATH")?;
+    Some(format!("{}{}", var("HOMEDRIVE").unwrap_or_default(), path))
+}
+
 // jq's expand_path: `~/` becomes $HOME, or an error naming the path when HOME is unset.
 fn expand(dir: &str, origin: &str) -> Result<String, String> {
     if let Some(rest) = dir.strip_prefix("~/") {
-        return match std::env::var_os("HOME") {
-            Some(h) => Ok(format!("{}/{}", h.to_string_lossy(), rest)),
+        return match home_dir() {
+            Some(h) => Ok(format!("{}/{}", h, rest)),
             None => Err(format!("Could not expand {}. (Could not find home directory.)", dir)),
         };
     }
@@ -415,7 +430,7 @@ fn module_search(meta: &Option<Value>, here: &str, opts: &Options) -> Search {
 }
 
 fn relative(p: &str, here: &str) -> String {
-    if p.starts_with('/') || p.starts_with('~') || p.starts_with("$ORIGIN") {
+    if p.starts_with('/') || p.starts_with('~') || p.starts_with("$ORIGIN") || std::path::Path::new(p).is_absolute() {
         p.to_string()
     } else {
         format!("{}/{}", here, p)
