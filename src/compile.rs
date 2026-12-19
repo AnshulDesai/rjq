@@ -622,9 +622,22 @@ impl Compiler {
             Ast::Reduce(src, pats, init, body) => {
                 let res = self.fresh_var();
                 self.emit(Insn::Dup);
-                self.compile(init)?;
-                self.emit(Insn::StoreV(res));
-                let fork = self.emit(Insn::ForkNull(0));
+                let fork = if one_output(init) {
+                    self.compile(init)?;
+                    self.emit(Insn::StoreV(res));
+                    self.emit(Insn::ForkNull(0))
+                } else {
+                    // jq's DUPN moves the input out of a slot init's forks share, so later
+                    // init outputs reduce over null. A variable gives the same move.
+                    let inp = self.fresh_var();
+                    self.emit(Insn::StoreV(inp));
+                    self.compile(init)?;
+                    self.emit(Insn::Dup);
+                    self.emit(Insn::StoreV(res));
+                    let f = self.emit(Insn::ForkNull(0));
+                    self.emit(Insn::LoadVN(0, inp));
+                    f
+                };
                 self.emit(Insn::DupNull);
                 self.compile(src)?;
                 let mark = self.cur().vars.len();
@@ -1056,6 +1069,13 @@ fn const_path(a: &Ast) -> Option<Value> {
     }
     keys.reverse();
     Some(Value::arr(keys))
+}
+
+/// Expressions with at most one output, so nothing can backtrack into them.
+fn one_output(a: &Ast) -> bool {
+    matches!(strip(a), Ast::Identity | Ast::Literal(_) | Ast::Var(_))
+        || crate::parser::constant(a).is_some()
+        || const_path(a).is_some()
 }
 
 fn is_special(name: &str, arity: usize) -> bool {

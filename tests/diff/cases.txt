@@ -1171,3 +1171,210 @@ def h(f): f?; [h(. as [$a] ?// $a | $a) | if type=="number" then error("n") else
 [try (reduce .[] as $x (.; .[0] |= first(. as [$a] ?// $a | $a))) catch .]
 [[1],2]
 
+[reduce .[] as $x (..; . + $x)]
+[[1],[2]]
+
+[.[] as $v | reduce .[] as $x (.,.; . + [$x])]
+[[1],[2]]
+
+[reduce .[] as $x (.,.; . + [$x])]
+[1,2]
+
+[reduce .[]? as $x (.,.; . + [$x])]
+[1,2]
+
+[reduce .[]? as $x (.,.,.; . + [$x])]
+[1,2]
+
+[reduce .[]? as $x ((1,2,3); . + $x)]
+[10,20]
+
+[reduce range(3) as $x ((1,2); . + $x)]
+null
+
+[reduce (.,.) as $x ((1,2); [., $x])]
+5
+
+[reduce .a as $x ((1,2); [., $x])]
+{"a":7}
+
+[reduce (.a // 9) as $x ((1,2); [., $x])]
+{"a":7}
+
+[reduce .[] as $x (empty; . + $x)]
+[1,2]
+
+[reduce .[] as $x (.[]; . + $x)]
+[1,2,3]
+
+[reduce .[]? as $x (.[]; . + $x)]
+[1,2,3]
+
+[foreach .[] as $x (.,.; . + [$x])]
+[1,2]
+
+[foreach .[] as $x ((1,2); . + $x; [$x, .])]
+[10,20]
+
+[foreach .[] as $x (..; . + $x)]
+[[1],[2]]
+
+[foreach .[]? as $x (.,.; . + [$x]; .)]
+[1,2]
+
+first(reduce .[] as $x (.,.; . + [$x]))
+[1,2]
+
+[limit(1; reduce .[] as $x (.,.; . + [$x]))]
+[1,2]
+
+[limit(2; reduce .[]? as $x (.,.; . + [$x]))]
+[1,2]
+
+[limit(2; reduce .[] as $x (.,.; . + [$x]))]
+[1,2]
+
+[first(reduce .[] as $x (.,.; . + [$x])), 9]
+[1,2]
+
+[reduce .[]? as $x (reduce .[]? as $y (.,.; . + [$y]); . + [$x])]
+[1,2]
+
+[reduce .[]? as $x (.,.; reduce .[]? as $y (.,.; . + [$y]))]
+[1,2]
+
+[reduce .[]? as $x (.,.; . + [$x]) | reduce .[]? as $y (.,.; . + [$y])]
+[1,2]
+
+[reduce (reduce .[]? as $y (.,.; . + [$y]) | .[]?) as $x (0; . + 1)]
+[1,2]
+
+[try reduce .[] as $x (.,.; . + [$x]) catch .]
+[1,2]
+
+[reduce .[] as $x (.,.; . + [$x])?]
+[1,2]
+
+[.[] | try reduce .[] as $x (.,.; . + [$x]) catch "c"]
+[[1],[2]]
+
+[reduce .[] as $x (.,.; . + [$x]), "after"]
+[1,2]
+
+[reduce .[] as [$a] ?// $a (.,.; . + [$a])]
+[[1],2]
+
+[reduce .[]? as [$a] ?// $a (.,.; . + [$a])]
+[[1],2]
+
+[reduce .[] as $x (.,.; .)]
+[1,2]
+
+[reduce .[] as $x (.,.; empty)]
+[1,2]
+
+[reduce .[] as $x (.,.; ., .)]
+[1,2]
+
+[path(reduce .[] as $x (.,.; .))]
+[1,2]
+
+[path(reduce .[]? as $x (.,.; .))]
+[1,2]
+
+[reduce .[] as $x ((.,.) | length; . + $x)]
+[1,2]
+
+[reduce .[]? as $x (if . then (1,2) else 3 end; . + $x)]
+[1,2]
+
+def f: reduce .[]? as $x (.,.; . + [$x]); [f, (.[0:1] | f)]
+[1,2]
+
+def f(g): reduce .[]? as $x (g; . + [$x]); [f(.,.)]
+[1,2]
+
+[reduce .[] as $x ((.,.); . + [$x]) | length]
+[1,2]
+
+[reduce $__loc__ as $x (.,.; [., $x])]
+1
+
+[. as $d | reduce $d[]? as $x (.,.; . + [$x])]
+[1,2]
+
+[reduce getpath(["a"]) as $x (.,.; [., $x])]
+{"a":1}
+
+[reduce .[] as $x (.[]?, .; . + $x)]
+[[1],[2]]
+
+[foreach .[] as $x (.,.; .; .)]
+[1,2]
+
+[reduce .[]? as $x (input, .; . + [$x])]
+[1,2]
+
+[reduce .[]? as $x (.,.; . + [$x])] | length
+[1,2]
+
+[foreach (reduce .[]? as $y (.,.; . + [$y])) as $x (0; . + 1)]
+[1,2]
+
+[label $f | reduce .[]? as $x (.,.,.; if length > 2 then break $f else . + [$x] end)]
+[1,2]
+
+[reduce .[]? as $x ((.,.) as $v | $v; . + [$x])]
+[1,2]
+
+[reduce to_entries[]? as $x (.,.; [$x])]
+{"a":1}
+
+[reduce .[] as $x (.,.; . + [$x]) | error]
+[1,2]
+
+[reduce .[]? as $x ((.,error("e")); . + [$x])]
+[1,2]
+
+[try reduce .[]? as $x ((.,error("e"),.); . + [$x]) catch .]
+[1,2]
+
+[. as $in | reduce $in[] as $x (.,.; . + [$x])]
+[1,2]
+
+def r: if length > 0 then reduce .[1:][]? as $x ((.,.) | .[1:] | r; . + 1) else 0 end; [r]
+[1,2,3]
+
+[reduce .[]? as $x (.a, .b; . + $x)]
+[1,2]
+
+[reduce .a? as $x ((.,.); [., $x])]
+{"a":1}
+
+[reduce (.[]?, .) as $x ((1,2); [., $x])]
+[3]
+
+[reduce .[] as $x ([.[]]; . + [$x])]
+[1,2]
+
+[reduce .[] as $x ({a:.[]}; . + {b:$x})]
+[1,2]
+
+[reduce .[] as $x ("\(.[])"; . + "\($x)")]
+[1,2]
+
+[reduce .[] as $x (.[0], .[1]; . + $x)]
+[1,2]
+
+[reduce range(.[0]) as $x (.[]; . + $x)]
+[3,4]
+
+[foreach .[]? as $x (.,.; . + [$x]; reduce .[]? as $y (.,.; . + [$y]))]
+[1,2]
+
+[reduce .[]? as $x (.,.; . + [$x]) | tojson]
+[1,2]
+
+[reduce .[]? as $x ($__loc__, .; [$x])]
+[1,2]
+
