@@ -988,10 +988,33 @@ fn push_u_escape(u: u32, out: &mut String) {
 
 pub fn dump_number(v: &Value, out: &mut String) {
     match v {
-        Value::Num(x) => out.push_str(&num::format_f64(*x)),
+        Value::Num(x) => push_f64(*x, out),
         Value::Lit(n) => out.push_str(&num::format_number(n)),
         _ => {}
     }
+}
+
+// Whole numbers below 1e15 print as plain integers in jq's format, so skip the shortest-digits search.
+fn push_f64(x: f64, out: &mut String) {
+    if x != 0.0 && x.fract() == 0.0 && x.abs() < 1e15 {
+        let mut n = x.abs() as u64;
+        let mut digits = [0u8; 16];
+        let mut i = digits.len();
+        while n > 0 {
+            i -= 1;
+            digits[i] = b'0' + (n % 10) as u8;
+            n /= 10;
+        }
+        if x < 0.0 {
+            out.push('-');
+        }
+        while i < digits.len() {
+            out.push(digits[i] as char);
+            i += 1;
+        }
+        return;
+    }
+    out.push_str(&num::format_f64(x));
 }
 
 fn indent(style: &Style, depth: usize, out: &mut String) {
@@ -1172,5 +1195,27 @@ pub fn to_json_trunc(v: &Value, size: usize) -> String {
         t
     } else {
         s
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn integer_fast_path_matches_format_f64() {
+        let mut x: u64 = 88172645463325252;
+        let mut i = 0;
+        while i < 200000 {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            let digits = (x % 16) as u32;
+            let v = (x >> 8) % 10u64.pow(digits);
+            for f in [v as f64, -(v as f64), (v as f64) * 10.0, 999999999999999.0, 1e15 - 1.0] {
+                let mut s = String::new();
+                super::push_f64(f, &mut s);
+                assert_eq!(s, crate::num::format_f64(f));
+            }
+            i += 1;
+        }
     }
 }
