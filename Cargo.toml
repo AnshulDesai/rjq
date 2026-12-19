@@ -5,6 +5,10 @@ version = "0.1.0"
 edition = "2024"
 license = "MIT"
 
+[lib]
+name = "rjq"
+path = "src/lib.rs"
+
 [[bin]]
 name = "rjq"
 path = "src/main.rs"

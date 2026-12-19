@@ -1,7 +1,36 @@
-load("@rattle//bazel:rules.bzl", "rattle_binary")
+load("@rattle//bazel:rules.bzl", "rattle_binary", "rattle_library", "rattle_test")
 
-rattle_binary(
+# The library, `@rjq//:rjq`, which other Rattle programs name as the crate `rjq`.
+rattle_library(
     name = "rjq",
-    o3 = True,
+    srcs = glob(
+        ["src/**"],
+        exclude = [
+            "src/main.rs",
+            "src/usage.txt",
+        ],
+    ),
+    visibility = ["//visibility:public"],
     deps = ["@rattle//library/std"],
+)
+
+# The jq-compatible CLI. Rattle names each crate after its target, so this one can't also be `rjq`.
+rattle_binary(
+    name = "rjq_cli",
+    srcs = [
+        "src/main.rs",
+        "src/usage.txt",
+    ],
+    o3 = True,
+    deps = [
+        ":rjq",
+        "@rattle//library/std",
+    ],
+)
+
+# The library's #[test] functions.
+rattle_test(
+    name = "unit_tests",
+    crate = ":rjq",
+    proved = False,
 )

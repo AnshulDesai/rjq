@@ -1,0 +1,12 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+# Uses only the public API, as a program in another module would.
+rattle_binary(
+    name = "filter",
+    srcs = ["filter.rs"],
+    root = "filter.rs",
+    deps = [
+        "//:rjq",
+        "@rattle//library/std",
+    ],
+)

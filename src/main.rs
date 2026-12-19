@@ -1,29 +1,7 @@
-//! rjq: a jq-compatible JSON processor, written in Rattle.
+//! rjq: a jq-compatible JSON processor, written in Rattle. The CLI on top of the rjq library.
 
-mod ast;
-mod builtins;
-mod compile;
-mod io;
-mod json;
-mod lexer;
-mod names;
-mod num;
-mod ops;
-mod parser;
-mod program;
-mod regex;
-mod syntax;
-mod testrun;
-mod time;
-mod value;
-mod vm;
-
-use builtins::Ctx;
+use rjq::{Colors, CompileError, Error, InputOptions, Inputs, Kind, Options, Program, Run, Style, Value};
 use std::io::Write;
-use std::rc::Rc;
-use value::{Map, Value};
-
-pub const VERSION: &str = "1.8.1";
 
 const OK: i32 = 0;
 const OK_NULL_KIND: i32 = -1;
@@ -108,8 +86,7 @@ fn run() -> i32 {
     let mut f = Flags { dump: indent_flags(2), ..Flags::default() };
     let mut program: Option<String> = None;
     let mut files: Vec<String> = Vec::new();
-    let mut positional: Vec<Value> = Vec::new();
-    let mut named = Map::new();
+    let mut opts = Options::new();
     let mut lib_paths: Option<Vec<String>> = None;
     let mut strings_mode = false;
     let mut json_mode = false;
@@ -121,10 +98,10 @@ fn run() -> i32 {
             if program.is_none() {
                 program = Some(a);
             } else if strings_mode {
-                positional.push(Value::string(a));
+                opts.positional(Value::from_string(a));
             } else if json_mode {
-                match json::parse_one(&a) {
-                    Ok(v) => positional.push(v),
+                match Value::parse(&a) {
+                    Ok(v) => opts.positional(v),
                     Err(_) => die("jq: invalid JSON text passed to --jsonargs"),
                 }
             } else {
@@ -200,20 +177,15 @@ fn run() -> i32 {
                     if i + 2 >= argv.len() {
                         die("jq: --arg takes two parameters (e.g. --arg varname value)");
                     }
-                    if !named.contains_key(&argv[i + 1]) {
-                        named.insert(Rc::new(argv[i + 1].clone()), Value::str(&argv[i + 2]));
-                    }
+                    opts.arg(&argv[i + 1], &argv[i + 2]);
                     i += 2;
                 }
                 "argjson" => {
                     if i + 2 >= argv.len() {
                         die("jq: --argjson takes two parameters (e.g. --argjson varname text)");
                     }
-                    if !named.contains_key(&argv[i + 1]) {
-                        match json::parse_one(&argv[i + 2]) {
-                            Ok(v) => named.insert(Rc::new(argv[i + 1].clone()), v),
-                            Err(_) => die("jq: invalid JSON text passed to --argjson"),
-                        }
+                    if opts.argjson(&argv[i + 1], &argv[i + 2]).is_err() {
+                        die("jq: invalid JSON text passed to --argjson");
                     }
                     i += 2;
                 }
@@ -222,9 +194,9 @@ fn run() -> i32 {
                     if i + 2 >= argv.len() {
                         die(&format!("jq: --{} takes two parameters (e.g. --{} varname filename)", long, long));
                     }
-                    if !named.contains_key(&argv[i + 1]) {
+                    if !opts.has_named(&argv[i + 1]) {
                         match load_file(&argv[i + 2], raw) {
-                            Ok(v) => named.insert(Rc::new(argv[i + 1].clone()), v),
+                            Ok(v) => opts.named(&argv[i + 1], v),
                             Err(e) => {
                                 eprintln!("jq: Bad JSON in --{} {} {}: {}", long, argv[i + 1], argv[i + 2], e);
                                 return ERROR_SYSTEM;
@@ -242,16 +214,16 @@ fn run() -> i32 {
                 }
                 "help" => usage(0),
                 "version" => {
-                    println!("jq-{}", VERSION);
+                    println!("jq-{}", rjq::VERSION);
                     return OK;
                 }
                 "build-configuration" => {
-                    println!("rjq (Rattle)");
+                    println!("{}", rjq::BUILD_CONFIGURATION);
                     return OK;
                 }
                 "run-tests" => {
                     let rest: Vec<String> = argv[i + 1..].to_vec();
-                    return testrun::run(&rest, lib_paths.unwrap_or_default());
+                    return rjq::run_tests(&rest, lib_paths.unwrap_or_default());
                 }
                 "debug-dump-disasm" => f.disasm = true,
                 "debug-trace" | "debug-trace=all" => {}
@@ -282,7 +254,7 @@ fn run() -> i32 {
                 'e' => f.exit_status = true,
                 'h' => usage(0),
                 'V' => {
-                    println!("jq-{}", VERSION);
+                    println!("jq-{}", rjq::VERSION);
                     return OK;
                 }
                 'L' => {
@@ -328,9 +300,9 @@ fn run() -> i32 {
     if f.no_color {
         color = false;
     }
-    let mut colors = json::Colors::default_set();
+    let mut colors = Colors::jq_default();
     if let Ok(spec) = std::env::var("JQ_COLORS") {
-        match json::Colors::parse(&spec) {
+        match Colors::parse(&spec) {
             Some(c) => colors = c,
             None => eprintln!("Failed to set $JQ_COLORS"),
         }
@@ -339,10 +311,10 @@ fn run() -> i32 {
     let origin = origin_dir();
 
     let (src, prog_dir) = if f.from_file {
-        match io::read_file(&program) {
+        match rjq::read_file(&program) {
             Ok(b) => {
                 let dir = std::path::Path::new(&program).parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|| ".".to_string());
-                (json::utf8_lossy(b), if dir.is_empty() { ".".to_string() } else { dir })
+                (rjq::text_from_bytes(b), if dir.is_empty() { ".".to_string() } else { dir })
             }
             Err(e) => {
                 eprintln!("jq: {}", e);
@@ -352,50 +324,40 @@ fn run() -> i32 {
     } else {
         (program.clone(), ".".to_string())
     };
-    let mut args_obj = Map::new();
-    args_obj.insert(builtins::key("positional"), Value::arr(positional));
-    args_obj.insert(builtins::key("named"), Value::obj(named.clone()));
-    let mut vars: Vec<(String, Value)> = Vec::new();
-    for (k, v) in named.entries() {
-        vars.push((k.as_str().to_string(), v.clone()));
+    for p in lib_paths.iter() {
+        opts.library_path(p);
     }
-    vars.push(("ARGS".to_string(), Value::obj(args_obj)));
-    vars.push(("JQ_BUILD_CONFIGURATION".to_string(), Value::str("rjq (Rattle)")));
-
-    let opts = program::Options { lib_paths: lib_paths.clone(), origin: origin.clone(), prog_dir };
-    let compiled = match program::compile(&src, &vars, &opts) {
+    opts.origin(&origin);
+    opts.program_dir(&prog_dir);
+    let compiled = match Program::compile(&src, &opts) {
         Ok(c) => c,
         Err(errs) => {
-            eprint!("{}", program::report(&errs, &src));
+            eprint!("{}", CompileError::report(&errs, &src));
             return ERROR_COMPILE;
         }
     };
     if f.disasm {
-        print!("{}", compile::disasm(&compiled.prog));
+        print!("{}", compiled.disasm());
         println!();
     }
 
-    let style = json::Style {
-        pretty: f.dump & PRETTY != 0,
-        indent: ((f.dump >> 8) & 7) as usize,
-        tab: f.dump & TAB != 0,
-        sort_keys: f.sort_keys,
-        ascii: f.ascii,
-        colors: if color { Some(colors) } else { None },
+    let layout = if f.dump & TAB != 0 {
+        Style::tabs()
+    } else if f.dump & PRETTY != 0 {
+        Style::pretty(((f.dump >> 8) & 7) as usize)
+    } else {
+        Style::compact()
     };
+    let style = layout.sort_keys(f.sort_keys).ascii(f.ascii).colors(if color { Some(colors) } else { None });
+    let raw_ascii = Style::compact().ascii(true);
 
     if files.is_empty() {
         files.push("-".to_string());
     }
-    let inputs = io::Inputs::new(files, f.raw_input, f.slurp, f.stream, f.seq, f.stream_errors, f.strict);
-    let mut ctx = Ctx::new();
-    ctx.search_list = lib_paths.iter().map(|p| p.to_string()).collect();
-    ctx.jq_origin = Value::str(&origin);
-    ctx.prog_origin = Value::str(&std::env::current_dir().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default());
-    ctx.module_meta = compiled.module_meta.clone();
-    ctx.debug_style = json::Style { pretty: false, indent: 0, tab: false, ..style.clone() };
-    ctx.inputs = Some(Box::new(inputs));
-    let mut machine = vm::Vm::new(compiled.prog.clone(), compiled.globals.clone(), ctx);
+    let input_opts = InputOptions { raw: f.raw_input, slurp: f.slurp, stream: f.stream, seq: f.seq, stream_errors: f.stream_errors, strict: f.strict };
+    let mut machine = compiled.runner();
+    machine.set_inputs(Inputs::files(files, &input_opts));
+    machine.set_debug_style(&style);
 
     let stdout = std::io::stdout();
     let mut out = std::io::BufWriter::with_capacity(1 << 16, stdout.lock());
@@ -404,36 +366,27 @@ fn run() -> i32 {
     // The last input outlives its run and is never freed: freeing a big document piece by piece
     // just before exit costs up to a third of the run.
     if f.null_input {
-        ret = process(&mut machine, Value::Null, &f, &style, &mut out);
+        ret = process(&mut machine, Value::null(), &f, &style, &raw_ascii, &mut out);
     } else {
         loop {
-            let failures = machine.ctx.inputs.as_ref().map(|s| s.failures()).unwrap_or(0);
-            if failures != 0 {
+            if machine.input_failures() != 0 {
                 break;
             }
-            let next = match machine.ctx.inputs.as_mut() {
-                Some(src) => src.next_input(),
-                None => None,
-            };
-            match next {
+            match machine.next_input() {
                 Some(Ok(v)) => {
-                    machine.ctx.set_keep(Some(v.clone()));
-                    ret = process(&mut machine, v, &f, &style, &mut out);
+                    machine.hold_input(Some(&v));
+                    ret = process(&mut machine, v, &f, &style, &raw_ascii, &mut out);
                     if ret <= 0 && ret != OK_NO_OUTPUT {
                         last_result = if ret != OK_NULL_KIND { 1 } else { 0 };
                     }
-                    if machine.halted {
+                    if machine.halted() {
                         break;
                     }
-                    if !machine.ctx.inputs.as_mut().map(|s| s.finished()).unwrap_or(false) {
-                        machine.ctx.set_keep(None);
+                    if !machine.inputs_finished() {
+                        machine.hold_input(None);
                     }
                 }
-                Some(Err(e)) => {
-                    let m = match e.as_str() {
-                        Some(s) => s.to_string(),
-                        None => json::to_json(&e),
-                    };
+                Some(Err(m)) => {
                     let _ = out.flush();
                     if !f.seq {
                         ret = ERROR_UNKNOWN;
@@ -446,14 +399,14 @@ fn run() -> i32 {
             }
         }
     }
-    if machine.ctx.inputs.as_ref().map(|s| s.failures()).unwrap_or(0) != 0 {
+    if machine.input_failures() != 0 {
         ret = ERROR_SYSTEM;
     }
     if out.flush().is_err() {
         eprintln!("jq: error: writing output failed: Broken pipe");
         ret = ERROR_SYSTEM;
     }
-    std::mem::forget(machine.ctx.take_keep());
+    machine.leak_held_input();
     if f.exit_status {
         if ret != OK_NO_OUTPUT {
             return ret.abs();
@@ -468,25 +421,11 @@ fn run() -> i32 {
 }
 
 fn load_file(path: &str, raw: bool) -> Result<Value, String> {
-    let bytes = io::read_file(path)?;
+    let bytes = rjq::read_file(path)?;
     if raw {
-        return Ok(Value::string(json::utf8_lossy(bytes)));
+        return Ok(Value::from_string(rjq::text_from_bytes(bytes)));
     }
-    let mut p = json::Parser::new(false, false, false);
-    p.feed(&bytes, true);
-    let mut vals = Vec::new();
-    while let Some(r) = p.next() {
-        match r {
-            json::Parsed::Value(v) => vals.push(v),
-            json::Parsed::Error(e) => {
-                return Err(match e.as_str() {
-                    Some(s) => s.to_string(),
-                    None => json::to_json(&e),
-                })
-            }
-        }
-    }
-    Ok(Value::arr(vals))
+    Ok(Value::array(Value::parse_all_bytes(&bytes)?))
 }
 
 fn origin_dir() -> String {
@@ -504,21 +443,23 @@ fn isatty(fd: i32) -> bool {
     }
 }
 
-fn process<W: Write>(machine: &mut vm::Vm, input: Value, f: &Flags, style: &json::Style, out: &mut W) -> i32 {
+fn process<W: Write>(machine: &mut Run, input: Value, f: &Flags, style: &Style, raw_ascii: &Style, out: &mut W) -> i32 {
     let mut ret = OK_NO_OUTPUT;
     machine.start(input);
     let mut buf = String::new();
-    loop {
-        match machine.next() {
-            Some(vm::Step::Out(v)) => {
+    while let Some(step) = machine.next() {
+        match step {
+            Ok(v) => {
                 buf.clear();
-                if f.raw_output && v.is_string() {
+                if f.raw_output && v.kind() == Kind::String {
                     let s = v.as_str().unwrap_or("");
                     if f.ascii {
-                        json::dump_string(s, true, &mut buf);
+                        if v.write_json(raw_ascii, &mut buf, out).is_err() {
+                            return ERROR_SYSTEM;
+                        }
                     } else if f.raw_output0 && s.contains('\0') {
                         let _ = out.flush();
-                        eprintln!("jq: error (at {}): Cannot dump a string containing NUL with --raw-output0 option", position(machine));
+                        eprintln!("jq: error (at {}): Cannot dump a string containing NUL with --raw-output0 option", machine.input_position());
                         return ERROR_UNKNOWN;
                     } else if out.write_all(s.as_bytes()).is_err() {
                         // Written directly: copying a large string into the buffer would double memory.
@@ -526,11 +467,11 @@ fn process<W: Write>(machine: &mut vm::Vm, input: Value, f: &Flags, style: &json
                     }
                     ret = OK;
                 } else {
-                    ret = if matches!(v, Value::False | Value::Null) { OK_NULL_KIND } else { OK };
+                    ret = if matches!(v.kind(), Kind::False | Kind::Null) { OK_NULL_KIND } else { OK };
                     if f.seq {
                         buf.push('\u{1e}');
                     }
-                    if json::dump_to(&v, style, &mut buf, out).is_err() {
+                    if v.write_json(style, &mut buf, out).is_err() {
                         return ERROR_SYSTEM;
                     }
                 }
@@ -547,36 +488,24 @@ fn process<W: Write>(machine: &mut vm::Vm, input: Value, f: &Flags, style: &json
                     let _ = out.flush();
                 }
             }
-            Some(vm::Step::Err(e)) => {
+            Err(e @ Error::Raised(_)) => {
                 let _ = out.flush();
-                let pos = position(machine);
-                match &e {
-                    Value::Str(_) | Value::Tiny(..) => eprintln!("jq: error (at {}): {}", pos, e.as_str().unwrap_or("")),
-                    other => eprintln!("jq: error (at {}) (not a string): {}", pos, json::to_json(other)),
-                }
+                eprint!("{}", e.report(&machine.input_position()));
                 return ERROR_UNKNOWN;
             }
-            Some(vm::Step::Halt(code, msg)) => {
+            Err(Error::Halt(code, msg)) => {
                 let _ = out.flush();
-                machine.halted = true;
                 match msg {
-                    Some(v @ (Value::Str(_) | Value::Tiny(..))) => {
+                    Some(v) if v.kind() == Kind::String => {
                         let _ = std::io::stderr().write_all(v.as_str().unwrap_or("").as_bytes());
                     }
-                    Some(Value::Null) | None => {}
-                    Some(v) => eprintln!("{}", json::to_json(&v)),
+                    Some(v) if v.kind() == Kind::Null => {}
+                    None => {}
+                    Some(v) => eprintln!("{}", v.to_json(&Style::compact())),
                 }
                 return code;
             }
-            None => break,
         }
     }
     ret
-}
-
-fn position(machine: &vm::Vm) -> String {
-    match machine.ctx.inputs.as_ref() {
-        Some(s) => s.position(),
-        None => "<unknown>".to_string(),
-    }
 }
