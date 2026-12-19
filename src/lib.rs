@@ -640,11 +640,29 @@ impl Run {
     /// The machine lets go of it before it changes the input in place.
     pub fn hold_input(&mut self, input: Option<&Value>) {
         self.vm.ctx.set_keep(input.map(|v| v.0.clone()));
+        self.vm.ctx.held = None;
+        self.vm.ctx.spare = None;
     }
 
-    /// Never frees the held input; for a process that is about to exit.
+    /// Keeps a result after it is written, if nothing else holds it, so `leak_held_input` can skip
+    /// freeing it; the next kept result frees this one.
+    #[inline]
+    pub fn keep_result(&mut self, v: Value) {
+        let alone = match &v.0 {
+            value::Value::Arr(a) => Rc::strong_count(a) == 1,
+            value::Value::Obj(m) => Rc::strong_count(m) == 1,
+            _ => false,
+        };
+        if alone {
+            self.vm.ctx.spare = Some(v.0);
+        }
+    }
+
+    /// Never frees the held input, or what the run kept; for a process that is about to exit.
     pub fn leak_held_input(&mut self) {
         std::mem::forget(self.vm.ctx.take_keep());
+        std::mem::forget(self.vm.ctx.held.take());
+        std::mem::forget(self.vm.ctx.spare.take());
     }
 }
 

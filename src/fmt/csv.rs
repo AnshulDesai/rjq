@@ -212,14 +212,17 @@ pub fn number(b: &[u8]) -> Option<Value> {
 }
 
 // A CSV field without quotes or `\r`, read straight from the input; None leaves `pos` alone.
-fn plain(d: &[u8], pos: &mut usize) -> Option<(Value, Option<u8>)> {
+fn plain(d: &[u8], t: Option<&str>, pos: &mut usize) -> Option<(Value, Option<u8>)> {
     let start = *pos;
+    if d.get(start) == Some(&b'"') {
+        return quoted_plain(d, t, pos);
+    }
     let mut i = start;
     while i < d.len() {
         let c = d[i];
         if c == b',' || c == b'\n' {
             *pos = i + 1;
-            return Some((plain_value(&d[start..i]), Some(c)));
+            return Some((plain_value(d, t, start, i), Some(c)));
         }
         if c == b'\r' || c == b'"' {
             return None;
@@ -227,36 +230,76 @@ fn plain(d: &[u8], pos: &mut usize) -> Option<(Value, Option<u8>)> {
         i += 1;
     }
     *pos = i;
-    Some((plain_value(&d[start..i]), None))
+    Some((plain_value(d, t, start, i), None))
 }
 
-fn plain_value(b: &[u8]) -> Value {
+// A quoted field with no `""` inside, closed right before a separator, newline or the end.
+fn quoted_plain(d: &[u8], t: Option<&str>, pos: &mut usize) -> Option<(Value, Option<u8>)> {
+    let start = *pos + 1;
+    let mut j = start;
+    while j < d.len() && d[j] != b'"' {
+        j += 1;
+    }
+    let next = match d.get(j + 1) {
+        _ if j >= d.len() => return None,
+        None => None,
+        Some(&c) if c == b',' || c == b'\n' => Some(c),
+        Some(_) => return None,
+    };
+    *pos = if next.is_some() { j + 2 } else { j + 1 };
+    Some((text_at(d, t, start, j), next))
+}
+
+// d[s..e] as a string; `t`, the same bytes known to be UTF-8, spares checking them again.
+fn text_at(d: &[u8], t: Option<&str>, s: usize, e: usize) -> Value {
+    if let Some(x) = t.and_then(|t| t.get(s..e)) {
+        return Value::str(x);
+    }
+    match std::str::from_utf8(&d[s..e]) {
+        Ok(x) => Value::str(x),
+        Err(_) => Value::string(json::utf8_lossy(d[s..e].to_vec())),
+    }
+}
+
+fn plain_value(d: &[u8], t: Option<&str>, s: usize, e: usize) -> Value {
+    let b = &d[s..e];
     match b {
         b"" => Value::Null,
         b"true" => Value::True,
         b"false" => Value::False,
         _ => match number(b) {
             Some(v) => v,
-            None => match std::str::from_utf8(b) {
-                Ok(s) => Value::str(s),
-                Err(_) => Value::string(json::utf8_lossy(b.to_vec())),
-            },
+            None => text_at(d, t, s, e),
         },
     }
 }
 
 /// The next row at `pos` as an array, or `None` at the end of input.
 pub fn next_row(d: &[u8], pos: &mut usize, tsv: bool) -> Option<Value> {
-    let mut fields = Vec::new();
+    let mut width = 0;
+    next_row_sized(d, None, pos, tsv, &mut width)
+}
+
+/// `next_row` where `t`, if given, is `d` as text; sizes the row for `width` fields, then sets it.
+pub fn next_row_sized(d: &[u8], t: Option<&str>, pos: &mut usize, tsv: bool, width: &mut usize) -> Option<Value> {
+    let mut fields = Vec::with_capacity(*width);
+    let row = next_fields(d, t, pos, tsv, &mut fields);
+    *width = fields.len();
+    row.map(|()| Value::arr(fields))
+}
+
+// Out of line: inlined into its callers, it measured slower on the JSON benchmarks too.
+#[inline(never)]
+fn next_fields(d: &[u8], t: Option<&str>, pos: &mut usize, tsv: bool, fields: &mut Vec<Value>) -> Option<()> {
     loop {
         let at = *pos;
-        let quick = if tsv { None } else { plain(d, pos) };
+        let quick = if tsv { None } else { plain(d, t, pos) };
         if let Some((v, next)) = quick {
             match next {
                 None if fields.is_empty() && *pos == at => return None,
                 None | Some(b'\n') => {
                     fields.push(v);
-                    return Some(Value::arr(fields));
+                    return Some(());
                 }
                 _ => {
                     fields.push(v);
@@ -269,7 +312,7 @@ pub fn next_row(d: &[u8], pos: &mut usize, tsv: bool) -> Option<Value> {
             None if fields.is_empty() && f.bytes.is_empty() && !f.quote => return None,
             None | Some(b'\n') => {
                 fields.push(value(f));
-                return Some(Value::arr(fields));
+                return Some(());
             }
             _ => fields.push(value(f)),
         }

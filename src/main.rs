@@ -721,6 +721,7 @@ fn process<W: Write>(machine: &mut Run, input: Value, f: &Flags, style: &Style, 
                     if f.unbuffered {
                         let _ = out.flush();
                     }
+                    machine.keep_result(v);
                     continue;
                 }
                 buf.clear();
@@ -760,6 +761,7 @@ fn process<W: Write>(machine: &mut Run, input: Value, f: &Flags, style: &Style, 
                 if f.unbuffered {
                     let _ = out.flush();
                 }
+                machine.keep_result(v);
             }
             Err(e @ Error::Raised(_)) => {
                 let _ = out.flush();

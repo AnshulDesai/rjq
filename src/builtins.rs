@@ -66,6 +66,11 @@ pub struct Ctx {
     keep: Option<Value>,
     /// The program has iterated the kept input, so its parts may be shared only through `keep`.
     kept_open: bool,
+    /// The values the last `fromyaml` and the like read, kept like `keep` so they aren't freed
+    /// piece by piece before exit. Dropped before anything shared is changed in place.
+    pub held: Option<Value>,
+    /// The last result, which nothing else holds, kept for the same reason.
+    pub spare: Option<Value>,
 }
 
 impl Ctx {
@@ -98,11 +103,23 @@ impl Ctx {
     /// `keep` is dropped so the change, and later ones, need no copy.
     #[inline]
     pub fn release(&mut self, v: &Value) {
+        if self.held.is_some() {
+            self.unhold(v);
+        }
         if self.keep.is_none() {
             return;
         }
         if (self.kept_open && is_shared(v)) || self.is_kept(v) {
             self.keep = None;
+        }
+    }
+
+    // Out of line, as `held` is rare and `release` is inlined into the VM's hot paths.
+    #[cold]
+    #[inline(never)]
+    fn unhold(&mut self, v: &Value) {
+        if is_shared(v) {
+            self.held = None;
         }
     }
 
@@ -131,6 +148,8 @@ impl Ctx {
             keys: json::KeyCache::new(),
             keep: None,
             kept_open: false,
+            held: None,
+            spare: None,
         }
     }
 
@@ -1622,7 +1641,7 @@ pub fn call(id: usize, ctx: &mut Ctx, input: Value, args: Vec<Value>) -> R {
     let a1 = || args.get(1).cloned().unwrap_or(Value::Null);
     let a2 = || args.get(2).cloned().unwrap_or(Value::Null);
     match TABLE[id].2 {
-        N::FromFmt => crate::jaq::from_format(&input, r0.as_str().unwrap_or("")).map_err(|e| Raise::Error(Value::string(e))),
+        N::FromFmt => from_held(ctx, &input, r0),
         N::ToFmt => crate::jaq::to_format(&input, r0.as_str().unwrap_or("")).map_err(|e| Raise::Error(Value::string(e))),
         N::TextOp => crate::jaq::text_op(&input, r0.as_str().unwrap_or("")).map_err(|e| Raise::Error(Value::string(e))),
         N::ToBytes => crate::jaq::to_bytes(&input).map_err(|e| Raise::Error(Value::string(e))),
@@ -1931,6 +1950,17 @@ pub fn call(id: usize, ctx: &mut Ctx, input: Value, args: Vec<Value>) -> R {
             None => Err(type_error(&input, "number required")),
         },
     }
+}
+
+// `_from`, keeping what it read in `ctx.held`; the last read is dropped first, so only one is kept.
+#[inline(never)]
+fn from_held(ctx: &mut Ctx, input: &Value, name: &Value) -> R {
+    ctx.held = None;
+    let r = crate::jaq::from_format(input, name.as_str().unwrap_or("")).map_err(|e| Raise::Error(Value::string(e)))?;
+    if let Value::Arr(a) = &r {
+        ctx.held = a.first().cloned();
+    }
+    Ok(r)
 }
 
 pub fn kind_of(v: &Value) -> Kind {

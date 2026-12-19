@@ -185,6 +185,10 @@ pub struct FileInputs {
     yaml: Option<yaml::Docs<String>>,
     lines: usize,
     failures: u32,
+    // How many fields the last CSV or TSV row had.
+    width: usize,
+    // A CSV or TSV file that is UTF-8, in place of `data`, so fields need no check of their own.
+    text: Option<String>,
 }
 
 impl FileInputs {
@@ -205,6 +209,16 @@ impl FileInputs {
             yaml: None,
             lines: 0,
             failures: 0,
+            width: 0,
+            text: None,
+        }
+    }
+
+    // The current file's bytes.
+    fn bytes(&self) -> &[u8] {
+        match &self.text {
+            Some(s) => s.as_bytes(),
+            None => &self.data,
         }
     }
 
@@ -221,6 +235,7 @@ impl FileInputs {
             let f = self.files[self.next_file].clone();
             self.next_file += 1;
             self.data = Vec::new();
+            self.text = None;
             self.reader = None;
             self.pos = 0;
             self.queue = Vec::new();
@@ -256,6 +271,12 @@ impl FileInputs {
                 eprintln!("jq: error: {}", crate::io::os_error_text(&e));
                 self.failures += 1;
                 continue;
+            }
+            if matches!(self.fmt, Format::Csv | Format::Tsv) {
+                match String::from_utf8(std::mem::take(&mut self.data)) {
+                    Ok(s) => self.text = Some(s),
+                    Err(e) => self.data = e.into_bytes(),
+                }
             }
             if !self.lazy() && !stream {
                 let data = std::mem::take(&mut self.data);
@@ -312,7 +333,13 @@ impl FileInputs {
                     }
                 }
             }
-            Format::Csv | Format::Tsv => csv::next_row(&self.data, &mut self.pos, self.fmt == Format::Tsv).map(Ok),
+            Format::Csv | Format::Tsv => {
+                let tsv = self.fmt == Format::Tsv;
+                match &self.text {
+                    Some(s) => csv::next_row_sized(s.as_bytes(), Some(s), &mut self.pos, tsv, &mut self.width).map(Ok),
+                    None => csv::next_row_sized(&self.data, None, &mut self.pos, tsv, &mut self.width).map(Ok),
+                }
+            }
             Format::Cbor => {
                 let r = cbor::next(&self.data, &mut self.pos);
                 if let Some(Err(_)) = r {
@@ -355,7 +382,8 @@ impl FileInputs {
 
     fn line_now(&self) -> usize {
         if self.lazy() {
-            json::count_newlines(&self.data[..self.pos.min(self.data.len())])
+            let d = self.bytes();
+            json::count_newlines(&d[..self.pos.min(d.len())])
         } else {
             self.lines
         }
@@ -411,7 +439,7 @@ impl InputSource for FileInputs {
         if self.slurp {
             return self.slurped;
         }
-        self.next_file >= self.files.len() && self.reader.is_none() && self.pos >= self.data.len() && self.taken >= self.queue.len() && self.pending.is_none() && self.yaml.is_none()
+        self.next_file >= self.files.len() && self.reader.is_none() && self.pos >= self.bytes().len() && self.taken >= self.queue.len() && self.pending.is_none() && self.yaml.is_none()
     }
 }
 

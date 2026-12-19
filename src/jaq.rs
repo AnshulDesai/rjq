@@ -49,6 +49,7 @@ fn bytes(v: &Value) -> Result<&[u8], String> {
 }
 
 /// `fromyaml` and the like: `[values, error]`, where the error, or null, follows the values read before it.
+#[inline(never)]
 pub fn from_format(input: &Value, name: &str) -> Result<Value, String> {
     let fail = |what: &str, e: String| Value::string(format!("cannot parse {} as {}: {}", show(input), what, e));
     let (vals, err) = match name {
@@ -84,7 +85,8 @@ pub fn from_format(input: &Value, name: &str) -> Result<Value, String> {
             let d = bytes(input)?;
             let mut pos = 0;
             let mut vals = Vec::new();
-            while let Some(row) = csv::next_row(d, &mut pos, name == "tsv") {
+            let mut width = 0;
+            while let Some(row) = csv::next_row_sized(d, input.as_str(), &mut pos, name == "tsv", &mut width) {
                 vals.push(row);
             }
             (vals, None)
@@ -94,6 +96,7 @@ pub fn from_format(input: &Value, name: &str) -> Result<Value, String> {
 }
 
 /// `toyaml` and the like.
+#[inline(never)]
 pub fn to_format(input: &Value, name: &str) -> Result<Value, String> {
     let fail = |what: &str, e: String| format!("cannot serialise {} as {}: {}", show(input), what, e);
     let mut s = String::new();
@@ -117,6 +120,7 @@ pub fn to_format(input: &Value, name: &str) -> Result<Value, String> {
 }
 
 /// `tobytes`: a string's bytes, or an array of bytes and strings, flattened.
+#[inline(never)]
 pub fn to_bytes(input: &Value) -> Result<Value, String> {
     if let Value::Bytes(_) = input {
         return Ok(input.clone());
@@ -168,6 +172,7 @@ const HTML_PATS: [&str; 5] = ["<", ">", "&", "'", "\""];
 const HTML_REPS: [&str; 5] = ["&lt;", "&gt;", "&amp;", "&apos;", "&quot;"];
 
 /// One of jaq's string builtins on `input`.
+#[inline(never)]
 pub fn text_op(input: &Value, name: &str) -> Result<Value, String> {
     let s = text(input)?;
     let out = match name {
@@ -327,6 +332,7 @@ pub fn ilogb(x: f64) -> f64 {
 }
 
 /// `repl`: reads programs line by line from the terminal and prints what each gives on `input`.
+#[inline(never)]
 pub fn repl(input: &Value, ctx: &Ctx) {
     let tty = std::fs::OpenOptions::new().read(true).write(true).open("/dev/tty");
     if let Ok(t) = tty {

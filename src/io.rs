@@ -19,6 +19,20 @@ impl Reader {
         }
     }
 
+    // Appends the rest of the input.
+    fn read_rest(&mut self, buf: &mut Vec<u8>) -> std::io::Result<usize> {
+        match self {
+            Reader::Stdin(r) => r.read_to_end(buf),
+            Reader::File(r) => {
+                // Room for the whole file up front, so the buffer is never copied as it grows.
+                if let Ok(m) = r.get_ref().metadata() {
+                    buf.reserve(m.len() as usize + 1);
+                }
+                r.read_to_end(buf)
+            }
+        }
+    }
+
     // Appends up to one block of input.
     fn read_block(&mut self, buf: &mut Vec<u8>) -> std::io::Result<usize> {
         let old = buf.len();
@@ -221,30 +235,56 @@ impl Inputs {
         self.filename.as_deref()
     }
 
+    /// Opens the next raw input file unless one is open; false at the end of all input.
+    fn open_raw(&mut self) -> bool {
+        while self.cur.is_none() {
+            if self.next_file >= self.files.len() {
+                return false;
+            }
+            let f = self.files[self.next_file].clone();
+            self.next_file += 1;
+            self.line = 0;
+            if f == "-" {
+                self.cur = Some(Reader::Stdin(BufReader::with_capacity(1 << 16, std::io::stdin())));
+                self.filename = Some("<stdin>".to_string());
+            } else {
+                self.filename = Some(f.clone());
+                match File::open(&f) {
+                    Ok(file) => self.cur = Some(Reader::File(BufReader::with_capacity(1 << 16, file))),
+                    Err(e) => {
+                        eprintln!("jq: error: Could not open {}: {}", f, os_error_text(&e));
+                        self.failures += 1;
+                    }
+                }
+            }
+        }
+        true
+    }
+
+    /// `-Rs`: every raw input file whole, read in one go rather than line by line.
+    fn read_all_raw(&mut self) -> Vec<u8> {
+        let mut all = Vec::new();
+        while self.open_raw() {
+            let from = all.len();
+            let r = match self.cur.as_mut() {
+                Some(r) => r.read_rest(&mut all),
+                None => continue,
+            };
+            self.line = crate::json::count_newlines(&all[from..]) as u64;
+            if let Err(e) = r {
+                eprintln!("jq: error: {}", os_error_text(&e));
+                self.failures += 1;
+            }
+            self.cur = None;
+        }
+        all
+    }
+
     /// Reads the next line, opening files in turn. `None` at the end of all input.
     fn read_more(&mut self) -> Option<Vec<u8>> {
         loop {
-            if self.cur.is_none() {
-                if self.next_file >= self.files.len() {
-                    return None;
-                }
-                let f = self.files[self.next_file].clone();
-                self.next_file += 1;
-                self.line = 0;
-                if f == "-" {
-                    self.cur = Some(Reader::Stdin(BufReader::with_capacity(1 << 16, std::io::stdin())));
-                    self.filename = Some("<stdin>".to_string());
-                } else {
-                    self.filename = Some(f.clone());
-                    match File::open(&f) {
-                        Ok(file) => self.cur = Some(Reader::File(BufReader::with_capacity(1 << 16, file))),
-                        Err(e) => {
-                            eprintln!("jq: error: Could not open {}: {}", f, os_error_text(&e));
-                            self.failures += 1;
-                            continue;
-                        }
-                    }
-                }
+            if self.cur.is_none() && !self.open_raw() {
+                return None;
             }
             let mut buf = Vec::new();
             let r = match self.cur.as_mut() {
@@ -277,10 +317,7 @@ impl Inputs {
                 return None;
             }
             self.slurped = true;
-            let mut all = Vec::new();
-            while let Some(b) = self.read_more() {
-                all.extend_from_slice(&b);
-            }
+            let all = self.read_all_raw();
             return Some(Ok(Value::string(crate::json::utf8_lossy(all))));
         }
         let mut acc: Option<Vec<u8>> = None;
