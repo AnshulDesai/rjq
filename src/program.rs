@@ -93,6 +93,12 @@ fn needed(lib: &[LibDef], mut wanted: Vec<(String, usize)>) -> Result<Vec<FuncDe
         parsed.push(None);
     }
     while let Some((name, arity)) = wanted.pop() {
+        // The compiler may swap these calls for the named ones (see Compiler::call_func).
+        if name == "sub" {
+            wanted.push(("_lsub".to_string(), arity));
+        } else if name == "gsub" {
+            wanted.push(("_lgsub".to_string(), arity));
+        }
         for (i, d) in lib.iter().enumerate() {
             if parsed[i].is_none() && d.name == name && d.arity == arity {
                 let defs = parse_lib_def(d)?;
