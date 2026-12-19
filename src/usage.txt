@@ -41,6 +41,13 @@ Command options:
       --stream-errors       implies --stream and report parse error as
                             an array;
       --seq                 parse input/output as application/json-seq;
+      --raw-input0          read input like -R, split on NUL instead;
+      --from format         read input in the format: raw, raw0, json,
+                            cbor, yaml, toml, xml, csv or tsv;
+      --to format           write output in the format, as for --from;
+  -i, --in-place            overwrite each input file with its output;
+  -o, --output file         write output to the file, in the format of
+                            its extension unless --to, -r or -j says;
   -f, --from-file           load the filter from a file;
   -L, --library-path dir    search modules from the directory;
       --arg name value      set $name to the string value;

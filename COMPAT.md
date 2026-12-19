@@ -17,3 +17,33 @@ rjq matches jq 1.8.1 by default. It differs only where jq is clearly wrong or li
 | Empty regex matches in non-ASCII text | matches inside a character's bytes (`"日本" \| [match(""; "g").offset]` gives `[0,1,1,1,2,2,2]`) | one match per character boundary (`[0,1,2]`) | Affects `match`, `gsub`, `splits` and the like with empty matches |
 | Results and errors sent to the same file (`> out 2>&1`) | errors can come before earlier results, because stdout is buffered | in the order they happen | Each stream on its own is identical |
 | NUL bytes in JSON input | accepted inside a number and cut there (`1\u0000.5` reads as `1`); without a trailing newline the rest of the line is dropped | a parse error | jq reads input as C strings |
+
+## Extensions over jq
+
+rjq has jaq's format and file options, which jq 1.8.1 lacks: `--from FORMAT`, `--to FORMAT` (`raw`, `raw0`, `json`, `cbor`, `yaml`, `toml`, `xml`, `csv`, `tsv`), `--raw-input0`, `-i`/`--in-place` and `-o`/`--output FILE`. Without them rjq behaves exactly as jq. `--stream`, `--seq` and `--strict` apply to JSON input only.
+
+## Differences from jaq 3.2
+
+The options above follow jaq 3.2 except in these places.
+
+| Area | jaq 3.2 | rjq | Why |
+|---|---|---|---|
+| Number output | its own forms: `Infinity`, `NaN`, `1.0`, `+1.5` and `007.5` from CSV | jq 1.8.1's: `1.7976931348623157e+308`, `null`, `1`, `1.5`, `7.5` | One number printer, jq's; jaq's forms aren't always JSON |
+| CBOR byte strings | kept as byte strings, printed as `b"\x01\xff"` | text strings, bad UTF-8 replaced by U+FFFD | rjq has no byte-string value; `b"..."` isn't JSON |
+| CBOR map keys that aren't text | kept as values (`{1:2}`) | the key's JSON text (`{"1":2}`) | jq objects have string keys only |
+| CBOR tags other than 2 and 3 (bignums) | `unsupported tag: N` | the tagged item, tag ignored | RFC 8949 lets decoders skip unknown tags; self-described CBOR (tag 55799) then reads |
+| CBOR `undefined` | `unsupported simple value: 23` | `null` | RFC 8949 section 6.1 maps it to null for JSON |
+| Writing computed whole numbers as CBOR | `1.5*2` is the float 3.0 | the integer 3 | rjq doesn't track whether a computed number came from a float; a number that prints without a point or exponent is an integer |
+| Writing `-0` and NaN as CBOR | `-0` from JSON is the integer 0; NaN is `f9 fe00` | the float -0.0; NaN is `f9 7e00` | rjq keeps the sign of zero; `7e00` is RFC 8949's preferred NaN |
+| CSV and TSV fields with bad UTF-8 | kept as raw bytes | replaced by U+FFFD | As `-R` does in jq |
+| `-R` and `--from raw` on CRLF lines | strips `\r\n` | strips only `\n` | jq's `-R` |
+| `--raw-input0` on an empty file | one empty string (none on empty stdin) | no input from either | Same as empty stdin and as `-R` |
+| `-s` with several files | one array per file, and `-n` runs once per file | one array for all files, one run | jq's `-s` and `-n` |
+| `-s` with `--from toml` | ignored | an array of the files' tables | `-s` always gives an array, as in jq |
+| Input format picked from a file's extension | always, so `jaq . x.yaml` reads YAML | only with `-i` | Without the new flags rjq reads JSON, as jq |
+| Output format of `-i` | JSON unless `--to`, so a TOML file becomes JSON | the file's own format unless `--to`, `-r` or `-j` | Rewriting a file in place shouldn't change its format |
+| A runtime error, or a CSV/TSV row that isn't an array of scalars | `Error: ...`, exit 2 or 5, stops | `jq: error (at file:line): ...`, exit 5, goes on with the next input | jq's handling of runtime errors; `-o` and `-i` still leave their file alone after any error |
+| Input parse errors | `Error: failed to parse: msg` | `jq: parse error: msg`, with jaq's message for CBOR | rjq's error prefix, as for JSON |
+| Errors for missing files and bad options | `Error: x: No such file or directory (os error 2)` | `jq: error: Could not open x: No such file or directory` | jq's wording |
+| Mode of a new `-o` file | 0600 | 0666 minus the umask, or the old file's mode | As a shell redirect; jaq's comes from its temp file |
+| Colored output | YAML is colored too | only JSON is colored | The format writers have no color support yet |

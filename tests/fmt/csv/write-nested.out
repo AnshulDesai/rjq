@@ -1,0 +1,3 @@
+--- stderr
+jq: error (at <unknown>): expected table field (null, bool, number, or string), found [1]
+--- exit 5

@@ -4,6 +4,7 @@
 mod ast;
 mod builtins;
 mod compile;
+mod fmt;
 mod io;
 mod json;
 mod lexer;
@@ -21,6 +22,7 @@ mod vm;
 
 use std::rc::Rc;
 
+pub use fmt::Format;
 pub use value::Kind;
 
 /// The jq version that rjq matches.
@@ -194,6 +196,11 @@ impl Value {
         let mut out = String::new();
         json::dump(&self.0, &style.0, &mut out);
         out
+    }
+
+    /// Appends the value in `format` (not JSON or raw text) to `out`, as jaq writes it; `join` is `-j`.
+    pub fn write_format(&self, format: Format, sort_keys: bool, join: bool, out: &mut Vec<u8>) -> Result<(), String> {
+        fmt::write(&self.0, format, sort_keys, join, out)
     }
 
     /// Appends the JSON text to `buf`, writing `buf` out to `w` whenever it grows large; the rest stays in `buf`.
@@ -488,6 +495,8 @@ pub struct InputOptions {
     pub stream_errors: bool,
     /// Rejects what jq 1.8.1 accepts beyond RFC 8259, as `--strict`.
     pub strict: bool,
+    /// The input format, as `--from`; `Raw` is `-R`.
+    pub format: Format,
 }
 
 /// Where `input` and `inputs` read from.
@@ -496,7 +505,13 @@ pub struct Inputs(Box<dyn builtins::InputSource>);
 impl Inputs {
     /// The files in order, `-` meaning stdin, read as jq reads them.
     pub fn files(files: Vec<String>, opts: &InputOptions) -> Inputs {
-        Inputs(Box::new(io::Inputs::new(files, opts.raw, opts.slurp, opts.stream, opts.seq, opts.stream_errors, opts.strict)))
+        match opts.format {
+            Format::Json | Format::Raw => {
+                let raw = opts.raw || opts.format == Format::Raw;
+                Inputs(Box::new(io::Inputs::new(files, raw, opts.slurp, opts.stream, opts.seq, opts.stream_errors, opts.strict)))
+            }
+            f => Inputs(Box::new(fmt::FileInputs::new(files, f, opts.slurp))),
+        }
     }
 
     /// Values already parsed.

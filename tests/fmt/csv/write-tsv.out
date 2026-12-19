@@ -1,0 +1,4 @@
+1	a\tb\\c\n\r\0		false	1.5
+x y
+--- stderr
+--- exit 0

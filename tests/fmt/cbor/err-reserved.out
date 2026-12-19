@@ -1,0 +1,4 @@
+1
+--- stderr
+jq: parse error: lexing failed at byte 1
+--- exit 5

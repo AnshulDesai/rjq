@@ -106,6 +106,26 @@ jq: 1 compile error
 
 Errors start with `jq:` on purpose, so tools that parse jq's errors keep working.
 
+rjq also has jaq's format and file options, which jq lacks:
+
+- `--from FORMAT` and `--to FORMAT` read and write `raw`, `raw0`, `json`, `cbor`, `yaml`, `toml`, `xml`, `csv` or `tsv`. CSV and TSV rows are arrays.
+- `--raw-input0` reads NUL-separated strings, as `-R` reads lines.
+- `-i`/`--in-place` replaces each input file with its output, in the file's own format. A file is left alone if its run fails.
+- `-o FILE`/`--output FILE` writes the output to `FILE`, in the format its extension names.
+
+```console
+$ printf 'name,age\nana,31\n' | rjq -c --from csv .
+["name","age"]
+["ana",31]
+
+$ rjq -n --to csv '["a", 1, null, true]'
+"a",1,,true
+
+$ rjq -i '.version += 1' package.json
+```
+
+[COMPAT.md](COMPAT.md#differences-from-jaq-32) lists where these differ from jaq 3.2.
+
 ## Performance
 
 Time and peak memory against jq 1.8.1 (C) and [jaq](https://github.com/01mf02/jaq) 3.2 (Rust). Lower is better; the best in each row is in bold.

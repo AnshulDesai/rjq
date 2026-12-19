@@ -1,0 +1,4 @@
+-n
+--to
+csv
+[1,"a\"b",null,true,false,1.5,"x,y\n"], [], ["é"], [nan, infinite, -infinite]

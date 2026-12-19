@@ -1,0 +1,3 @@
+["a,b","c\nd","e\"f","ghi","unterminated"]
+--- stderr
+--- exit 0

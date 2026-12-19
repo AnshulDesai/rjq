@@ -1,0 +1,3 @@
+--- stderr
+jq: error (at <unknown>): expected table row (array), found 1
+--- exit 5

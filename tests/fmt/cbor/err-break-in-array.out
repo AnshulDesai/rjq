@@ -1,0 +1,3 @@
+--- stderr
+jq: parse error: unexpected break
+--- exit 5

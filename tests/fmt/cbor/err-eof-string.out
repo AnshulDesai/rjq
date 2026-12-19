@@ -1,0 +1,3 @@
+--- stderr
+jq: parse error: failed to fill whole buffer
+--- exit 5

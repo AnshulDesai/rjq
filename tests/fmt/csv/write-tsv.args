@@ -1,0 +1,4 @@
+-n
+--to
+tsv
+[1,"a\tb\\c\n\r\u0000",null,false,1.5], ["x y"]

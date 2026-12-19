@@ -1,0 +1,4 @@
+-n
+--to
+cbor
+[range(25)], [range(300)|.%2]

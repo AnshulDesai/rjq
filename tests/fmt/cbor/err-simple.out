@@ -1,0 +1,3 @@
+--- stderr
+jq: parse error: unsupported simple value: 16
+--- exit 5

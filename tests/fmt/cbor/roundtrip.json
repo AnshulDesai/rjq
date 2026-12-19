@@ -1,0 +1,6 @@
+{"id":1,"name":"ana","tags":["a","bc"],"score":0.25,"active":true,"none":null,"nested":{"deep":[1,[2,[3,{"x":"y"}]]]}}
+[-1,0,1,1.5,-2.25,0.000125,123456789012,"unicode é 日本 😀","esc \" \\ \n \t \u0000"]
+"just a string"
+{}
+[]
+18446744073709551616

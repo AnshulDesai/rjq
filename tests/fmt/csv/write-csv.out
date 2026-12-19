@@ -1,0 +1,7 @@
+1,"a""b",,true,false,1.5,"x,y
+"
+
+"é"
+NaN,Infinity,-Infinity
+--- stderr
+--- exit 0

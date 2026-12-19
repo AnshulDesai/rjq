@@ -1,0 +1,3 @@
+["a\rb","c\r"]
+--- stderr
+--- exit 0

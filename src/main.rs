@@ -1,6 +1,6 @@
 //! rjq: a jq-compatible JSON processor, written in Rattle. The CLI on top of the rjq library.
 
-use rjq::{Colors, CompileError, Error, InputOptions, Inputs, Kind, Options, Program, Run, Style, Value};
+use rjq::{Colors, CompileError, Error, Format, InputOptions, Inputs, Kind, Options, Program, Run, Style, Value};
 use std::io::Write;
 
 const OK: i32 = 0;
@@ -10,7 +10,7 @@ const ERROR_COMPILE: i32 = 3;
 const OK_NO_OUTPUT: i32 = -4;
 const ERROR_UNKNOWN: i32 = 5;
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Flags {
     slurp: bool,
     raw_output: bool,
@@ -32,6 +32,19 @@ struct Flags {
     exit_status: bool,
     strict: bool,
     disasm: bool,
+    /// `--from`, `-R` or `--raw-input0` was given; else `-i` goes by each file's extension.
+    from_set: bool,
+    from: Format,
+    /// `--to`, set until `-r`, `-j` or `--raw-output0` replaces it, as in jaq.
+    to: Option<Format>,
+    /// An output flag was given, so `-o`'s extension doesn't pick the format.
+    to_set: bool,
+    /// `-j` itself, not the join that `--raw-output0` implies.
+    join_flag: bool,
+    in_place: bool,
+    output: Option<String>,
+    /// The output format when it isn't JSON or raw text.
+    fmt_out: Option<Format>,
 }
 
 const PRETTY: u32 = 1;
@@ -119,23 +132,40 @@ fn run() -> i32 {
             match long {
                 "slurp" => f.slurp = true,
                 "strict" => f.strict = true,
-                "raw-output" => f.raw_output = true,
+                "raw-output" => raw_flag(&mut f),
                 "raw-output0" => {
                     f.raw_output = true;
                     f.join = true;
                     f.raw_output0 = true;
+                    f.to = None;
+                    f.to_set = true;
                 }
-                "join-output" => {
-                    f.raw_output = true;
-                    f.join = true;
-                }
+                "join-output" => join_flag(&mut f),
                 "compact-output" => f.dump &= !(TAB | indent_flags(7)),
                 "color-output" => f.color = true,
                 "monochrome-output" => f.no_color = true,
                 "ascii-output" => f.ascii = true,
                 "unbuffered" => f.unbuffered = true,
                 "sort-keys" => f.sort_keys = true,
-                "raw-input" => f.raw_input = true,
+                "raw-input" => set_from(&mut f, Format::Raw),
+                "raw-input0" => set_from(&mut f, Format::Raw0),
+                "from" | "to" => {
+                    let name = if i + 1 < argv.len() { Format::parse(&argv[i + 1]) } else { None };
+                    match name {
+                        Some(x) if long == "from" => set_from(&mut f, x),
+                        Some(x) => set_to(&mut f, x),
+                        None => die(&format!("jq: --{} expects a data format (possible values: {})", long, Format::ALL)),
+                    }
+                    i += 1;
+                }
+                "in-place" => f.in_place = true,
+                "output" => {
+                    if i + 1 >= argv.len() {
+                        die("jq: --output expects a path");
+                    }
+                    f.output = Some(argv[i + 1].clone());
+                    i += 1;
+                }
                 "null-input" => f.null_input = true,
                 "from-file" => f.from_file = true,
                 "binary" => {}
@@ -237,17 +267,22 @@ fn run() -> i32 {
         while k < shorts.len() {
             match shorts[k] {
                 's' => f.slurp = true,
-                'r' => f.raw_output = true,
-                'j' => {
-                    f.raw_output = true;
-                    f.join = true;
-                }
+                'r' => raw_flag(&mut f),
+                'j' => join_flag(&mut f),
                 'c' => f.dump &= !(TAB | indent_flags(7)),
                 'C' => f.color = true,
                 'M' => f.no_color = true,
                 'a' => f.ascii = true,
                 'S' => f.sort_keys = true,
-                'R' => f.raw_input = true,
+                'R' => set_from(&mut f, Format::Raw),
+                'i' => f.in_place = true,
+                'o' => {
+                    if i + 1 >= argv.len() {
+                        die("jq: -o expects a path");
+                    }
+                    f.output = Some(argv[i + 1].clone());
+                    i += 1;
+                }
                 'n' => f.null_input = true,
                 'f' => f.from_file = true,
                 'b' => {}
@@ -293,6 +328,9 @@ fn run() -> i32 {
                 color = false;
             }
         }
+    }
+    if f.in_place || f.output.is_some() {
+        color = false;
     }
     if f.color {
         color = true;
@@ -351,22 +389,86 @@ fn run() -> i32 {
     let style = layout.sort_keys(f.sort_keys).ascii(f.ascii).colors(if color { Some(colors) } else { None });
     let raw_ascii = Style::compact().ascii(true);
 
-    if files.is_empty() {
+    let no_files = files.is_empty();
+    if no_files {
         files.push("-".to_string());
     }
-    let input_opts = InputOptions { raw: f.raw_input, slurp: f.slurp, stream: f.stream, seq: f.seq, stream_errors: f.stream_errors, strict: f.strict };
+    let input_opts = InputOptions {
+        raw: f.raw_input,
+        slurp: f.slurp,
+        stream: f.stream,
+        seq: f.seq,
+        stream_errors: f.stream_errors,
+        strict: f.strict,
+        format: f.from,
+    };
+    if f.in_place && !no_files {
+        return in_place(&compiled, &files, &f, &style, &raw_ascii, &input_opts);
+    }
+    let mut fo = f.clone();
+    let to = if f.to_set { f.to } else { f.output.as_deref().and_then(Format::from_path) };
+    apply_to(&mut fo, to);
     let mut machine = compiled.runner();
     machine.set_inputs(Inputs::files(files, &input_opts));
     machine.set_debug_style(&style);
-
-    let stdout = std::io::stdout();
-    let mut out = std::io::BufWriter::with_capacity(1 << 16, stdout.lock());
-    let mut ret = OK_NO_OUTPUT;
-    let mut last_result: i32 = -1;
     // The last input outlives its run and is never freed: freeing a big document piece by piece
     // just before exit costs up to a third of the run.
+    let o = match &f.output {
+        None => {
+            let stdout = std::io::stdout();
+            let mut out = std::io::BufWriter::with_capacity(1 << 16, stdout.lock());
+            drive(&mut machine, &fo, &style, &raw_ascii, &mut out)
+        }
+        Some(path) => {
+            let (tmp, file) = match temp_beside(path) {
+                Ok(t) => t,
+                Err(e) => {
+                    eprintln!("jq: error: Could not open {}: {}", path, os_text(&e));
+                    return ERROR_SYSTEM;
+                }
+            };
+            let mut out = std::io::BufWriter::with_capacity(1 << 16, file);
+            let mut o = drive(&mut machine, &fo, &style, &raw_ascii, &mut out);
+            drop(out);
+            if !finish(&tmp, path, o.bad) {
+                o.ret = ERROR_SYSTEM;
+            }
+            o
+        }
+    };
+    machine.leak_held_input();
+    exit_code(&f, &o)
+}
+
+/// How a run over some inputs ended.
+struct Outcome {
+    ret: i32,
+    last_result: i32,
+    /// An error, parse error, unreadable file or halt: `-o` and `-i` then leave their file alone.
+    bad: bool,
+}
+
+fn exit_code(f: &Flags, o: &Outcome) -> i32 {
+    if f.exit_status {
+        if o.ret != OK_NO_OUTPUT {
+            return o.ret.abs();
+        }
+        return match o.last_result {
+            -1 => 4,
+            0 => 1,
+            _ => 0,
+        };
+    }
+    if o.ret > 0 { o.ret } else { 0 }
+}
+
+fn drive<W: Write>(machine: &mut Run, f: &Flags, style: &Style, raw_ascii: &Style, out: &mut W) -> Outcome {
+    let mut ret = OK_NO_OUTPUT;
+    let mut last_result: i32 = -1;
+    let mut bad = false;
     if f.null_input {
-        ret = process(&mut machine, Value::null(), &f, &style, &raw_ascii, &mut out);
+        ret = process(machine, Value::null(), f, style, raw_ascii, out);
+        bad = ret > 0;
     } else {
         loop {
             if machine.input_failures() != 0 {
@@ -375,7 +477,10 @@ fn run() -> i32 {
             match machine.next_input() {
                 Some(Ok(v)) => {
                     machine.hold_input(Some(&v));
-                    ret = process(&mut machine, v, &f, &style, &raw_ascii, &mut out);
+                    ret = process(machine, v, f, style, raw_ascii, out);
+                    if ret > 0 {
+                        bad = true;
+                    }
                     if ret <= 0 && ret != OK_NO_OUTPUT {
                         last_result = if ret != OK_NULL_KIND { 1 } else { 0 };
                     }
@@ -390,6 +495,7 @@ fn run() -> i32 {
                     let _ = out.flush();
                     if !f.seq {
                         ret = ERROR_UNKNOWN;
+                        bad = true;
                         eprintln!("jq: parse error: {}", m);
                         break;
                     }
@@ -401,23 +507,173 @@ fn run() -> i32 {
     }
     if machine.input_failures() != 0 {
         ret = ERROR_SYSTEM;
+        bad = true;
     }
     if out.flush().is_err() {
         eprintln!("jq: error: writing output failed: Broken pipe");
         ret = ERROR_SYSTEM;
+        bad = true;
     }
-    machine.leak_held_input();
-    if f.exit_status {
-        if ret != OK_NO_OUTPUT {
-            return ret.abs();
+    Outcome { ret, last_result, bad: bad || machine.halted() }
+}
+
+// -r, -j and --raw-output0 replace an earlier --to, and --to replaces them, as in jaq.
+fn raw_flag(f: &mut Flags) {
+    f.raw_output = true;
+    f.to = None;
+    f.to_set = true;
+}
+
+fn join_flag(f: &mut Flags) {
+    f.join = true;
+    f.join_flag = true;
+    if f.to.is_none() {
+        f.raw_output = true;
+    }
+    f.to_set = true;
+}
+
+fn set_to(f: &mut Flags, x: Format) {
+    f.to = Some(x);
+    f.raw_output = false;
+    f.raw_output0 = false;
+    f.join = f.join_flag;
+    f.to_set = true;
+}
+
+fn set_from(f: &mut Flags, x: Format) {
+    f.from_set = true;
+    f.raw_input = x == Format::Raw;
+    f.from = x;
+}
+
+// Turns the chosen output format into jq's flags, or the format writer.
+fn apply_to(f: &mut Flags, to: Option<Format>) {
+    match to {
+        Some(Format::Raw) => f.raw_output = true,
+        Some(Format::Raw0) => {
+            f.raw_output = true;
+            f.join = true;
+            f.raw_output0 = true;
         }
-        return match last_result {
-            -1 => 4,
-            0 => 1,
-            _ => 0,
-        };
+        Some(Format::Json) | None => {}
+        Some(x) => f.fmt_out = Some(x),
     }
-    if ret > 0 { ret } else { 0 }
+}
+
+// Runs the program over each file on its own and replaces the file with the output, as jaq's -i.
+fn in_place(compiled: &Program, files: &[String], f: &Flags, style: &Style, raw_ascii: &Style, opts: &InputOptions) -> i32 {
+    // jaq writes -o's file too, which gets no output.
+    let empty = match &f.output {
+        Some(path) => match temp_beside(path) {
+            Ok((tmp, _)) => Some((tmp, path.clone())),
+            Err(e) => {
+                eprintln!("jq: error: Could not open {}: {}", path, os_text(&e));
+                return ERROR_SYSTEM;
+            }
+        },
+        None => None,
+    };
+    let mut total = Outcome { ret: OK_NO_OUTPUT, last_result: -1, bad: false };
+    let mut k = 0;
+    while k < files.len() && !total.bad {
+        let file = &files[k];
+        k += 1;
+        let mut fo = f.clone();
+        let mut fopts = opts.clone();
+        if !f.from_set {
+            fopts.format = Format::from_path(file).unwrap_or(Format::Json);
+        }
+        apply_to(&mut fo, if f.to_set { f.to } else { Format::from_path(file) });
+        let mut machine = compiled.runner();
+        machine.set_inputs(Inputs::files(vec![file.clone()], &fopts));
+        machine.set_debug_style(style);
+        let o = if file == "-" {
+            let stdout = std::io::stdout();
+            let mut out = std::io::BufWriter::with_capacity(1 << 16, stdout.lock());
+            drive(&mut machine, &fo, style, raw_ascii, &mut out)
+        } else {
+            let (tmp, handle) = match temp_beside(file) {
+                Ok(t) => t,
+                Err(e) => {
+                    eprintln!("jq: error: Could not open {}: {}", file, os_text(&e));
+                    total.ret = ERROR_SYSTEM;
+                    total.bad = true;
+                    break;
+                }
+            };
+            let mut out = std::io::BufWriter::with_capacity(1 << 16, handle);
+            let mut o = drive(&mut machine, &fo, style, raw_ascii, &mut out);
+            drop(out);
+            if !finish(&tmp, file, o.bad) {
+                o.ret = ERROR_SYSTEM;
+                o.bad = true;
+            }
+            o
+        };
+        if k == files.len() {
+            machine.leak_held_input();
+        }
+        if o.ret != OK_NO_OUTPUT {
+            total.ret = o.ret;
+        }
+        if o.last_result != -1 {
+            total.last_result = o.last_result;
+        }
+        total.bad = o.bad;
+    }
+    if let Some((tmp, path)) = empty {
+        if !finish(&tmp, &path, total.bad) {
+            total.ret = ERROR_SYSTEM;
+        }
+    }
+    exit_code(f, &total)
+}
+
+// A new file next to `path` that output goes to until it replaces `path`.
+fn temp_beside(path: &str) -> std::io::Result<(std::path::PathBuf, std::fs::File)> {
+    let p = std::path::Path::new(path);
+    let dir = match p.parent() {
+        Some(d) if !d.as_os_str().is_empty() => d.to_path_buf(),
+        _ => std::path::PathBuf::from("."),
+    };
+    let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let mut n = 0;
+    loop {
+        let tmp = dir.join(format!(".{}.rjq{}-{}", name, std::process::id(), n));
+        match std::fs::OpenOptions::new().write(true).create_new(true).open(&tmp) {
+            Ok(file) => return Ok((tmp, file)),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && n < 1000 => n += 1,
+            Err(e) => return Err(e),
+        }
+    }
+}
+
+// Moves `tmp` over `path`, keeping `path`'s permissions, or deletes it after a failed run.
+fn finish(tmp: &std::path::Path, path: &str, bad: bool) -> bool {
+    if bad {
+        let _ = std::fs::remove_file(tmp);
+        return true;
+    }
+    if let Ok(m) = std::fs::metadata(path) {
+        let _ = std::fs::set_permissions(tmp, m.permissions());
+    }
+    match std::fs::rename(tmp, path) {
+        Ok(()) => true,
+        Err(e) => {
+            let _ = std::fs::remove_file(tmp);
+            eprintln!("jq: error: Could not write {}: {}", path, os_text(&e));
+            false
+        }
+    }
+}
+
+fn os_text(e: &std::io::Error) -> String {
+    let s = e.to_string();
+    match s.find(" (os error") {
+        Some(i) => s[..i].to_string(),
+        None => s,
+    }
 }
 
 fn load_file(path: &str, raw: bool) -> Result<Value, String> {
@@ -447,9 +703,26 @@ fn process<W: Write>(machine: &mut Run, input: Value, f: &Flags, style: &Style, 
     let mut ret = OK_NO_OUTPUT;
     machine.start(input);
     let mut buf = String::new();
+    let mut fbuf: Vec<u8> = Vec::new();
     while let Some(step) = machine.next() {
         match step {
             Ok(v) => {
+                if let Some(fmt) = f.fmt_out {
+                    fbuf.clear();
+                    if let Err(m) = v.write_format(fmt, f.sort_keys, f.join, &mut fbuf) {
+                        let _ = out.flush();
+                        eprintln!("jq: error (at {}): {}", machine.input_position(), m);
+                        return ERROR_UNKNOWN;
+                    }
+                    ret = if matches!(v.kind(), Kind::False | Kind::Null) { OK_NULL_KIND } else { OK };
+                    if out.write_all(&fbuf).is_err() {
+                        return ERROR_SYSTEM;
+                    }
+                    if f.unbuffered {
+                        let _ = out.flush();
+                    }
+                    continue;
+                }
                 buf.clear();
                 if f.raw_output && v.kind() == Kind::String {
                     let s = v.as_str().unwrap_or("");
