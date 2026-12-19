@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Generates random jq programs, inputs and flags, and compares rjq with jq byte for byte.
 
-Usage: genfuzz.py SEED COUNT [rjq]. Compares exit code, stdout and stderr.
+Usage: genfuzz.py [SEED [COUNT [rjq]]] (default seed 1, count 2000). Compares exit code, stdout and stderr.
 """
 import json
 import os
@@ -135,9 +135,9 @@ def run(exe, args, data):
 
 
 def main():
-    random.seed(int(sys.argv[1]))
+    random.seed(int(sys.argv[1]) if len(sys.argv) > 1 else 1)
     compared = differ = 0
-    for _ in range(int(sys.argv[2])):
+    for _ in range(int(sys.argv[2]) if len(sys.argv) > 2 else 2000):
         prog = expr()
         if random.random() < 0.1:
             prog = "$v as $w | " + prog if random.random() < 0.5 else prog

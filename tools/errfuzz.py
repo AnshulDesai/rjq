@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Mutates programs from jq's test files and checks rjq's compile errors match jq's byte for byte.
 
-Usage: errfuzz.py SEED COUNT [rjq]
+Usage: errfuzz.py [SEED [COUNT [rjq]]] (default seed 1, count 2000)
 """
 import os
 import random
@@ -60,10 +60,10 @@ def run(exe, prog):
 
 
 def main():
-    random.seed(int(sys.argv[1]))
+    random.seed(int(sys.argv[1]) if len(sys.argv) > 1 else 1)
     pool = seeds()
     compared = differ = 0
-    for i in range(int(sys.argv[2])):
+    for i in range(int(sys.argv[2]) if len(sys.argv) > 2 else 2000):
         prog = mutate(random.choice(pool)) if i % 10 else random.choice(pool)
         jc, je = run("jq", prog)
         if jc is None:
