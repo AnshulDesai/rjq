@@ -1,0 +1,64 @@
+-- The vocabulary of rjq's proved contracts for `@uri` and `@urid`.
+
+pub mod Lemmas
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌%◌
+from Rattle.core.specs.Text.Str use is_utf8
+from native.Bool use eqb, leb, ltb
+from std.Bool use Bool, cond, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+
+-- jq's `@uri` keeps the unreserved bytes of RFC 3986: `A-Z`, `a-z`, `0-9` and `-_.~`.
+abbrev pub is_unreserved : ℕ → Bool
+is_unreserved b =
+    (leb 0x30 b && leb b 0x39) || (leb 0x41 b && leb b 0x5a) || (leb 0x61 b && leb b 0x7a)
+    || eqb b 0x2d || eqb b 0x5f || eqb b 0x2e || eqb b 0x7e
+
+-- An uppercase hex digit, for a number below 16.
+abbrev pub hex_digit : ℕ → ℕ
+hex_digit n = cond (ltb n 10) (0x30 + n) (0x37 + n)
+
+abbrev pub escape : ℕ → List ℕ
+escape b = cond (is_unreserved b) [ b ] [ 0x25, hex_digit (b / 16), hex_digit (b % 16) ]
+
+-- `@uri` writes every other byte of the text's UTF-8 as `%XX`.
+abbrev pub uri_encode : List ℕ → List ℕ
+uri_encode [] = []
+uri_encode (b ∷ rest) = escape b ++ uri_encode rest
+
+-- `@urid` reads hex digits of either case.
+abbrev pub hex_value : ℕ → Option ℕ
+hex_value c =
+    cond (leb 0x30 c && leb c 0x39) (some (c - 0x30))
+      (cond (leb 0x41 c && leb c 0x46) (some (c - 0x37))
+        (cond (leb 0x61 c && leb c 0x66) (some (c - 0x57)) none))
+
+abbrev pub prepend : ℕ → Option (List ℕ) → Option (List ℕ)
+prepend c (some rest) = some (c ∷ rest)
+prepend _ none = none
+
+abbrev pub percent : Option ℕ → Option ℕ → Option (List ℕ) → Option (List ℕ)
+percent (some high) (some low) rest = prepend (high * 16 + low) rest
+percent _ _ _ = none
+
+-- Each `%` takes two hex digits; any other byte stands for itself.
+abbrev pub unescape : List ℕ → Option (List ℕ)
+unescape [] = some []
+unescape (c ∷ []) = cond (eqb c 0x25) none (some [ c ])
+unescape (c ∷ d ∷ []) = cond (eqb c 0x25) none (prepend c (unescape (d ∷ [])))
+unescape (c ∷ d ∷ e ∷ rest) =
+    cond (eqb c 0x25) (percent (hex_value d) (hex_value e) (unescape rest))
+      (prepend c (unescape (d ∷ e ∷ rest)))
+
+abbrev pub checked : Option (List ℕ) → Option (List ℕ)
+checked (some bytes) = cond (is_utf8 bytes) (some bytes) none
+checked none = none
+
+-- rjq decodes the whole text, then checks that the bytes are UTF-8, which jq 1.8.1 does per escape.
+abbrev pub uri_decode : List ℕ → Option (List ℕ)
+uri_decode s = checked (unescape s)
+
+-- What a decoder that has written `out` will return, given what the rest decodes to.
+abbrev pub after : List ℕ → Option (List ℕ) → Option (List ℕ)
+after out (some rest) = some (out ++ rest)
+after _ none = none

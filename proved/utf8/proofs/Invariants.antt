@@ -1,0 +1,22 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌
+from Rattle.rjq_utf8.crate.given use replace_bad-given
+from Rattle.rjq_utf8.specs use decode, lossy
+from native.List use length
+from std.List use ◌++◌
+from std.Path use ◌≡◌
+
+-- The text so far, then what the bytes left decode to, is the whole text.
+abbrev pub replace_bad {𝓁} : replace_bad-given {𝓁, _}
+replace_bad = record {
+  loop-c = λ now.
+      (now.out ++ decode now.need now.cp now.least now.c-iterator ≡ lossy now.b.now)
+      × (now.left ≡ length now.c-iterator)
+      × (now.need ≤ now.left)
+      × (now.need ≤ 3)
+      × (now.cp < 0x8000)
+      × (2 ≤ now.need → now.cp < 0x200)
+      × (3 ≤ now.need → now.cp < 8);
+}

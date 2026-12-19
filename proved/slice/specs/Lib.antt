@@ -1,0 +1,50 @@
+-- The vocabulary of rjq's proved index and slice contracts.
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌
+from RattleGenerated.Prelude use Err, Ok, Result
+from RattleIntegers.Integer use ℤ, negative_part, positive_part
+from Rattle.rjq_slice.types use SetError
+from native.Bool use eqb, leb, ltb
+from std.Bool use Bool, cond
+from std.Option use Option, none, some
+
+abbrev pub IfSome : {X : Type 0} → Option X → (X → Type 0) → Type 0
+IfSome none P = Unit
+IfSome (some x) P = P x
+
+abbrev pub IfOk : {X E : Type 0} → Result X E → (X → Type 0) → Type 0
+IfOk (Ok x) P = P x
+IfOk (Err e) P = Unit
+
+-- jq's parse_slice (jv_aux.c) rounds start down and clamps it to [0, len]; its INT_MAX cap is below len's own.
+abbrev pub slice_start : ℕ → ℤ → ℕ
+slice_start len start = cond (ltb 0 (negative_part start)) 0 (cond (ltb (positive_part start) len) (positive_part start) len)
+
+-- A still-negative end becomes start; an end inside the items rounds up if it had a fraction, and stops at len.
+abbrev pub slice_end : ℕ → ℕ → ℤ → Bool → ℕ
+slice_end len s end frac = cond (ltb 0 (negative_part end)) s
+    (cond (ltb (positive_part end) len) (cond frac (positive_part end + 1) (positive_part end)) len)
+
+-- jq 1.8.1's parse_slice after its float steps, ending with `if (end < start) end = start`.
+abbrev pub slice : ℕ → ℤ → ℤ → Bool → ℕ × ℕ
+slice len start end frac = cond (ltb (slice_end len (slice_start len start) end frac) (slice_start len start))
+    (slice_start len start, slice_start len start)
+    (slice_start len start, slice_end len (slice_start len start) end frac)
+
+-- jq's jv_get adds len to a negative index, and an index outside [0, len) gives null.
+abbrev pub index : ℕ → ℤ → Option ℕ
+index len idx = cond (eqb (negative_part idx) 0)
+    (cond (ltb (positive_part idx) len) (some (positive_part idx)) none)
+    (cond (leb (negative_part idx) len) (some (len - negative_part idx)) none)
+
+-- jq caps array indices at 2^29 - 1 since its fix for CVE-2024-23337, a signed overflow in jvp_array_write.
+abbrev pub max_index : ℕ
+max_index = 536870911
+
+-- jq's jv_array_set: a negative index counts from the end, and must then be in [0, max_index].
+abbrev pub set_at : ℕ → Result ℕ SetError
+set_at i = cond (leb i max_index) (Ok i) (Err SetError.TooLarge)
+
+abbrev pub set_index : ℕ → ℤ → Result ℕ SetError
+set_index len idx = cond (eqb (negative_part idx) 0) (set_at (positive_part idx))
+    (cond (leb (negative_part idx) len) (set_at (len - negative_part idx)) (Err SetError.Negative))

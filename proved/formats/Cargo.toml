@@ -1,0 +1,9 @@
+# The cargo build of this crate reads gen/lib.rs, which tools/strip_contracts.py writes from src/lib.rt.
+[package]
+name = "rjq_formats"
+version = "0.2.0"
+edition = "2024"
+license = "MIT"
+
+[lib]
+path = "gen/lib.rs"

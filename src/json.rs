@@ -870,52 +870,7 @@ pub fn decode_string(t: &[u8]) -> Result<String, String> {
     Ok(utf8_lossy(out))
 }
 
-/// Replaces invalid UTF-8 with U+FFFD, as jq does for every string it builds.
-pub fn utf8_lossy(bytes: Vec<u8>) -> String {
-    match String::from_utf8(bytes) {
-        Ok(s) => s,
-        Err(e) => replace_bad(e.as_bytes()),
-    }
-}
-
-// jq's jvp_utf8_next: one U+FFFD per bad sequence, which covers a whole surrogate, overlong form or
-// truncated tail, and stops early at a byte that isn't a continuation.
-fn replace_bad(b: &[u8]) -> String {
-    let mut out = String::new();
-    let mut i = 0;
-    while i < b.len() {
-        let c = b[i];
-        let len = match c {
-            0x00..=0x7f => 1,
-            0xc2..=0xdf => 2,
-            0xe0..=0xef => 3,
-            0xf0..=0xf4 => 4,
-            _ => 0,
-        };
-        if len == 0 {
-            out.push('\u{fffd}');
-            i += 1;
-            continue;
-        }
-        if i + len > b.len() {
-            out.push('\u{fffd}');
-            break;
-        }
-        let mut cp = (c as u32) & [0x7f, 0x7f, 0x1f, 0x0f, 0x07][len];
-        let mut n = 1;
-        while n < len && (0x80..=0xbf).contains(&b[i + n]) {
-            cp = (cp << 6) | (b[i + n] as u32 & 0x3f);
-            n += 1;
-        }
-        let min = [0, 0, 0x80, 0x800, 0x10000][len];
-        match char::from_u32(cp) {
-            Some(ch) if n == len && cp >= min => out.push(ch),
-            _ => out.push('\u{fffd}'),
-        }
-        i += n;
-    }
-    out
-}
+pub use rjq_utf8::{replace_bad, utf8_lossy};
 
 /// Parses exactly one JSON value, as jq's `fromjson` and `--argjson` do.
 pub fn parse_one(text: &str) -> Result<Value, String> {

@@ -33,39 +33,21 @@ pub fn parse_slice(len: usize, slice: &Map) -> Result<(usize, usize), Value> {
         (Some(a), Some(b)) => (a, b),
         _ => return Err(err("Array/string slice indices must be integers".to_string())),
     };
+    // The offsets stay in f64 as in jq, where -1e-20 + 5 rounds to 5.
     if ds.is_nan() {
         ds = 0.0;
     }
     if ds < 0.0 {
         ds += len_f;
     }
-    if ds < 0.0 {
-        ds = 0.0;
-    }
-    if ds > len_f {
-        ds = len_f;
-    }
-    let start = if ds > i32::MAX as f64 { i32::MAX as i64 } else { ds as i64 };
     if de.is_nan() {
         de = len_f;
     }
     if de < 0.0 {
         de += len_f;
     }
-    if de < 0.0 {
-        de = start as f64;
-    }
-    let mut end = if de > i32::MAX as f64 { i32::MAX as i64 } else { de as i64 };
-    if end > len as i64 {
-        end = len as i64;
-    }
-    if end < len as i64 && (end as f64) < de {
-        end += 1;
-    }
-    if end < start {
-        end = start;
-    }
-    Ok((start as usize, end as usize))
+    let end = de as i64;
+    Ok(rjq_slice::slice(len, ds as i64, end, (end as f64) < de))
 }
 
 pub fn char_len(s: &str) -> usize {
@@ -96,14 +78,10 @@ pub fn get(t: &Value, k: &Value) -> R {
             if d.is_nan() {
                 return Ok(Value::Null);
             }
-            let mut idx = to_int(d);
-            if idx < 0 {
-                idx += a.len() as i64;
+            match rjq_slice::index(a.len(), to_int(d)) {
+                Some(i) => Ok(a[i].clone()),
+                None => Ok(Value::Null),
             }
-            if idx < 0 || idx as usize >= a.len() {
-                return Ok(Value::Null);
-            }
-            Ok(a[idx as usize].clone())
         }
         (Value::Arr(a), Value::Obj(sl)) => {
             let (s, e) = parse_slice(a.len(), sl)?;
@@ -117,14 +95,13 @@ pub fn get(t: &Value, k: &Value) -> R {
         (Value::Arr(a), Value::Arr(b)) => Ok(indexes(a, b)),
         (Value::Bytes(b), Value::Num(_) | Value::Lit(_) | Value::Short(..) | Value::Dec(..)) => {
             let d = k.as_f64().unwrap_or(0.0);
-            let mut idx = if d.is_nan() { -1 } else { to_int(d) };
-            if idx < 0 && !d.is_nan() {
-                idx += b.len() as i64;
-            }
-            if idx < 0 || idx as usize >= b.len() {
+            if d.is_nan() {
                 return Ok(Value::Null);
             }
-            Ok(Value::Num(b[idx as usize] as f64))
+            match rjq_slice::index(b.len(), to_int(d)) {
+                Some(i) => Ok(Value::Num(b[i] as f64)),
+                None => Ok(Value::Null),
+            }
         }
         (Value::Bytes(b), Value::Obj(sl)) => {
             let (s, e) = parse_slice(b.len(), sl)?;
@@ -168,19 +145,13 @@ pub fn indexes(a: &[Value], b: &[Value]) -> Value {
     Value::arr(res)
 }
 
-const MAX_INDEX: i64 = (i32::MAX >> 2) as i64;
-
 pub fn array_set(mut a: Rc<Vec<Value>>, idx: i64, v: Value) -> R {
-    let len = a.len() as i64;
-    let idx = if idx < 0 { len + idx } else { idx };
-    if idx < 0 {
-        return Err(err("Out of bounds negative array index".to_string()));
-    }
-    if idx > MAX_INDEX {
-        return Err(err("Array index too large".to_string()));
-    }
+    let i = match rjq_slice::set_index(a.len(), idx) {
+        Ok(i) => i,
+        Err(rjq_slice::SetError::Negative) => return Err(err("Out of bounds negative array index".to_string())),
+        Err(rjq_slice::SetError::TooLarge) => return Err(err("Array index too large".to_string())),
+    };
     let vec = Rc::make_mut(&mut a);
-    let i = idx as usize;
     if i >= vec.len() {
         vec.resize(i + 1, Value::Null);
     }
@@ -270,12 +241,8 @@ fn dels(t: Value, keys: &[Value]) -> R {
             for key in keys {
                 match key {
                     Value::Num(_) | Value::Lit(_) | Value::Short(..) | Value::Dec(..) => {
-                        let mut i = key.as_f64().unwrap_or(0.0) as i64;
-                        if i < 0 {
-                            i += len as i64;
-                        }
-                        if i >= 0 && (i as usize) < len {
-                            del[i as usize] = true;
+                        if let Some(i) = rjq_slice::index(len, key.as_f64().unwrap_or(0.0) as i64) {
+                            del[i] = true;
                         }
                     }
                     Value::Obj(sl) => {

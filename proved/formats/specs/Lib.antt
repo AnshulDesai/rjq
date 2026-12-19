@@ -1,0 +1,106 @@
+-- The vocabulary of rjq's proved format contracts: jq 1.8.1's @html, @sh, @csv and @tsv of a text.
+-- Each maps the text byte by byte; every byte it changes is ASCII, so this is also the map by character.
+
+from Prim.Native.Nat use ℕ
+from Rattle.rjq_formats.types use Format
+from native.Bool use eqb
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+
+-- Each byte of a text in turn, replaced by what `f` makes of it.
+abbrev pub each : (ℕ → List ℕ) → List ℕ → List ℕ
+each f [] = []
+each f (c ∷ rest) = f c ++ each f rest
+
+-- jq writes a NUL as the two characters `\0` in all four formats.
+abbrev pub nul_or : ℕ → List ℕ
+nul_or c = cond (eqb c 0) [ 92, 48 ] [ c ]
+
+-- `&` `<` `>` `'` `"` become `&amp;` `&lt;` `&gt;` `&apos;` `&quot;`.
+abbrev pub html_byte : ℕ → List ℕ
+html_byte c = cond (eqb c 38) [ 38, 97, 109, 112, 59 ] (cond (eqb c 60) [ 38, 108, 116, 59 ] (
+    cond (eqb c 62) [ 38, 103, 116, 59 ] (cond (eqb c 39) [ 38, 97, 112, 111, 115, 59 ] (
+      cond (eqb c 34) [ 38, 113, 117, 111, 116, 59 ] (nul_or c)))))
+
+abbrev pub html : List ℕ → List ℕ
+html text = each html_byte text
+
+-- Inside single quotes, `'` is written `'\''`: close, an escaped quote, reopen.
+abbrev pub sh_byte : ℕ → List ℕ
+sh_byte c = cond (eqb c 39) [ 39, 92, 39, 39 ] (nul_or c)
+
+abbrev pub sh : List ℕ → List ℕ
+sh text = [ 39 ] ++ (each sh_byte text ++ [ 39 ])
+
+-- Inside double quotes, `"` is doubled.
+abbrev pub csv_byte : ℕ → List ℕ
+csv_byte c = cond (eqb c 34) [ 34, 34 ] (nul_or c)
+
+abbrev pub csv : List ℕ → List ℕ
+csv text = [ 34 ] ++ (each csv_byte text ++ [ 34 ])
+
+-- Tab, carriage return, line feed and backslash become `\t` `\r` `\n` `\\`.
+abbrev pub tsv_byte : ℕ → List ℕ
+tsv_byte c = cond (eqb c 9) [ 92, 116 ] (cond (eqb c 13) [ 92, 114 ] (
+    cond (eqb c 10) [ 92, 110 ] (cond (eqb c 92) [ 92, 92 ] (nul_or c))))
+
+abbrev pub tsv : List ℕ → List ℕ
+tsv text = each tsv_byte text
+
+-- ---- What makes each format safe to paste
+
+abbrev pub is_in : ℕ → List ℕ → Bool
+is_in _ [] = false
+is_in c (b ∷ rest) = eqb c b || is_in c rest
+
+-- No byte of the text is one of `bad`.
+abbrev pub lacks : List ℕ → List ℕ → Bool
+lacks _ [] = true
+lacks bad (c ∷ rest) = not (is_in c bad) && lacks bad rest
+
+-- `<`, `>` and `"`, which could open a tag or close an attribute.
+abbrev pub html_markup : List ℕ
+html_markup = [ 60, 62, 34 ]
+
+-- Tab, line feed and carriage return, which could end a field or a row.
+abbrev pub tsv_breaks : List ℕ
+tsv_breaks = [ 9, 10, 13 ]
+
+abbrev pub prepend : ℕ → Option (List ℕ) → Option (List ℕ)
+prepend _ none = none
+prepend c (some rest) = some (c ∷ rest)
+
+-- How a POSIX shell (XCU 2.2) reads a word made only of quotes. Any other byte outside quotes is shell syntax.
+abbrev mutual
+  -- Outside quotes, `'` opens a quote and `\` quotes the next byte.
+  pub sh_read : List ℕ → Option (List ℕ)
+  sh_read [] = some []
+  sh_read (c ∷ rest) = cond (eqb c 39) (sh_quoted rest) (cond (eqb c 92) (sh_escaped rest) none)
+
+  -- Inside a quote each byte is itself, up to the next `'`.
+  pub sh_quoted : List ℕ → Option (List ℕ)
+  sh_quoted [] = none
+  sh_quoted (c ∷ rest) = cond (eqb c 39) (sh_read rest) (prepend c (sh_quoted rest))
+
+  pub sh_escaped : List ℕ → Option (List ℕ)
+  sh_escaped [] = none
+  sh_escaped (c ∷ rest) = prepend c (sh_read rest)
+
+-- The word that a shell gets from jq's @sh: the text, but a NUL, which no argument can hold, is `\0`.
+abbrev pub sh_word : List ℕ → List ℕ
+sh_word text = each nul_or text
+
+-- ---- The shared escaping loop: which bytes a format changes, and into what
+
+abbrev pub byte_of : Format → ℕ → List ℕ
+byte_of Format.Html c = html_byte c
+byte_of Format.Sh c = sh_byte c
+byte_of Format.Csv c = csv_byte c
+byte_of Format.Tsv c = tsv_byte c
+
+abbrev pub special : Format → ℕ → Bool
+special Format.Html c = eqb c 38 || eqb c 60 || eqb c 62 || eqb c 39 || eqb c 34 || eqb c 0
+special Format.Sh c = eqb c 39 || eqb c 0
+special Format.Csv c = eqb c 34 || eqb c 0
+special Format.Tsv c = eqb c 9 || eqb c 13 || eqb c 10 || eqb c 92 || eqb c 0

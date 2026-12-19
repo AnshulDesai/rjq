@@ -1,0 +1,57 @@
+-- `@urid` undoes `@uri`: every string comes back as it was.
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌
+from Rattle.core.specs.Text.Str use following, is_utf8, passes
+from Rattle.rjq_uri.specs use
+    checked, escape, hex_digit, hex_value, is_unreserved, prepend, unescape, uri_decode, uri_encode
+from native.Bool use eqb
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use none, some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- Every item is below 256.
+abbrev pub AreBytes : List ℕ → Type 0
+AreBytes [] = Unit {0}
+AreBytes (b ∷ rest) = (b < 256) × AreBytes rest
+
+pub utf8-bytes : (bytes : List ℕ) (count previous : ℕ) → passes bytes count previous ≡ true → AreBytes bytes
+utf8-bytes [] _ _ _ = tt
+utf8-bytes (b ∷ rest) count previous h =
+    (grind_qf h, utf8-bytes rest (cond (eqb count 0) (following b) (count - 1)) b (grind_qf h))
+
+pub plain : (c : ℕ) (t : List ℕ) → ¬ (c ≡ 37) → unescape (c ∷ t) ≡ prepend c (unescape t)
+plain c [] h = grind_qf h
+plain c (d ∷ []) h = grind_qf h
+plain c (d ∷ e ∷ t) h = grind_qf h
+
+pub good : (c d e high low : ℕ) (t : List ℕ) → c ≡ 37 → hex_value d ≡ some high → hex_value e ≡ some low
+    → unescape (c ∷ d ∷ e ∷ t) ≡ prepend (high * 16 + low) (unescape t)
+good c d e high low t h hd he = grind_qf (h, hd, he)
+
+hex-back : (n : ℕ) → n < 16 → hex_value (hex_digit n) ≡ some n
+hex-back n h = grind
+
+one : (b : ℕ) (rest : List ℕ) → b < 256 → unescape (uri_encode rest) ≡ some rest
+    → unescape (uri_encode (b ∷ rest)) ≡ some (b ∷ rest)
+one b rest hb ih = go (is_unreserved b) refl
+  where
+    go : (u : Bool) → is_unreserved b ≡ u → unescape (escape b ++ uri_encode rest) ≡ some (b ∷ rest)
+    go true e =
+        let k : escape b ≡ [ b ] = grind_qf e in
+        let n : ¬ (b ≡ 37) = λ h. grind_qf (e, h) in
+        rw k (plain b (uri_encode rest) n ∙ ap (prepend b) ih)
+    go false e =
+        let k : escape b ≡ [ 37, hex_digit (b / 16), hex_digit (b % 16) ] = grind_qf e in
+        let v : b / 16 * 16 + b % 16 ≡ b = omega in
+        rw k (good 37 (hex_digit (b / 16)) (hex_digit (b % 16)) (b / 16) (b % 16) (uri_encode rest) refl
+            (hex-back (b / 16) omega) (hex-back (b % 16) omega)
+          ∙ ap (prepend (b / 16 * 16 + b % 16)) ih ∙ ap (λ x. some (x ∷ rest)) v)
+
+pub unescape-encode : (bytes : List ℕ) → AreBytes bytes → unescape (uri_encode bytes) ≡ some bytes
+unescape-encode [] _ = refl
+unescape-encode (b ∷ rest) h = one b rest h.0 (unescape-encode rest h.1)
+
+-- The headline: decoding what `@uri` wrote gives back the string.
+pub round-trip : (s : List ℕ) → is_utf8 s ≡ true → uri_decode (uri_encode s) ≡ some s
+round-trip s h = ap checked (unescape-encode s (utf8-bytes s 0 0 h)) ∙ grind_qf h

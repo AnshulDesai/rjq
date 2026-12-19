@@ -1,0 +1,101 @@
+-- `decode` keeps text that is already UTF-8.
+mod Valid where
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌%◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Text.Utf8 use AreScalars, IsScalar, encode_all
+from Rattle.rjq_utf8.specs use decode, encode, lossy, spelled
+from native.Bool use eqb, leb, ltb
+from native.List use length
+from std.Bool use false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ap, refl, ◌∙◌, ◌≡◌
+
+pub two : (b0 b1 : ℕ) (tail : List ℕ) → 194 ≤ b0 → b0 < 224 → 128 ≤ b1 → b1 < 192 →
+    decode 0 0 0 (b0 ∷ b1 ∷ tail) ≡ encode (spelled ((b0 - 192) * 64 + (b1 - 128)) 128) ++ decode 0 0 0 tail
+two b0 b1 tail h0 h1 h2 h3 =
+    let e0 : ltb b0 128 ≡ false = grind in
+    let e1 : ltb b0 194 ≡ false = grind in
+    let e2 : ltb b0 224 ≡ true = grind in
+    let e3 : ltb (length (b1 ∷ tail)) 1 ≡ false = grind in
+    let e4 : leb 128 b1 ≡ true = grind in
+    let e5 : ltb b1 192 ≡ true = grind in
+    rw (e0, e1, e2, e3, e4, e5) refl
+
+pub three : (b0 b1 b2 : ℕ) (tail : List ℕ) → 224 ≤ b0 → b0 < 240 → 128 ≤ b1 → b1 < 192 → 128 ≤ b2 → b2 < 192 →
+    decode 0 0 0 (b0 ∷ b1 ∷ b2 ∷ tail)
+      ≡ encode (spelled (((b0 - 224) * 64 + (b1 - 128)) * 64 + (b2 - 128)) 2048) ++ decode 0 0 0 tail
+three b0 b1 b2 tail h0 h1 h2 h3 h4 h5 =
+    let e0 : ltb b0 128 ≡ false = grind in
+    let e1 : ltb b0 194 ≡ false = grind in
+    let e2 : ltb b0 224 ≡ false = grind in
+    let e3 : ltb b0 240 ≡ true = grind in
+    let e4 : ltb (length (b1 ∷ b2 ∷ tail)) 2 ≡ false = grind in
+    let e5 : leb 128 b1 ≡ true = grind in
+    let e6 : ltb b1 192 ≡ true = grind in
+    let e7 : leb 128 b2 ≡ true = grind in
+    let e8 : ltb b2 192 ≡ true = grind in
+    rw (e0, e1, e2, e3, e4, e5, e6, e7, e8) refl
+
+pub four : (b0 b1 b2 b3 : ℕ) (tail : List ℕ) → 240 ≤ b0 → b0 < 245 → 128 ≤ b1 → b1 < 192 → 128 ≤ b2 → b2 < 192 →
+    128 ≤ b3 → b3 < 192 →
+    decode 0 0 0 (b0 ∷ b1 ∷ b2 ∷ b3 ∷ tail)
+      ≡ encode (spelled ((((b0 - 240) * 64 + (b1 - 128)) * 64 + (b2 - 128)) * 64 + (b3 - 128)) 65536)
+        ++ decode 0 0 0 tail
+four b0 b1 b2 b3 tail h0 h1 h2 h3 h4 h5 h6 h7 =
+    let e0 : ltb b0 128 ≡ false = grind in
+    let e1 : ltb b0 194 ≡ false = grind in
+    let e2 : ltb b0 224 ≡ false = grind in
+    let e3 : ltb b0 240 ≡ false = grind in
+    let e4 : ltb b0 245 ≡ true = grind in
+    let e5 : ltb (length (b1 ∷ b2 ∷ b3 ∷ tail)) 3 ≡ false = grind in
+    let e6 : leb 128 b1 ≡ true = grind in
+    let e7 : ltb b1 192 ≡ true = grind in
+    let e8 : leb 128 b2 ≡ true = grind in
+    let e9 : ltb b2 192 ≡ true = grind in
+    let e10 : leb 128 b3 ≡ true = grind in
+    let e11 : ltb b3 192 ≡ true = grind in
+    rw (e0, e1, e2, e3, e4, e5, e6, e7, e8, e9, e10, e11) refl
+
+pub char_one : (c : ℕ) (tail : List ℕ) → c < 128 → decode 0 0 0 (encode c ++ tail) ≡ encode c ++ decode 0 0 0 tail
+char_one c tail h = let e : ltb c 128 ≡ true = grind in rw (e, e) refl
+
+pub char_two : (c : ℕ) (tail : List ℕ) → 128 ≤ c → c < 2048 →
+    decode 0 0 0 (encode c ++ tail) ≡ encode c ++ decode 0 0 0 tail
+char_two c tail h0 h1 =
+    let e0 : ltb c 128 ≡ false = grind in
+    let e1 : ltb c 2048 ≡ true = grind in
+    let x : (192 + c / 64 - 192) * 64 + (128 + c % 64 - 128) ≡ c = omega in
+    let s : spelled c 128 ≡ c = grind in
+    let t = two (192 + c / 64) (128 + c % 64) tail grind grind grind grind in
+    rw (e0, e1) (rw (x, s, e0, e1) at t)
+
+pub char_three : (c : ℕ) (tail : List ℕ) → IsScalar c → 2048 ≤ c → c < 65536 →
+    decode 0 0 0 (encode c ++ tail) ≡ encode c ++ decode 0 0 0 tail
+char_three c tail h h0 h1 =
+    let e0 : ltb c 128 ≡ false = grind in
+    let e1 : ltb c 2048 ≡ false = grind in
+    let e2 : ltb c 65536 ≡ true = grind in
+    let x : ((224 + c / 4096 - 224) * 64 + (128 + c / 64 % 64 - 128)) * 64 + (128 + c % 64 - 128) ≡ c = omega in
+    let s : spelled c 2048 ≡ c = grind in
+    let t = three (224 + c / 4096) (128 + c / 64 % 64) (128 + c % 64) tail grind grind grind grind grind grind in
+    rw (e0, e1, e2) (rw (x, s, e0, e1, e2) at t)
+
+pub char_four : (c : ℕ) (tail : List ℕ) → IsScalar c → 65536 ≤ c →
+    decode 0 0 0 (encode c ++ tail) ≡ encode c ++ decode 0 0 0 tail
+char_four c tail h h0 =
+    let e0 : ltb c 128 ≡ false = grind in
+    let e1 : ltb c 2048 ≡ false = grind in
+    let e2 : ltb c 65536 ≡ false = grind in
+    let x : (((240 + c / 262144 - 240) * 64 + (128 + c / 4096 % 64 - 128)) * 64 + (128 + c / 64 % 64 - 128)) * 64
+        + (128 + c % 64 - 128) ≡ c = omega in
+    let s : spelled c 65536 ≡ c = grind in
+    let t = four (240 + c / 262144) (128 + c / 4096 % 64) (128 + c / 64 % 64) (128 + c % 64) tail
+      grind grind grind grind grind grind grind grind in
+    rw (e0, e1, e2) (rw (x, s, e0, e1, e2) at t)
+
+pub char : (c : ℕ) (tail : List ℕ) → IsScalar c → decode 0 0 0 (encode c ++ tail) ≡ encode c ++ decode 0 0 0 tail
+char c tail h = grind (char_one c tail, char_two c tail, char_three c tail h, char_four c tail h)
+
+pub valid : (cs : List ℕ) → AreScalars cs → lossy (encode_all cs) ≡ encode_all cs
+valid [] _ = refl
+valid (c ∷ rest) s = char c (encode_all rest) s.0 ∙ ap (λ (t : List ℕ). encode c ++ t) (valid rest s.1)

@@ -1,0 +1,8 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+# Kernels whose contracts Rattle proves, down to the x86 code of rjq's release binary.
+rattle_library(
+    name = "rjq_formats",
+    visibility = ["//visibility:public"],
+    deps = ["@rattle//library/std"],
+)

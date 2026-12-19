@@ -1,0 +1,94 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod Decode
+pub mod Valid
+pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
+from Rattle.rjq_utf8.crate.needs use
+  spelled-returns-goal, replace_bad-loop-c-preserved-goal, replace_bad-loop-c-preserved-2-goal,
+  replace_bad-returns-goal, utf8_lossy-returns-goal
+from Rattle.rjq_utf8.crate.proofs.Valid use valid
+from Rattle.rjq_utf8.crate.proofs.Decode use ascii, bad, continues, cut_off, glue, leads, starts
+from Rattle.rjq_utf8.specs use decode, encode, is_continuation, lead, least, lossy, replacement, wants
+from native.Bool use eqb, ltb
+from std.Bool use cond, not, true, ◌||◌
+from std.Logic use inl, inr
+from std.List use [], append-nil, append_assoc, ◌∷◌, ◌++◌
+from std.Path use ◌≡◌
+
+pub utf8_lossy-returns {𝓁} : utf8_lossy-returns-goal {𝓁}
+utf8_lossy-returns known = elim known.match-from_utf8.branch [
+  | inl way ↦
+      let kept = rw way.in-Ok.is at known.from_utf8.ensures.value in
+      grind (valid kept.0.0 kept.0.1, kept.0.2)
+  | inr way ↦ grind (known.from_utf8.ensures.keeps way.in-Err.field-0 way.in-Err.is)
+]
+
+pub spelled-returns {𝓁} : spelled-returns-goal {𝓁}
+spelled-returns known = grind (known.from_u32.ensures.value known.args.cp)
+
+pub replace_bad-loop-c-preserved {𝓁} : replace_bad-loop-c-preserved-goal {𝓁}
+replace_bad-loop-c-preserved known =
+    let steps : known.loop-c.c-iterator ≡ known.in-Some.field-0.now ∷ known.borrow-next.new =
+      rw known.in-Some.is at known.next.ensures.value.lower in
+    let e = continues known.loop-c.need known.loop-c.cp known.loop-c.least known.in-Some.field-0.now
+      known.borrow-next.new known.if-need-gt0.is known.if-c-ge128.is known.if-c-lt192.is in
+    elim known.if-need-eq1.branch [
+      | inl way ↦ grind (steps, e, append_assoc known.loop-c.out (encode way.spelled.result)
+          (decode 0 0 0 known.borrow-next.new))
+      | inr way ↦ grind (steps, e)
+    ]
+
+pub replace_bad-loop-c-preserved-2 {𝓁} : replace_bad-loop-c-preserved-2-goal {𝓁}
+replace_bad-loop-c-preserved-2 known =
+    let steps : known.loop-c.c-iterator ≡ known.in-Some.field-0.now ∷ known.borrow-next.new =
+      rw known.in-Some.is at known.next.ensures.value.lower in
+    let c = known.in-Some.field-0.now in
+    let new = known.borrow-next.new in
+    let p = cond (eqb known.loop-c.need 0) [] replacement in
+    let fresh : (eqb known.loop-c.need 0 || not (is_continuation c)) ≡ true = grind in
+    let whole : known.loop-c.out ++ (p ++ decode 0 0 0 (c ∷ new)) ≡ lossy known.args.b.now =
+      rw (steps, starts known.loop-c.need known.loop-c.cp known.loop-c.least c new fresh)
+        at known.loop-c.invariant.0 in
+    let mid : known.if-need-gt0-2.out ≡ known.loop-c.out ++ p =
+      elim known.if-need-gt0-2.branch [ inl way ↦ grind | inr way ↦ grind (append-nil known.loop-c.out) ] in
+    elim known.if-c-lt128.branch [
+      | inl way ↦
+          let e = ascii c new way.if-c-lt128.is in
+          grind (glue known.loop-c.out known.if-need-gt0-2.out known.if-c-lt128.out p (encode c)
+            (decode 0 0 0 new) (lossy known.args.b.now) (rw e at whole) mid grind)
+      | inr way ↦ elim way.after-if-c-lt194.branch [
+          | inl w ↦
+              let e = bad c new way.if-c-lt128.is grind in
+              grind (glue known.loop-c.out known.if-need-gt0-2.out known.if-c-lt128.out p replacement
+                (decode 0 0 0 new) (lossy known.args.b.now) (rw e at whole) mid grind)
+          | inr w ↦
+              let e = leads c new way.if-c-lt128.is grind grind in
+              grind (glue known.loop-c.out known.if-need-gt0-2.out known.if-c-lt128.out p []
+                (decode (wants c) (lead c) (least c) new) (lossy known.args.b.now) (rw e at whole) mid
+                (grind (append-nil known.if-need-gt0-2.out)))
+        ]
+    ]
+
+pub replace_bad-returns {𝓁} : replace_bad-returns-goal {𝓁}
+replace_bad-returns known = elim known.after-loop-c.branch [
+  | inl way ↦
+      let steps : known.loop-c.c-iterator ≡ way.in-Some.field-0.now ∷ known.borrow-next.new =
+        rw way.in-Some.is at known.next.ensures.value.lower in
+      let c = way.in-Some.field-0.now in
+      let new = known.borrow-next.new in
+      let p = cond (eqb known.loop-c.need 0) [] replacement in
+      let fresh : (eqb known.loop-c.need 0 || not (is_continuation c)) ≡ true = grind in
+      let whole : known.loop-c.out ++ (p ++ decode 0 0 0 (c ∷ new)) ≡ lossy known.args.b.now =
+        rw (steps, starts known.loop-c.need known.loop-c.cp known.loop-c.least c new fresh)
+          at known.loop-c.invariant.0 in
+      let mid : way.if-need-gt0-2.out ≡ known.loop-c.out ++ p =
+        elim way.if-need-gt0-2.branch [ inl w ↦ grind | inr w ↦ grind (append-nil known.loop-c.out) ] in
+      let e = cut_off c new way.if-c-lt128.is grind grind in
+      grind (glue known.loop-c.out way.if-need-gt0-2.out known.after-loop-c.out p replacement []
+        (lossy known.args.b.now) (rw e at whole) mid grind, append-nil known.after-loop-c.out)
+  | inr way ↦
+      let ended = rw way.in-None.is at known.next.ensures.value.lower in
+      let whole = rw ended.0 at known.loop-c.invariant.0 in
+      grind (whole, append-nil known.loop-c.out)
+]

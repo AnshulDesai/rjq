@@ -1,0 +1,210 @@
+from RattleGenerated.Prelude use ThisTarget, inl, inr
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
+from Prim.Native.Nat use suc, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌
+from Rattle.core.specs.Text.Utf8 use encode
+from Rattle.core.specs.Lemmas.Text.Str use test_in, test_out
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_at
+from Rattle.core.specs.Text.Str use is_utf8
+from Rattle.core.specs.Text.Utf8 use IsUtf8
+from Rattle.rjq_uri.crate.needs use
+    decode-loop-i-preserved-2-goal, decode-loop-i-preserved-goal, decode-returns-goal,
+    decode-returns-in-None-2-goal, decode-returns-in-None-goal, decode-returns-then-len-lt3-goal,
+    encode-loop-b-preserved-goal, encode-returns-goal, push_escaped-returns-goal
+from Rattle.rjq_uri.specs.Lemmas.RoundTrip use good, plain
+from Rattle.rjq_uri.specs use
+    after, checked, escape, hex_digit, hex_value, is_unreserved, prepend, unescape, uri_decode,
+    uri_encode
+from native.List use get_elem?, drop, drop_of_length-le, length, length-drop
+from std.Bool use Bool, false, true
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+ascii : (c : ℕ) → c < 0x80 → encode c ≡ [ c ]
+ascii c h = grind
+
+unreserved-ascii : (b : ℕ) → is_unreserved b ≡ true → b < 0x80
+unreserved-ascii b h = grind
+
+hex-ascii : (n : ℕ) → n < 16 → encode (hex_digit n) ≡ [ hex_digit n ]
+hex-ascii n h = grind
+
+escaped : (out : List ℕ) (b : ℕ) → b < 256 → is_unreserved b ≡ false
+    → out ++ encode 37 ++ encode (hex_digit (b / 16 % 16)) ++ encode (hex_digit (b % 16)) ≡ out ++ escape b
+escaped out b hb hu =
+    let e1 : b / 16 % 16 ≡ b / 16 = omega in
+    let e : escape b ≡ [ 37, hex_digit (b / 16), hex_digit (b % 16) ] = grind_qf hu in
+    rw (e1, hex-ascii (b / 16) omega, hex-ascii (b % 16) omega, e) (simp append_assoc)
+
+kept : (b : ℕ) → is_unreserved b ≡ true → escape b ≡ [ b ]
+kept b hu = grind_qf hu
+
+pub push_escaped-returns {𝓁} : push_escaped-returns-goal {𝓁}
+push_escaped-returns known =
+    let b = known.args.b in
+    let out = known.args.out in
+    elim known.if-is_unreserved.branch [
+      | inl way ↦
+          let u : is_unreserved b ≡ true = sym known.is_unreserved.ensures.value ∙ way.if-is_unreserved.is in
+          way.push.ensures.value ∙ ap (λ l. out.old ++ l) (ascii b (unreserved-ascii b u) ∙ sym (kept b u))
+      | inr way ↦
+          let u : is_unreserved b ≡ false = sym known.is_unreserved.ensures.value ∙ way.if-is_unreserved.is in
+          rw (way.push-else-is_unreserved-3.ensures.value, way.push-else-is_unreserved-2.ensures.value,
+              way.push-else-is_unreserved.ensures.value, way.hex_digit.ensures.value,
+              way.hex_digit-else-is_unreserved.ensures.value)
+            (escaped out.old b known.ranges.b u)
+    ]
+
+pub encode-loop-b-preserved {𝓁} : encode-loop-b-preserved-goal {𝓁}
+encode-loop-b-preserved known =
+    let out = known.loop-b.out in
+    let b = known.in-Some.field-0.now in
+    let new = known.borrow-next.new in
+    let step : known.loop-b.b-iterator ≡ b ∷ new = grind_qf (known.next.ensures.value, known.in-Some.is) in
+    rw known.push_escaped.ensures.value
+      (append_assoc out (escape b) (uri_encode new) ∙ ap (λ l. out ++ uri_encode l) (sym step)
+        ∙ known.loop-b.invariant)
+
+pub encode-returns {𝓁} : encode-returns-goal {𝓁}
+encode-returns known =
+    let out = known.loop-b.out in
+    let empty : known.loop-b.b-iterator ≡ [] = grind_qf (known.next.ensures.value, known.in-None.is) in
+    sym (append-nil out) ∙ ap (λ l. out ++ uri_encode l) (sym empty) ∙ known.loop-b.invariant
+
+-- ---- `@urid`
+
+short : (c : ℕ) (t : List ℕ) → c ≡ 37 → length t < 2 → unescape (c ∷ t) ≡ none
+short c [] h _ = grind_qf h
+short c (d ∷ []) h _ = grind_qf h
+short c (d ∷ e ∷ t) h l = absurd omega
+
+bad_high : (c d : ℕ) (t : List ℕ) → c ≡ 37 → hex_value d ≡ none → unescape (c ∷ d ∷ t) ≡ none
+bad_high c d [] h _ = grind_qf h
+bad_high c d (e ∷ t) h hd = grind_qf (h, hd)
+
+bad_low : (c d e : ℕ) (t : List ℕ) → c ≡ 37 → hex_value e ≡ none → unescape (c ∷ d ∷ e ∷ t) ≡ none
+bad_low c d e t h he = grind_qf (h, he)
+
+after-prepend : (out : List ℕ) (c : ℕ) (r : Option (List ℕ)) → after out (prepend c r) ≡ after (out ++ [ c ]) r
+after-prepend out c none = refl
+after-prepend out c (some xs) = ap some (sym (append_assoc out [ c ] xs))
+
+fails : (s b out : List ℕ) (i : ℕ) → b ≡ s → unescape b ≡ after out (unescape (drop i b))
+    → unescape (drop i b) ≡ none → none ≡ uri_decode s
+fails s b out i same inv bad = sym (ap checked (ap unescape (sym same) ∙ inv ∙ ap (after out) bad))
+
+accept : (out : List ℕ) → IsUtf8 out → checked (some out) ≡ some out
+accept out u = grind_qf (test_in u)
+
+reject : (out : List ℕ) → ¬ (IsUtf8 out) → checked (some out) ≡ none
+reject out n = go (is_utf8 out) refl
+  where
+    go : (t : Bool) → is_utf8 out ≡ t → checked (some out) ≡ none
+    go true e = absurd (n (test_out out e))
+    go false e = grind_qf e
+
+at1 : (b : List ℕ) (i c : ℕ) → get_elem? b i ≡ some c → drop i b ≡ c ∷ drop (i + 1) b
+at1 b i c hc = let e : suc i ≡ i + 1 = omega in drop_at b i hc ∙ ap (λ k. c ∷ drop k b) e
+
+at2 : (b : List ℕ) (i c d : ℕ) → get_elem? b i ≡ some c → get_elem? b (i + 1) ≡ some d
+    → drop i b ≡ c ∷ d ∷ drop (i + 2) b
+at2 b i c d hc hd =
+    let e : i + 1 + 1 ≡ i + 2 = omega in
+    at1 b i c hc ∙ ap (λ l. c ∷ l) (at1 b (i + 1) d hd ∙ ap (λ k. d ∷ drop k b) e)
+
+at3 : (b : List ℕ) (i c d e : ℕ) → get_elem? b i ≡ some c → get_elem? b (i + 1) ≡ some d
+    → get_elem? b (i + 2) ≡ some e → drop i b ≡ c ∷ d ∷ e ∷ drop (i + 3) b
+at3 b i c d e hc hd he =
+    let n : i + 2 + 1 ≡ i + 3 = omega in
+    at2 b i c d hc hd ∙ ap (λ l. c ∷ d ∷ l) (at1 b (i + 2) e he ∙ ap (λ k. e ∷ drop k b) n)
+
+pub decode-returns-then-len-lt3 {𝓁} : decode-returns-then-len-lt3-goal {𝓁}
+decode-returns-then-len-lt3 known =
+    let b = known.as_bytes-b.result.now in
+    let i = known.loop-i.i in
+    let c = known.element-b.value in
+    let bad : unescape (drop i b) ≡ none =
+      ap unescape (at1 b i c known.element-b.is)
+        ∙ short c (drop (i + 1) b) known.if-c-ne37.is
+          (omega (length-drop (i + 1) b, known.len-3.ensures.value, known.if-len-lt3.is)) in
+    fails known.args.s.now b known.loop-i.out i known.as_bytes-b.ensures.same known.loop-i.invariant.1 bad
+
+pub decode-returns-in-None {𝓁} : decode-returns-in-None-goal {𝓁}
+decode-returns-in-None known =
+    let b = known.as_bytes-b.result.now in
+    let i = known.loop-i.i in
+    let c = known.element-b.value in
+    let d = known.element-b-2.value in
+    let hd : hex_value d ≡ none = sym known.hex_value.ensures.value ∙ known.in-None.is in
+    let bad : unescape (drop i b) ≡ none =
+      ap unescape (at2 b i c d known.element-b.is known.element-b-2.is)
+        ∙ bad_high c d (drop (i + 2) b) known.if-c-ne37.is hd in
+    fails known.args.s.now b known.loop-i.out i known.as_bytes-b.ensures.same known.loop-i.invariant.1 bad
+
+pub decode-returns-in-None-2 {𝓁} : decode-returns-in-None-2-goal {𝓁}
+decode-returns-in-None-2 known =
+    let b = known.as_bytes-b.result.now in
+    let i = known.loop-i.i in
+    let c = known.element-b.value in
+    let d = known.element-b-2.value in
+    let e = known.element-b-3.value in
+    let he : hex_value e ≡ none = sym known.hex_value-2.ensures.value ∙ known.in-None-hex_value.is in
+    let bad : unescape (drop i b) ≡ none =
+      ap unescape (at3 b i c d e known.element-b.is known.element-b-2.is known.element-b-3.is)
+        ∙ bad_low c d e (drop (i + 3) b) known.if-c-ne37.is he in
+    fails known.args.s.now b known.loop-i.out i known.as_bytes-b.ensures.same known.loop-i.invariant.1 bad
+
+pub decode-loop-i-preserved {𝓁} : decode-loop-i-preserved-goal {𝓁}
+decode-loop-i-preserved known =
+    let b = known.as_bytes-b.result.now in
+    let i = known.loop-i.i in
+    let out = known.loop-i.out in
+    let c = known.element-b.value in
+    let t = drop (i + 1) b in
+    ( omega (known.i.is, known.loop-i-test.is, known.len-2.ensures.value),
+      rw (known.i.is, known.push.ensures.value)
+        (known.loop-i.invariant.1 ∙ ap (λ r. after out (unescape r)) (at1 b i c known.element-b.is)
+          ∙ ap (after out) (plain c t known.if-c-ne37.is) ∙ after-prepend out c (unescape t)) )
+
+pub decode-loop-i-preserved-2 {𝓁} : decode-loop-i-preserved-2-goal {𝓁}
+decode-loop-i-preserved-2 known =
+    let b = known.as_bytes-b.result.now in
+    let i = known.loop-i.i in
+    let out = known.loop-i.out in
+    let c = known.element-b.value in
+    let d = known.element-b-2.value in
+    let e = known.element-b-3.value in
+    let high = known.in-Some.field-0 in
+    let low = known.in-Some-hex_value.field-0 in
+    let hd : hex_value d ≡ some high = sym known.hex_value.ensures.value ∙ known.in-Some.is in
+    let he : hex_value e ≡ some low = sym known.hex_value-2.ensures.value ∙ known.in-Some-hex_value.is in
+    let t = drop (i + 3) b in
+    ( omega (known.i.is, known.if-len-lt3.is, known.len-3.ensures.value),
+      rw (known.i.is, known.push-2.ensures.value)
+        (known.loop-i.invariant.1
+          ∙ ap (λ r. after out (unescape r)) (at3 b i c d e known.element-b.is known.element-b-2.is known.element-b-3.is)
+          ∙ ap (after out) (good c d e high low t known.if-c-ne37.is hd he)
+          ∙ after-prepend out (high * 16 + low) (unescape t)) )
+
+pub decode-returns {𝓁} : decode-returns-goal {𝓁}
+decode-returns known =
+    let b = known.as_bytes-b.result.now in
+    let i = known.loop-i.i in
+    let out = known.loop-i.out in
+    let ended : drop i b ≡ [] =
+      drop_of_length-le b {i = i} (omega (known.loop-i-test.is, known.len-2.ensures.value)) in
+    let all : unescape b ≡ some out =
+      known.loop-i.invariant.1 ∙ ap (λ r. after out (unescape r)) ended ∙ ap some (append-nil out) in
+    let whole : uri_decode known.args.s.now ≡ checked (some out) =
+      ap checked (ap unescape (sym known.as_bytes-b.ensures.same) ∙ all) in
+    elim known.match-from_utf8.branch [
+      | inl way ↦
+          let ok : IsUtf8 out × (way.in-Ok.field-0 ≡ out) =
+            grind_qf (known.from_utf8.ensures.value, way.in-Ok.is) in
+          way.value-2-is ∙ ap some ok.1 ∙ sym (whole ∙ accept out ok.0)
+      | inr way ↦
+          let no : ¬ (IsUtf8 out) = grind_qf (known.from_utf8.ensures.value, way.in-Err.is) in
+          way.value-2-is ∙ sym (whole ∙ reject out no)
+    ]

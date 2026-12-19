@@ -1,0 +1,22 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌-◌, ◌≤◌
+from Rattle.rjq_uri.crate.given use decode-given, encode-given
+from Rattle.rjq_uri.specs use after, unescape, uri_encode
+from native.List use drop, length
+from std.List use ◌++◌
+from std.Path use ◌≡◌
+
+abbrev pub encode {𝓁} : encode-given {𝓁, _}
+encode = record {
+  loop-b = λ now. now.out ++ uri_encode now.b-iterator ≡ uri_encode now.s.now;
+}
+
+abbrev pub decode {𝓁} : decode-given {𝓁, _}
+decode = record {
+  loop-i = λ now.
+      (now.i ≤ length now.b.now)
+      × (unescape now.b.now ≡ after now.out (unescape (drop now.i now.b.now)));
+  loop-i-measure = λ now. length now.b - now.i;
+}

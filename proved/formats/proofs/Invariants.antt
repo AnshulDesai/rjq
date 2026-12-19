@@ -1,0 +1,18 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌-◌, ◌≤◌
+from Rattle.rjq_formats.crate.given use escape-given
+from Rattle.rjq_formats.specs use byte_of, each
+from native.List use drop, length, take
+from std.List use ◌++◌
+from std.Path use ◌≡◌
+
+abbrev pub escape {𝓁} : escape-given {𝓁, _}
+escape = record {
+  runs = λ now. now.out.old ++ each (byte_of now.format) now.rest.now ≡ now.args.out.old ++ each (byte_of now.format) now.args.s.now;
+  runs-measure = λ now. length now.rest.now;
+  plain = λ now. (now.bytes.now ≡ now.rest.now) × (now.i ≤ length now.bytes.now)
+    × (each (byte_of now.format) now.rest.now ≡ take now.i now.rest.now ++ each (byte_of now.format) (drop now.i now.rest.now));
+  plain-measure = λ now. length now.bytes - now.i;
+}

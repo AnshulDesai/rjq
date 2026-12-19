@@ -1,0 +1,47 @@
+-- The vocabulary of rjq's proved contracts on UTF-8.
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌*◌
+from native.Bool use eqb, leb, ltb
+from native.List use length
+from std.Bool use Bool, cond, not, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+pub from Rattle.core.specs.Text.Utf8 use IsUtf8, encode
+
+-- jq 1.8.1's jvp_utf8_next: one U+FFFD per bad byte, per overlong, surrogate, too-large or cut-short sequence,
+-- and for a start byte with too few bytes after it, which takes all the rest. Unlike Rust, E0 80 80 is one.
+
+abbrev pub replacement : List ℕ
+replacement = encode 0xfffd
+
+-- How many continuation bytes a start byte wants, or 0 for a byte that starts no longer character.
+abbrev pub wants : ℕ → ℕ
+wants b = cond (ltb b 0xc2) 0 (cond (ltb b 0xe0) 1 (cond (ltb b 0xf0) 2 (cond (ltb b 0xf5) 3 0)))
+
+-- The bits of the character that a start byte gives.
+abbrev pub lead : ℕ → ℕ
+lead b = cond (ltb b 0xe0) (b - 0xc0) (cond (ltb b 0xf0) (b - 0xe0) (b - 0xf0))
+
+-- The least character that a start byte may spell, which rules out overlong forms.
+abbrev pub least : ℕ → ℕ
+least b = cond (ltb b 0xe0) 0x80 (cond (ltb b 0xf0) 0x800 0x1_0000)
+
+abbrev pub is_continuation : ℕ → Bool
+is_continuation b = leb 0x80 b && ltb b 0xc0
+
+abbrev pub spelled : (cp low : ℕ) → ℕ
+spelled cp low = cond (leb low cp && (ltb cp 0xd800 || (leb 0xe000 cp && ltb cp 0x11_0000))) cp 0xfffd
+
+-- The rest of the text, while a character of at least `low` still wants `need` bytes after its bits `cp`.
+abbrev pub decode : (need cp low : ℕ) → List ℕ → List ℕ
+decode _ _ _ [] = []
+decode need cp low (b ∷ rest) =
+    cond (eqb need 0 || not (is_continuation b))
+      (cond (eqb need 0) [] replacement
+        ++ cond (ltb b 0x80) (b ∷ decode 0 0 0 rest) (
+             cond (eqb (wants b) 0) (replacement ++ decode 0 0 0 rest) (
+               cond (ltb (length rest) (wants b)) replacement (decode (wants b) (lead b) (least b) rest))))
+      (cond (eqb need 1) (encode (spelled (cp * 64 + (b - 0x80)) low) ++ decode 0 0 0 rest)
+        (decode (need - 1) (cp * 64 + (b - 0x80)) low rest))
+
+abbrev pub lossy : List ℕ → List ℕ
+lossy bytes = decode 0 0 0 bytes

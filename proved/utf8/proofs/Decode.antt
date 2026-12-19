@@ -1,0 +1,42 @@
+-- How `decode` takes one byte.
+mod Decode where
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌
+from Rattle.rjq_utf8.specs use decode, encode, is_continuation, lead, least, replacement, spelled, wants
+from native.Bool use eqb, leb, ltb
+from native.List use length
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
+from std.Path use refl, ◌≡◌
+
+pub continues : (need cp low c : ℕ) (rest : List ℕ) → 0 < need → 128 ≤ c → c < 192 →
+    decode need cp low (c ∷ rest)
+      ≡ cond (eqb need 1) (encode (spelled (cp * 64 + (c - 128)) low) ++ decode 0 0 0 rest)
+          (decode (need - 1) (cp * 64 + (c - 128)) low rest)
+continues need cp low c rest p q r =
+    let e : (eqb need 0 || not (is_continuation c)) ≡ false = grind in
+    rw e refl
+
+pub starts : (need cp low c : ℕ) (rest : List ℕ) → (eqb need 0 || not (is_continuation c)) ≡ true →
+    decode need cp low (c ∷ rest) ≡ cond (eqb need 0) [] replacement ++ decode 0 0 0 (c ∷ rest)
+starts need cp low c rest h = rw h refl
+
+pub ascii : (c : ℕ) (rest : List ℕ) → c < 128 → decode 0 0 0 (c ∷ rest) ≡ encode c ++ decode 0 0 0 rest
+ascii c rest h = let e : ltb c 128 ≡ true = grind in rw e refl
+
+pub bad : (c : ℕ) (rest : List ℕ) → 128 ≤ c → eqb (wants c) 0 ≡ true →
+    decode 0 0 0 (c ∷ rest) ≡ replacement ++ decode 0 0 0 rest
+bad c rest h w = let e : ltb c 128 ≡ false = grind in rw (e, w) refl
+
+pub cut_off : (c : ℕ) (rest : List ℕ) → 128 ≤ c → eqb (wants c) 0 ≡ false → ltb (length rest) (wants c) ≡ true →
+    decode 0 0 0 (c ∷ rest) ≡ replacement
+cut_off c rest h w s = let e : ltb c 128 ≡ false = grind in rw (e, w, s) refl
+
+pub leads : (c : ℕ) (rest : List ℕ) → 128 ≤ c → eqb (wants c) 0 ≡ false → ltb (length rest) (wants c) ≡ false →
+    decode 0 0 0 (c ∷ rest) ≡ decode (wants c) (lead c) (least c) rest
+leads c rest h w s = let e : ltb c 128 ≡ false = grind in rw (e, w, s) refl
+
+pub glue : (out mid fin p t d whole : List ℕ) → out ++ (p ++ (t ++ d)) ≡ whole → mid ≡ out ++ p → fin ≡ mid ++ t →
+    fin ++ d ≡ whole
+glue out mid fin p t d whole w m f =
+    rw (f, m, append_assoc (out ++ p) t d, append_assoc out p (t ++ d)) w

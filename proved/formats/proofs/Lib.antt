@@ -1,0 +1,165 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
+from Prim.Native.Nat use suc, ℕ, ◌+◌, ◌<◌
+from Rattle.core.specs.Lemmas.Text.Str use after_ascii, test_in
+from Rattle.core.specs.Text.Str use IsBoundary
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next, take_next
+from Rattle.rjq_formats.crate.needs use
+    csv_field-returns-goal, escape-index-rest-requires-goal, escape-plain-preserved-goal,
+    escape-returns-then-i-len-goal, escape-runs-preserved-goal, html_escape-returns-clause-safe-goal,
+    sh_quote-returns-clause-safe-goal, sh_quote-returns-goal, tsv_field-returns-clause-safe-goal
+from Rattle.rjq_formats.specs use
+    byte_of, each, html_byte, html_markup, lacks, prepend, sh, sh_byte, sh_quoted, sh_read, sh_word,
+    special, tsv_breaks, tsv_byte
+from Rattle.rjq_formats.types use Format
+from native.List use drop, drop-length, drop_left, get_elem?, length, take, take-length
+from std.Bool use false, true, ◌&&◌
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Option use Option, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+plain_byte : (f : Format) (c : ℕ) → special f c ≡ false → byte_of f c ≡ [ c ]
+plain_byte Format.Html c h = grind_qf
+plain_byte Format.Sh c h = grind_qf
+plain_byte Format.Csv c h = grind_qf
+plain_byte Format.Tsv c h = grind_qf
+
+special_ascii : (f : Format) (c : ℕ) → special f c ≡ true → c < 0x80
+special_ascii Format.Html c h = grind_qf
+special_ascii Format.Sh c h = grind_qf
+special_ascii Format.Csv c h = grind_qf
+special_ascii Format.Tsv c h = grind_qf
+
+-- Escaping `text` from `i` on, where `b` is at `i`.
+at_byte : (g : ℕ → List ℕ) (text : List ℕ) (i b : ℕ)
+    → get_elem? text i ≡ some b
+    → take i text ++ each g (drop i text) ≡ (take i text ++ g b) ++ each g (drop (i + 1) text)
+at_byte g text i b found =
+    ap (λ d. take i text ++ each g d) (drop_next text i found)
+    ∙ sym (append_assoc (take i text) (g b) (each g (drop (i + 1) text)))
+
+plain_step : (f : Format) (text : List ℕ) (i b : ℕ)
+    → get_elem? text i ≡ some b
+    → special f b ≡ false
+    → take i text ++ each (byte_of f) (drop i text) ≡ take (i + 1) text ++ each (byte_of f) (drop (i + 1) text)
+plain_step f text i b found h =
+    at_byte (byte_of f) text i b found
+    ∙ ap (λ x. (take i text ++ x) ++ each (byte_of f) (drop (i + 1) text)) (plain_byte f b h)
+    ∙ ap (λ t. t ++ each (byte_of f) (drop (i + 1) text)) (sym (take_next text i found))
+
+pub escape-plain-preserved {𝓁} : escape-plain-preserved-goal {𝓁}
+escape-plain-preserved known =
+    let inv = known.plain.invariant in
+    let rest = known.runs.rest.now in
+    let found : get_elem? rest known.plain.i ≡ some known.element-bytes.value =
+        rw known.as_bytes-bytes.ensures.same at known.element-bytes.is in
+    let plain : special known.args.format known.element-bytes.value ≡ false =
+        sym known.special.ensures.value ∙ known.if-not-special.is in
+    rw known.i.is (
+      inv.0,
+      omega only (known.if-i-len.is, known.len.ensures.value),
+      inv.2 ∙ plain_step known.args.format rest known.plain.i known.element-bytes.value found plain)
+
+pub escape-returns-then-i-len {𝓁} : escape-returns-then-i-len-goal {𝓁}
+escape-returns-then-i-len known =
+    let rest = known.runs.rest.now in
+    grind (known.runs.invariant, known.plain.invariant, known.if-i-len-2.is, known.len-2.ensures.value,
+      known.push_str.ensures.value, take-length rest, drop-length rest, append-nil rest)
+
+pub escape-index-rest-requires {𝓁} : escape-index-rest-requires-goal {𝓁}
+escape-index-rest-requires known =
+    let rest = known.runs.rest.now in
+    let found : get_elem? rest known.plain.i ≡ some known.element-bytes.value =
+        rw known.as_bytes-bytes.ensures.same at known.element-bytes.is in
+    let small : known.element-bytes.value < 0x80 =
+        grind (known.not-then-i-len.branch, known.plain.invariant, known.if-i-len-2.is, known.len-2.ensures.value,
+          special_ascii known.args.format known.element-bytes.value) in
+    let e : suc known.plain.i ≡ known.plain.i + 1 = omega in
+    subst (λ n. IsBoundary rest n) e
+      (after_ascii rest known.plain.i known.element-bytes.value (test_in known.as_bytes-bytes.ensures.is_utf8) found small)
+
+pub escape-runs-preserved {𝓁} : escape-runs-preserved-goal {𝓁}
+escape-runs-preserved known =
+    let rest = known.runs.rest.now in
+    let f = known.args.format in
+    let b = known.element-bytes.value in
+    let i = known.plain.i in
+    let found : get_elem? rest i ≡ some b = rw known.as_bytes-bytes.ensures.same at known.element-bytes.is in
+    let changed : special f b ≡ true =
+        grind (known.not-then-i-len.branch, known.plain.invariant, known.if-i-len-2.is, known.len-2.ensures.value) in
+    let a = known.runs.out in
+    let t = take i rest in
+    let c = byte_of f b in
+    let d = each (byte_of f) (drop (i + 1) rest) in
+    grind (known.runs.invariant, known.plain.invariant, known.push_escape.ensures.value changed,
+      known.push_str-2.ensures.value, known.index.ensures.value, known.index-rest.ensures.value,
+      at_byte (byte_of f) rest i b found, append_assoc (a ++ t) c d, append_assoc a t (c ++ d), append_assoc t c d)
+
+-- ---- The four formats
+
+-- What a quoting format appends: its quote, the escaped text, and its quote again.
+quoted_out : (old pushed escaped new e : List ℕ) (q : ℕ)
+    → pushed ≡ old ++ [ q ] → escaped ≡ pushed ++ e → new ≡ escaped ++ [ q ] → new ≡ old ++ ([ q ] ++ (e ++ [ q ]))
+quoted_out old pushed escaped new e q h1 h2 h3 =
+    h3 ∙ ap (λ x. x ++ [ q ]) (h2 ∙ ap (λ y. y ++ e) h1)
+    ∙ append_assoc (old ++ [ q ]) e [ q ] ∙ append_assoc old [ q ] (e ++ [ q ])
+
+pub sh_quote-returns {𝓁} : sh_quote-returns-goal {𝓁}
+sh_quote-returns known =
+    quoted_out _ _ _ _ _ 39 known.push.ensures.value known.escape.ensures.value known.push-2.ensures.value
+
+pub csv_field-returns {𝓁} : csv_field-returns-goal {𝓁}
+csv_field-returns known =
+    quoted_out _ _ _ _ _ 34 known.push.ensures.value known.escape.ensures.value known.push-2.ensures.value
+
+lacks_append : (bad a b : List ℕ) → lacks bad (a ++ b) ≡ lacks bad a && lacks bad b
+lacks_append bad [] b = refl
+lacks_append bad (c ∷ a) b = grind_qf (lacks_append bad a b)
+
+each_lacks : (g : ℕ → List ℕ) (bad : List ℕ) → ((c : ℕ) → lacks bad (g c) ≡ true) → (text : List ℕ)
+    → lacks bad (each g text) ≡ true
+each_lacks g bad h [] = refl
+each_lacks g bad h (c ∷ text) = grind_qf (lacks_append bad (g c) (each g text), h c, each_lacks g bad h text)
+
+html_byte_safe : (c : ℕ) → lacks html_markup (html_byte c) ≡ true
+html_byte_safe c = grind_qf
+
+tsv_byte_safe : (c : ℕ) → lacks tsv_breaks (tsv_byte c) ≡ true
+tsv_byte_safe c = grind_qf
+
+pub html_escape-returns-clause-safe {𝓁} : html_escape-returns-clause-safe-goal {𝓁}
+html_escape-returns-clause-safe known =
+    grind (known.escape.ensures.value, known.with_capacity-out.ensures.value,
+      each_lacks html_byte html_markup html_byte_safe known.args.s.now)
+
+pub tsv_field-returns-clause-safe {𝓁} : tsv_field-returns-clause-safe-goal {𝓁}
+tsv_field-returns-clause-safe known =
+    let text = each tsv_byte known.args.s.now in
+    grind (known.escape.ensures.value, drop_left known.args.out.old text,
+      each_lacks tsv_byte tsv_breaks tsv_byte_safe known.args.s.now)
+
+-- The bytes `w` in front of what a reading gives, if it gives anything.
+prepend_all : List ℕ → Option (List ℕ) → Option (List ℕ)
+prepend_all [] o = o
+prepend_all (c ∷ w) o = prepend c (prepend_all w o)
+
+prepend_all_nil : (w : List ℕ) → prepend_all w (some []) ≡ some w
+unfolding prepend_all
+prepend_all_nil [] = refl
+prepend_all_nil (c ∷ w) = ap (prepend c) (prepend_all_nil w)
+
+-- Inside a quote, the shell reads what @sh wrote for a text as the text.
+quoted_each : (text tail : List ℕ) → sh_quoted (each sh_byte text ++ tail) ≡ prepend_all (sh_word text) (sh_quoted tail)
+unfolding prepend_all
+quoted_each [] tail = refl
+quoted_each (c ∷ text) tail = grind_qf (quoted_each text tail, append_assoc (sh_byte c) (each sh_byte text) tail)
+
+pub sh_quote-returns-clause-safe {𝓁} : sh_quote-returns-clause-safe-goal {𝓁}
+sh_quote-returns-clause-safe known =
+    let text = known.args.s.now in
+    let old = known.args.out.old in
+    rw (quoted_out _ _ _ _ _ 39 known.push.ensures.value known.escape.ensures.value known.push-2.ensures.value,
+        drop_left old (sh text))
+      (quoted_each text [ 39 ] ∙ prepend_all_nil (sh_word text))

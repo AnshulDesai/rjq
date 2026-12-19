@@ -927,24 +927,9 @@ fn format(input: &Value, fmt: &Value) -> R {
                     Value::Str(_) | Value::Tiny(..) => {
                         let s = x.as_str().unwrap_or("");
                         if f == "csv" {
-                            line.push('"');
-                            if s.contains('"') {
-                                line.push_str(&s.replace('"', "\"\""));
-                            } else {
-                                line.push_str(s);
-                            }
-                            line.push('"');
+                            rjq_formats::csv_field(&mut line, s);
                         } else {
-                            for c in s.chars() {
-                                match c {
-                                    '\t' => line.push_str("\\t"),
-                                    '\r' => line.push_str("\\r"),
-                                    '\n' => line.push_str("\\n"),
-                                    '\\' => line.push_str("\\\\"),
-                                    '\0' => line.push_str("\\0"),
-                                    _ => line.push(c),
-                                }
-                            }
+                            rjq_formats::tsv_field(&mut line, s);
                         }
                     }
                     _ => return Err(type_error(x, "is not valid in a csv row")),
@@ -954,36 +939,16 @@ fn format(input: &Value, fmt: &Value) -> R {
         }
         "html" => {
             let s = tostring(input);
-            let mut out = String::new();
-            for c in s.as_str().unwrap_or("").chars() {
-                match c {
-                    '&' => out.push_str("&amp;"),
-                    '<' => out.push_str("&lt;"),
-                    '>' => out.push_str("&gt;"),
-                    '\'' => out.push_str("&apos;"),
-                    '"' => out.push_str("&quot;"),
-                    '\0' => out.push_str("\\0"),
-                    _ => out.push(c),
-                }
-            }
-            Ok(Value::string(out))
+            Ok(Value::string(rjq_formats::html_escape(s.as_str().unwrap_or(""))))
         }
         "uri" => {
             let s = tostring(input);
-            let mut out = String::new();
-            for b in s.as_str().unwrap_or("").bytes() {
-                if b.is_ascii_alphanumeric() || b == b'-' || b == b'_' || b == b'.' || b == b'~' {
-                    out.push(b as char);
-                } else {
-                    out.push_str(&format!("%{:02X}", b));
-                }
-            }
-            Ok(Value::string(out))
+            Ok(Value::string(rjq_uri::encode(s.as_str().unwrap_or(""))))
         }
         "urid" => {
             let s = tostring(input);
             let st = s.as_str().unwrap_or("");
-            match uri_decode(st) {
+            match rjq_uri::decode(st) {
                 Some(d) => Ok(Value::string(d)),
                 None => Err(type_error(&s, "is not a valid uri encoding")),
             }
@@ -1006,10 +971,7 @@ fn format(input: &Value, fmt: &Value) -> R {
                         line.push_str(one.as_str().unwrap_or(""));
                     }
                     Value::Str(_) | Value::Tiny(..) => {
-                        let s = x.as_str().unwrap_or("");
-                        line.push('\'');
-                        line.push_str(&s.replace('\'', "'\\''"));
-                        line.push('\'');
+                        rjq_formats::sh_quote(&mut line, x.as_str().unwrap_or(""));
                     }
                     Value::Arr(_) | Value::Obj(_) => return Err(type_error(x, "can not be escaped for shell")),
                     _ => line.push_str(&json::to_json(x)),
@@ -1041,33 +1003,6 @@ fn format(input: &Value, fmt: &Value) -> R {
         }
         _ => Err(msg(&format!("{} is not a valid format", f))),
     }
-}
-
-fn hexval(c: u8) -> Option<u8> {
-    match c {
-        b'0'..=b'9' => Some(c - b'0'),
-        b'a'..=b'f' => Some(c - b'a' + 10),
-        b'A'..=b'F' => Some(c - b'A' + 10),
-        _ => None,
-    }
-}
-
-fn uri_decode(s: &str) -> Option<String> {
-    let b = s.as_bytes();
-    let mut out: Vec<u8> = Vec::with_capacity(b.len());
-    let mut i = 0;
-    while i < b.len() {
-        if b[i] != b'%' {
-            out.push(b[i]);
-            i += 1;
-            continue;
-        }
-        let hi = hexval(*b.get(i + 1)?)?;
-        let lo = hexval(*b.get(i + 2)?)?;
-        out.push(hi * 16 + lo);
-        i += 3;
-    }
-    String::from_utf8(out).ok()
 }
 
 const B64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";

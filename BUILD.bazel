@@ -15,6 +15,10 @@ rattle_library(
     visibility = ["//visibility:public"],
     deps = [
         "//proved/codepoint:rjq_codepoint",
+        "//proved/formats:rjq_formats",
+        "//proved/slice:rjq_slice",
+        "//proved/uri:rjq_uri",
+        "//proved/utf8:rjq_utf8",
         "@rattle//library/std",
     ],
 )
