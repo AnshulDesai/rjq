@@ -176,12 +176,15 @@ fn math_matches_glibc() {
     assert_eq!(tgamma(5.083810291692605), 27.25002810404391);
     assert_eq!(tgamma(-5.083810291692605), 0.08713165597799497);
     assert_eq!(tgamma(9.75), 207358.5998902487);
-    // glibc's lgamma_neg for -28 < x < -2; the -3 and -4 cases need separate sin and cos.
-    assert_eq!(lgamma_r(bb(-2.0729384260685144)), (1.8654117960318615, -1.0));
-    assert_eq!(lgamma_r(bb(-3.0729384260685144)), (0.7427775501592621, 1.0));
-    assert_eq!(lgamma_r(bb(-4.0642260506578616)), (-0.5230992193323882, -1.0));
-    assert_eq!(lgamma_r(bb(-8.1418599066080368)), (-8.923209727625359, -1.0));
-    assert_eq!(lgamma_r(bb(-24.506529653077568)), (-55.26524677122757, -1.0));
+    // glibc's lgamma_neg for -28 < x < -2. It calls the C library's sin and cos, so the
+    // exact digits hold only where that library is glibc.
+    if cfg!(all(target_os = "linux", target_env = "gnu")) {
+        assert_eq!(lgamma_r(bb(-2.0729384260685144)), (1.8654117960318615, -1.0));
+        assert_eq!(lgamma_r(bb(-3.0729384260685144)), (0.7427775501592621, 1.0));
+        assert_eq!(lgamma_r(bb(-4.0642260506578616)), (-0.5230992193323882, -1.0));
+        assert_eq!(lgamma_r(bb(-8.1418599066080368)), (-8.923209727625359, -1.0));
+        assert_eq!(lgamma_r(bb(-24.506529653077568)), (-55.26524677122757, -1.0));
+    }
     assert_eq!(lgamma_r(-3.0), (f64::INFINITY, 1.0));
 }
 
