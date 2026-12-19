@@ -79,6 +79,9 @@ jobs:
           fi
           tail -n 1 "$out" | grep -Eq '^[0-9]+ passed, [01] differ$'
 
+      - name: Format tests (YAML, TOML, XML, CSV, CBOR, -i/-o)
+        run: tools/fmttest.sh
+
       - name: cargo test
         run: cargo test --release --locked
 
