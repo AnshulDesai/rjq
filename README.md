@@ -143,37 +143,37 @@ Time and peak memory against jq 1.8.1 (C) and [jaq](https://github.com/01mf02/ja
 
 | Workload | jq | jaq | rjq | jq MB | jaq MB | rjq MB |
 |---|--:|--:|--:|--:|--:|--:|
-| Pretty print, 35 MB array of 200k objects | 1.254 s | 0.520 s | **0.201 s** | 206 | 280 | **102** |
-| Compact print, same file | 1.106 s | 0.467 s | **0.204 s** | 206 | 280 | **102** |
-| Array of 1M numbers | 0.525 s | 0.164 s | **0.087 s** | 125 | 119 | **37** |
-| 300k lines of JSON, identity | 1.419 s | 1.219 s\* | **0.355 s** | 9 | 51\* | **7** |
-| 300k lines, `.name` | 0.763 s | 0.878 s | **0.219 s** | 9 | 53 | **7** |
-| 300k lines, `select` + object | 0.849 s | 0.894 s | **0.292 s** | 9 | 53 | **7** |
-| `map(. * 2) \| add`, 1M numbers | 1.145 s | 0.538 s | **0.186 s** | 112 | 155 | **52** |
-| `sort`, 1M numbers | 1.873 s | 1.499 s | **0.291 s** | 140 | 127 | **82** |
-| `group_by`, 200k objects | 1.534 s | 0.662 s | **0.326 s** | 204 | 324 | **137** |
-| `-s` slurp + reduce, 300k lines | 1.532 s | 0.710 s | **0.313 s** | 485 | 599 | **146** |
-| `map(tostring) \| join`, 100k numbers | 5.074 s | 0.188 s | **0.080 s** | 92 | 121 | **52** |
-| String ops (`ascii_upcase`, `ltrimstr`, `tonumber`) | 2.523 s | 1.606 s | **0.348 s** | 9 | 51 | **7** |
-| Regex `test`, 300k lines | 1.276 s | 1.592 s | **0.406 s** | 9 | 51 | **7** |
-| Regex `gsub`, 300k lines of text | 31.843 s | 23.602 s | **0.648 s** | 9 | 23 | **7** |
-| `-R` + `split`, 300k lines of text | 0.313 s | 1.204 s | **0.136 s** | 9 | 23 | **7** |
-| `reduce range(3000000)` | 0.683 s | 0.589 s | **0.236 s** | 9 | 13 | **7** |
-| `[range(1000000)] \| map(. % 7) \| add` | 0.609 s | 0.447 s | **0.175 s** | 52 | 61 | **33** |
-| `[paths]` on a deep tree | 0.476 s | 0.268 s | **0.134 s** | 134 | 148 | **94** |
-| `walk` on a deep tree | 1.127 s | 0.849 s | **0.217 s** | 80 | 74 | **21** |
-| `map(.price \|= floor)`, 200k objects | 1.572 s | 0.373 s | **0.236 s** | 264 | 286 | **105** |
-| `with_entries` on a deep tree | 0.155 s | 0.080 s | **0.042 s** | 57 | 84 | **24** |
-| `tojson` / `fromjson` round trip | 1.787 s | 0.621 s | **0.386 s** | 387 | 286 | **105** |
-| `--stream` on a deep tree | 0.329 s | unsupported | **0.200 s** | 9 | unsupported | **7** |
-| `unique_by`, 200k objects | 1.537 s | 0.459 s | **0.256 s** | 204 | 314 | **134** |
-| `@csv`, 200k rows | 1.048 s | 0.865 s | **0.277 s** | 200 | 280 | **102** |
-| Startup, 200 runs of `-n 1` | 0.527 s | 0.510 s | **0.260 s** | | | |
-| **Total** | 62.879 s | 40.808 s | **6.512 s** | | | |
+| Pretty print, 35 MB array of 200k objects | 1.265 s | 0.524 s | **0.204 s** | 206 | 280 | **102** |
+| Compact print, same file | 1.099 s | 0.449 s | **0.201 s** | 206 | 280 | **102** |
+| Array of 1M numbers | 0.525 s | 0.164 s | **0.090 s** | 125 | 119 | **37** |
+| 300k lines of JSON, identity | 1.408 s | 1.220 s\* | **0.354 s** | 9 | 51\* | **7** |
+| 300k lines, `.name` | 0.765 s | 0.881 s | **0.222 s** | 9 | 53 | **7** |
+| 300k lines, `select` + object | 0.845 s | 0.901 s | **0.295 s** | 9 | 53 | **7** |
+| `map(. * 2) \| add`, 1M numbers | 1.140 s | 0.544 s | **0.185 s** | 112 | 155 | **52** |
+| `sort`, 1M numbers | 1.966 s | 1.485 s | **0.293 s** | 140 | 127 | **83** |
+| `group_by`, 200k objects | 1.455 s | 0.634 s | **0.330 s** | 204 | 325 | **138** |
+| `-s` slurp + reduce, 300k lines | 1.462 s | 0.707 s | **0.304 s** | 485 | 599 | **146** |
+| `map(tostring) \| join`, 100k numbers | 5.043 s | 0.188 s | **0.083 s** | 92 | 121 | **52** |
+| String ops (`ascii_upcase`, `ltrimstr`, `tonumber`) | 2.510 s | 1.620 s | **0.348 s** | 9 | 51 | **7** |
+| Regex `test`, 300k lines | 1.273 s | 1.596 s | **0.406 s** | 9 | 51 | **7** |
+| Regex `gsub`, 300k lines of text | 31.915 s | 23.557 s | **0.643 s** | 9 | 23 | **7** |
+| `-R` + `split`, 300k lines of text | 0.310 s | 1.198 s | **0.139 s** | 9 | 23 | **7** |
+| `reduce range(3000000)` | 0.680 s | 0.598 s | **0.240 s** | 9 | 13 | **7** |
+| `[range(1000000)] \| map(. % 7) \| add` | 0.610 s | 0.445 s | **0.173 s** | 52 | 61 | **34** |
+| `[paths]` on a deep tree | 0.463 s | 0.266 s | **0.136 s** | 134 | 148 | **94** |
+| `walk` on a deep tree | 1.129 s | 0.826 s | **0.197 s** | 80 | 74 | **21** |
+| `map(.price \|= floor)`, 200k objects | 1.497 s | 0.362 s | **0.242 s** | 264 | 286 | **105** |
+| `with_entries` on a deep tree | 0.154 s | 0.082 s | **0.044 s** | 57 | 84 | **24** |
+| `tojson` / `fromjson` round trip | 1.787 s | 0.619 s | **0.385 s** | 387 | 286 | **105** |
+| `--stream` on a deep tree | 0.328 s | unsupported | **0.201 s** | 9 | unsupported | **7** |
+| `unique_by`, 200k objects | 1.505 s | 0.455 s | **0.246 s** | 204 | 315 | **134** |
+| `@csv`, 200k rows | 1.030 s | 0.854 s | **0.274 s** | 200 | 280 | **102** |
+| Startup, 200 runs of `-n 1` | 0.516 s | 0.462 s | **0.249 s** | | | |
+| **Total** | 62.682 s | 40.639 s | **6.485 s** | | | |
 
 \* jaq's output differs from jq's here: it prints numbers like `6.244e-05` in a different form. jaq has no `--stream` flag; its total includes that failed 0.002 s run.
 
-rjq is the fastest of the three on every workload, and uses the least memory on every workload. In total it is about 10x faster than jq and 6x faster than jaq. The closest row is `update |=`, where rjq takes 37% less time than jaq; every row is at least that far ahead.
+rjq is the fastest of the three on every workload, and uses the least memory on every workload. In total it is about 10x faster than jq and 6x faster than jaq. The closest row is `update |=`, where rjq takes 33% less time than jaq; every row is at least that far ahead.
 
 Measured with `tools/bench.py --runs 5 --with jaq=...`: best time of 5 runs, peak RSS, on a 32-core x86-64 Linux machine (Intel Xeon Platinum 8488C), with rjq built by `cargo build --release`. Startup memory isn't measured. The script generates its test data in `$BENCH_DIR` and needs jq on `PATH`.
 
