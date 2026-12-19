@@ -10,6 +10,8 @@ rattle_library(
             "src/usage.txt",
         ],
     ),
+    # Its constants call core's `const fn`s and need std types' layouts.
+    const_eval = True,
     visibility = ["//visibility:public"],
     deps = ["@rattle//library/std"],
 )

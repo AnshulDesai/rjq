@@ -1962,14 +1962,16 @@ impl<S: Source> Parser<S> {
                 }
                 if self.peek()?.0 == K::Tag {
                     if let Tok::Tag(hs) = self.take()?.tok {
-                        tag = Some(self.resolve_tag(t.mark, &hs.0, hs.1)?);
+                        let (handle, suffix) = *hs;
+                        tag = Some(self.resolve_tag(t.mark, &handle, suffix)?);
                     }
                 }
             }
             K::Tag => {
                 let t = self.take()?;
                 if let Tok::Tag(hs) = t.tok {
-                    tag = Some(self.resolve_tag(t.mark, &hs.0, hs.1)?);
+                    let (handle, suffix) = *hs;
+                    tag = Some(self.resolve_tag(t.mark, &handle, suffix)?);
                 }
                 if self.peek()?.0 == K::Anchor {
                     if let Tok::Anchor(a, b) = self.take()?.tok {

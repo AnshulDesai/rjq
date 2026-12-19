@@ -148,7 +148,7 @@ fn dec_matches_simple_number() {
         assert_eq!(dec_print(d), shown, "{t}");
         let n = dec_number(d);
         assert_eq!(n.value.to_bits(), x.to_bits(), "{t}");
-        assert_eq!(n.literal.as_deref(), Some(t.as_str()), "{t}");
+        assert_eq!(n.literal.as_ref().map(|l| &**l), Some(t.as_str()), "{t}");
         let (ny, ns) = old_negate(&old);
         let nd = dec_negate(d);
         assert_eq!(dec_f64(nd).to_bits(), ny.to_bits(), "-{t}");
