@@ -15,7 +15,9 @@ for f in "$dir"/read/*.yaml; do
     "$rjq" --from yaml -c . "$f" > "$tmp/out" 2> "$tmp/err"
     code=$?
     printf '== %s %s\n' "$name" "$code"
-    cat "$tmp/out" "$tmp/err"
+    cat "$tmp/out"
+    # Error prefixes differ between rjq and jaq; only the message is compared.
+    sed -E 's/^(jq: parse error: |jq: error( \(at [^)]*\))?: |Error: failed to parse: |Error: )//' "$tmp/err"
 done > "$tmp/read.actual"
 if ! diff -u "$dir/read.expected" "$tmp/read.actual" > "$tmp/read.diff"; then
     head -n 60 "$tmp/read.diff"
@@ -36,7 +38,7 @@ for spec in "default:" "compact:-c" "indent4:--indent 4" "tab:--tab" "sorted:-S 
     writes=$((writes + 1))
 done
 # shellcheck disable=SC2046
-"$rjq" --from yaml --to yaml . $(sed "s|^|$dir/read/|" "$dir/roundtrip.list") > "$tmp/roundtrip.yaml" 2>&1
+"$rjq" --from yaml --to yaml . $(sed "s|^|$dir/read/|" "$dir/roundtrip.list") 2>&1 | sed -E 's/^(jq: parse error: |jq: error( \(at [^)]*\))?: |Error: failed to parse: |Error: )//' > "$tmp/roundtrip.yaml"
 if ! diff -u "$dir/roundtrip.expected" "$tmp/roundtrip.yaml" > "$tmp/roundtrip.diff"; then
     head -n 40 "$tmp/roundtrip.diff"
     fail=1

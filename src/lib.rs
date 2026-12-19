@@ -199,8 +199,8 @@ impl Value {
     }
 
     /// Appends the value in `format` (not JSON or raw text) to `out`, as jaq writes it; `join` is `-j`.
-    pub fn write_format(&self, format: Format, sort_keys: bool, join: bool, out: &mut Vec<u8>) -> Result<(), String> {
-        fmt::write(&self.0, format, sort_keys, join, out)
+    pub fn write_format(&self, format: Format, style: &Style, join: bool, out: &mut Vec<u8>) -> Result<(), String> {
+        fmt::write(&self.0, format, &style.0, join, out)
     }
 
     /// Appends the JSON text to `buf`, writing `buf` out to `w` whenever it grows large; the rest stays in `buf`.

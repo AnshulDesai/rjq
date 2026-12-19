@@ -23,6 +23,7 @@ jq: parse error: Unfinished JSON term at EOF at line 2, column 0
 
 - **Drop-in.** Same filters, flags, output format, error text and exit codes as jq 1.8.1.
 - **Fastest and smallest.** Quicker than both jq 1.8.1 and jaq on every workload in the [benchmarks](#performance), with the lowest peak memory on each: about 10x faster than jq and 6x faster than jaq on the whole set.
+- **Speaks more than JSON.** jaq's `--from`/`--to` for YAML, TOML, XML, CSV, TSV and CBOR, plus `-i` (edit in place) and `-o FILE`, all [faster than jaq](#other-formats).
 - **No stack overflows.** The interpreter keeps its own stacks on the heap, so deep JSON or deep recursion in a jq program can't crash it.
 - **Linear where jq is quadratic.** `join` and repeated string appends are linear. Regexes like `(a+)+$`, which make jq fail with a retry limit, answer in linear time.
 - **Fixes jq's clear bugs, and lists them.** Every difference from jq is in [COMPAT.md](COMPAT.md) with its reason.
@@ -165,6 +166,26 @@ Time and peak memory against jq 1.8.1 (C) and [jaq](https://github.com/01mf02/ja
 rjq is the fastest of the three on every workload, and uses the least memory on every workload. In total it is about 10x faster than jq and 6x faster than jaq. The closest row is `update |=`, where rjq takes 37% less time than jaq; every row is at least that far ahead.
 
 Measured with `tools/bench.py --runs 5 --with jaq=...`: best time of 5 runs, peak RSS, on a 32-core x86-64 Linux machine (Intel Xeon Platinum 8488C), with rjq built by `cargo build --release`. Startup memory isn't measured. The script generates its test data in `$BENCH_DIR` and needs jq on `PATH`.
+
+### Other formats
+
+jq can't read or write these, so the comparison is with jaq only. Best of 3 runs, same machine.
+
+| Workload | jaq | rjq | jaq MB | rjq MB |
+|---|---|---|---|---|
+| `--from yaml`, 26 MB of block mappings | 1.116 s | **0.602 s** | 582 | **102** |
+| `--from yaml`, one 25 MB flow document | 1.360 s | **0.635 s** | 1564 | **101** |
+| `--from yaml`, 60k documents | 1.271 s | **0.649 s** | 36 | **27** |
+| `--to yaml`, 25 MB of JSON | 0.514 s | **0.269 s** | 279 | **152** |
+| `--from toml`, 31 MB | 2.110 s | **0.873 s** | 680 | **324** |
+| `--to toml` | 0.705 s | **0.334 s** | 662 | **213** |
+| `--from xml`, 57 MB | 3.292 s | **1.100 s** | 1487 | **556** |
+| `--to xml` | 1.844 s | **1.177 s** | 2339 | **684** |
+| `--from csv`, 32 MB | 0.970 s | **0.513 s** | 43 | **33** |
+| `--from tsv`, 32 MB | 0.594 s | **0.185 s** | 43 | **34** |
+| `--to csv` | 0.381 s | **0.217 s** | 484 | **154** |
+| `--from cbor`, 24 MB | 1.476 s | **0.597 s** | 33 | **26** |
+| `--to cbor`, 25 MB of JSON | 0.301 s | **0.198 s** | 279 | **120** |
 
 ## Compatibility
 

@@ -66,7 +66,7 @@ impl Format {
 }
 
 /// Appends `v` in `fmt` to `out` with what jaq writes around it; JSON and raw output are the caller's.
-pub fn write(v: &Value, fmt: Format, sort_keys: bool, join: bool, out: &mut Vec<u8>) -> Result<(), String> {
+pub fn write(v: &Value, fmt: Format, style: &json::Style, join: bool, out: &mut Vec<u8>) -> Result<(), String> {
     match fmt {
         Format::Cbor => {
             cbor::write(v, out);
@@ -82,12 +82,21 @@ pub fn write(v: &Value, fmt: Format, sort_keys: bool, join: bool, out: &mut Vec<
             if !join {
                 s.push_str("---\n");
             }
-            // jaq sorts keys only for JSON and YAML.
-            if sort_keys {
-                yaml::write(&sorted(v), &mut s)?;
+            let pad;
+            let indent = if !style.pretty {
+                None
+            } else if style.tab {
+                Some("\t")
             } else {
-                yaml::write(v, &mut s)?;
-            }
+                pad = " ".repeat(style.indent);
+                Some(pad.as_str())
+            };
+            let colors = style.colors.as_ref().map(|_| match std::env::var("JQ_COLORS") {
+                Ok(spec) => yaml::colors_from(&spec, Some(yaml::default_colors())),
+                Err(_) => yaml::default_colors(),
+            });
+            // jaq sorts keys only for JSON and YAML.
+            yaml::write_with(v, &yaml::Layout { indent, sort_keys: style.sort_keys, colors: colors.as_ref() }, &mut s);
             s.push('\n');
             if !join {
                 s.push_str("...\n");
@@ -169,6 +178,8 @@ pub struct FileInputs {
     taken: usize,
     // An error found after the values in `queue`, raised once they are taken.
     pending: Option<String>,
+    // YAML documents, read one at a time.
+    yaml: Option<yaml::Docs<String>>,
     lines: usize,
     failures: u32,
 }
@@ -188,6 +199,7 @@ impl FileInputs {
             queue: Vec::new(),
             taken: 0,
             pending: None,
+            yaml: None,
             lines: 0,
             failures: 0,
         }
@@ -211,6 +223,7 @@ impl FileInputs {
             self.queue = Vec::new();
             self.taken = 0;
             self.pending = None;
+            self.yaml = None;
             self.lines = 0;
             let stream = self.fmt == Format::Raw0;
             let r = if f == "-" {
@@ -244,12 +257,16 @@ impl FileInputs {
             if !self.lazy() && !stream {
                 let data = std::mem::take(&mut self.data);
                 self.lines = json::count_newlines(&data);
+                if self.fmt == Format::Yaml {
+                    let text = String::from_utf8(data).map_err(|e| e.utf8_error().to_string())?;
+                    self.yaml = Some(yaml::docs(text));
+                    return Ok(true);
+                }
                 let text = match std::str::from_utf8(&data) {
                     Ok(t) => t,
                     Err(e) => return Err(e.to_string()),
                 };
                 match self.fmt {
-                    Format::Yaml => self.queue = yaml::parse(text)?,
                     Format::Toml => self.queue = toml::parse(text)?,
                     _ => {
                         // jaq gives the XML nodes before a syntax error, then the error.
@@ -297,6 +314,13 @@ impl FileInputs {
                 let r = cbor::next(&self.data, &mut self.pos);
                 if let Some(Err(_)) = r {
                     self.pos = self.data.len();
+                }
+                r
+            }
+            Format::Yaml => {
+                let r = self.yaml.as_mut()?.next();
+                if !matches!(r, Some(Ok(_))) {
+                    self.yaml = None;
                 }
                 r
             }
@@ -384,7 +408,7 @@ impl InputSource for FileInputs {
         if self.slurp {
             return self.slurped;
         }
-        self.next_file >= self.files.len() && self.reader.is_none() && self.pos >= self.data.len() && self.taken >= self.queue.len() && self.pending.is_none()
+        self.next_file >= self.files.len() && self.reader.is_none() && self.pos >= self.data.len() && self.taken >= self.queue.len() && self.pending.is_none() && self.yaml.is_none()
     }
 }
 

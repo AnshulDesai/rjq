@@ -709,7 +709,7 @@ fn process<W: Write>(machine: &mut Run, input: Value, f: &Flags, style: &Style, 
             Ok(v) => {
                 if let Some(fmt) = f.fmt_out {
                     fbuf.clear();
-                    if let Err(m) = v.write_format(fmt, f.sort_keys, f.join, &mut fbuf) {
+                    if let Err(m) = v.write_format(fmt, style, f.join, &mut fbuf) {
                         let _ = out.flush();
                         eprintln!("jq: error (at {}): {}", machine.input_position(), m);
                         return ERROR_UNKNOWN;
