@@ -157,8 +157,18 @@ impl Parser {
                             }
                             _ => {
                                 let s = i;
-                                while i < len && is_literal_byte(self.buf[i]) {
-                                    i += 1;
+                                // A plain number is read as it is found; other literals are found first.
+                                let mut dec = None;
+                                match num::scan_dec_at(&self.buf, s) {
+                                    Some((d, e)) if e < len && !is_literal_byte(self.buf[e]) => {
+                                        dec = Some(d);
+                                        i = e;
+                                    }
+                                    _ => {
+                                        while i < len && is_literal_byte(self.buf[i]) {
+                                            i += 1;
+                                        }
+                                    }
                                 }
                                 // A literal at the end of the buffer may go on in the next block, and jq
                                 // ends a top-level one at the next byte, which must be here and be white space.
@@ -168,7 +178,11 @@ impl Parser {
                                 } else if at_top && i < len && !is_ws(self.buf[i]) {
                                     Some(Stop::Fallback)
                                 } else {
-                                    match self.fast_literal(s, i) {
+                                    let v = match dec {
+                                        Some(d) => Some(Value::dec(d, self.short_id())),
+                                        None => self.fast_literal(s, i),
+                                    };
+                                    match v {
                                         Some(v) => {
                                             if at_top && i < len {
                                                 i += 1;

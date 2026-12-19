@@ -171,53 +171,84 @@ pub struct Dec {
 
 /// The `Dec` for a token `simple_number` takes, or None for anything else.
 pub fn scan_dec(t: &[u8]) -> Option<Dec> {
-    let n = t.len();
-    let neg = n > 0 && t[0] == b'-';
-    let start = neg as usize;
-    let mut i = start;
-    let mut m: u64 = 0;
-    // Zero digits before the first nonzero one. Past 19 significant digits m wraps, but those are refused.
-    let mut lz = 0usize;
-    while i < n {
-        let d = t[i].wrapping_sub(b'0');
-        if d > 9 {
-            break;
-        }
-        lz += (m == 0 && d == 0) as usize;
-        m = m.wrapping_mul(10).wrapping_add(d as u64);
-        i += 1;
+    match scan_dec_at(t, 0) {
+        Some((d, end)) if end == t.len() => Some(d),
+        _ => None,
     }
+}
+
+/// The longest `-?digits(.digits)?` at `b[s..]` as a `Dec` and where it ends, when simple_number
+/// would take it as a whole token.
+pub fn scan_dec_at(b: &[u8], s: usize) -> Option<(Dec, usize)> {
+    let n = b.len();
+    let neg = s < n && b[s] == b'-';
+    let start = s + neg as usize;
+    // Past 19 significant digits m wraps, but those are refused below.
+    let (mut m, mut i) = digit_run(b, start, 0);
     let int_len = i - start;
-    if int_len == 0 || (int_len > 1 && t[start] == b'0') {
+    if int_len == 0 || (int_len > 1 && b[start] == b'0') {
         return None;
     }
+    let zero_int = b[start] == b'0';
+    // Zero digits before the first nonzero one.
+    let mut lz = zero_int as usize;
     let mut frac = 0;
-    if i < n {
-        if t[i] != b'.' {
+    if i < n && b[i] == b'.' {
+        let f = i + 1;
+        let (m2, j) = digit_run(b, f, m);
+        if j == f {
             return None;
         }
-        i += 1;
-        let f = i;
-        while i < n {
-            let d = t[i].wrapping_sub(b'0');
-            if d > 9 {
-                return None;
+        if zero_int {
+            let mut k = f;
+            while k < j && b[k] == b'0' {
+                k += 1;
             }
-            lz += (m == 0 && d == 0) as usize;
-            m = m.wrapping_mul(10).wrapping_add(d as u64);
-            i += 1;
+            lz += k - f;
         }
-        frac = i - f;
-        if frac == 0 {
-            return None;
-        }
+        frac = j - f;
+        m = m2;
+        i = j;
     }
     let sig = int_len + frac - lz;
     // The same limits as simple_number: 17 significant digits, adjusted exponent -6 or more.
     if sig > 17 || (sig.max(1) as i64 - frac as i64 - 1) < -6 {
         return None;
     }
-    Some(Dec { m, frac: frac as u8, neg })
+    Some((Dec { m, frac: frac as u8, neg }, i))
+}
+
+// Adds the digits from b[i] on to m, eight at a time while it can; returns m and where they end.
+fn digit_run(b: &[u8], mut i: usize, mut m: u64) -> (u64, usize) {
+    while i + 8 <= b.len() {
+        let mut w = [0u8; 8];
+        w.copy_from_slice(&b[i..i + 8]);
+        let v = u64::from_le_bytes(w);
+        // Every byte in '0'..='9'.
+        if (v.wrapping_add(0x4646_4646_4646_4646) | v.wrapping_sub(0x3030_3030_3030_3030)) & 0x8080_8080_8080_8080 != 0 {
+            break;
+        }
+        m = m.wrapping_mul(100_000_000).wrapping_add(eight_digits(v));
+        i += 8;
+    }
+    while i < b.len() {
+        let d = b[i].wrapping_sub(b'0');
+        if d > 9 {
+            break;
+        }
+        m = m.wrapping_mul(10).wrapping_add(d as u64);
+        i += 1;
+    }
+    (m, i)
+}
+
+// The value of eight ASCII digits, first digit in the low byte.
+fn eight_digits(v: u64) -> u64 {
+    let v = v - 0x3030_3030_3030_3030;
+    let v = v * 10 + (v >> 8);
+    let a = (v & 0x0000_00ff_0000_00ff).wrapping_mul(100 + (1_000_000 << 32));
+    let b = ((v >> 16) & 0x0000_00ff_0000_00ff).wrapping_mul(1 + (10_000 << 32));
+    (a.wrapping_add(b) >> 32) as u32 as u64
 }
 
 /// The double jq reads for a `Dec`, computed as `simple_number` does.
@@ -239,7 +270,7 @@ pub fn dec_f64(d: Dec) -> f64 {
 
 /// The token text of a `Dec`, which is also what jq prints for it.
 pub fn dec_text(d: Dec, buf: &mut [u8; 48]) -> &[u8] {
-    let mut ds = [0u8; 20];
+    let mut ds = [0u8; 24];
     let s = digits(d.m, &mut ds);
     let frac = d.frac as usize;
     let mut k = 0;
@@ -282,6 +313,16 @@ pub fn dec_number(d: Dec) -> Number {
     let mut buf = [0u8; 48];
     let lit = LitText::new(std::str::from_utf8(dec_text(d, &mut buf)).unwrap_or("0"));
     Number { value: dec_f64(d), literal: Some(lit) }
+}
+
+/// Whether a `Dec`'s digits are, as a decimal, its double's shortest form: an exact integer, or a
+/// fraction of at most 15 digits ending in a nonzero one. Equal doubles of such numbers are equal in jq's order.
+pub fn dec_plain_order(d: Dec) -> bool {
+    if d.frac == 0 {
+        d.m <= 1 << 53
+    } else {
+        d.m < POW10_U64[15] && d.m % 10 != 0
+    }
 }
 
 /// Unary minus on a `Dec`, as jq does it on the literal: zero loses its sign.
@@ -803,7 +844,7 @@ pub fn push_f64(x: f64, out: &mut String) {
         return;
     }
     let a = x.abs();
-    let mut buf = [0u8; 20];
+    let mut buf = [0u8; 24];
     // Integers up to 2^53 have at most 16 digits, so they always print plain.
     if a <= 9007199254740992.0 && a.fract() == 0.0 {
         push_ascii(digits(a as u64, &mut buf), out);
@@ -828,7 +869,7 @@ pub fn push_short(x: f64, shape: Shape, out: &mut String) {
     if x.is_sign_negative() {
         out.push('-');
     }
-    let mut buf = [0u8; 20];
+    let mut buf = [0u8; 24];
     emit(digits(t, &mut buf), shape.point as i32, out);
 }
 
@@ -905,41 +946,32 @@ fn push_ascii(s: &[u8], out: &mut String) {
     out.extend(s.iter().map(|c| *c as char));
 }
 
-const PAIRS: &[u8; 200] = b"0001020304050607080910111213141516171819202122232425262728293031323334353637383940414243444546474849\
-5051525354555657585960616263646566676869707172737475767778798081828384858687888990919293949596979899";
-
-// The decimal digits of m, written two at a time, eight-digit blocks in 32-bit arithmetic.
-fn digits(m: u64, buf: &mut [u8; 20]) -> &[u8] {
-    let mut k = buf.len();
-    let mut m = m;
-    while m >= 100_000_000 {
-        let mut lo = (m % 100_000_000) as u32;
-        m /= 100_000_000;
-        for _ in 0..4 {
-            let r = (lo % 100) as usize * 2;
-            lo /= 100;
-            k -= 2;
-            buf[k] = PAIRS[r];
-            buf[k + 1] = PAIRS[r + 1];
+// The decimal digits of m, eight at a time, right-aligned in buf.
+fn digits(m: u64, buf: &mut [u8; 24]) -> &[u8] {
+    let n = if m == 0 { 1 } else { m.ilog10() as usize + 1 };
+    let lo = m % 100_000_000;
+    buf[16..24].copy_from_slice(&eight_ascii(lo as u32));
+    if n > 8 {
+        let rest = m / 100_000_000;
+        buf[8..16].copy_from_slice(&eight_ascii((rest % 100_000_000) as u32));
+        if n > 16 {
+            buf[0..8].copy_from_slice(&eight_ascii((rest / 100_000_000) as u32));
         }
     }
-    let mut v = m as u32;
-    while v >= 100 {
-        let r = (v % 100) as usize * 2;
-        v /= 100;
-        k -= 2;
-        buf[k] = PAIRS[r];
-        buf[k + 1] = PAIRS[r + 1];
-    }
-    if v >= 10 {
-        k -= 2;
-        buf[k] = PAIRS[v as usize * 2];
-        buf[k + 1] = PAIRS[v as usize * 2 + 1];
-    } else {
-        k -= 1;
-        buf[k] = b'0' + v as u8;
-    }
-    &buf[k..]
+    &buf[24 - n..]
+}
+
+// The eight decimal digits of x < 10^8, zero-padded, split lane-wise in one u64.
+fn eight_ascii(x: u32) -> [u8; 8] {
+    let x = x as u64;
+    // Four digits per 32-bit lane, the first four in the low lane.
+    let v = (x / 10_000) | ((x % 10_000) << 32);
+    // Then two per 16-bit lane, then one per byte; each multiply divides every lane at once.
+    let q = ((v * 10_486) >> 20) & 0x0000_007f_0000_007f;
+    let v = ((v - q * 100) << 16) | q;
+    let q = ((v * 103) >> 10) & 0x000f_000f_000f_000f;
+    let v = ((v - q * 10) << 8) | q;
+    (v + 0x3030_3030_3030_3030).to_le_bytes()
 }
 
 fn literal_decimal(lit: &str) -> Option<Decimal> {

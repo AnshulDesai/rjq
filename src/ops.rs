@@ -406,7 +406,7 @@ pub fn sort_values(v: &mut Vec<Value>) {
 /// strings or all plain doubles when they are.
 enum SortKeys<'a> {
     Strs(Vec<&'a [u8]>),
-    /// Doubles, and the keys themselves when some are `Dec`s, whose ties need an exact look.
+    /// Doubles, and the keys themselves when some `Dec`s can tie with other digits and need an exact look.
     Nums(Vec<f64>, Option<(&'a [Value], bool)>),
     Any(Vec<&'a Value>),
 }
@@ -429,7 +429,7 @@ impl<'a> SortKeys<'a> {
             };
             strs &= k.is_string();
             nums &= matches!(k, Value::Num(_) | Value::Short(..) | Value::Dec(..));
-            decs |= matches!(k, Value::Dec(..));
+            decs |= matches!(k.as_dec(), Some(d) if !crate::num::dec_plain_order(d));
             inner.push(k);
         }
         if strs {
@@ -463,7 +463,14 @@ impl<'a> SortKeys<'a> {
             SortKeys::Nums(v, exact) => {
                 let c = crate::value::compare_f64(v[i], v[j]);
                 match exact {
-                    Some((keys, single)) if c == Ordering::Equal => compare(sort_key(keys, *single, i), sort_key(keys, *single, j)),
+                    Some((keys, single)) if c == Ordering::Equal => {
+                        let (a, b) = (sort_key(keys, *single, i), sort_key(keys, *single, j));
+                        // Same digits are the same number; only other ties need the exact order.
+                        match (a.as_dec(), b.as_dec()) {
+                            (Some(x), Some(y)) if x == y => Ordering::Equal,
+                            _ => compare(a, b),
+                        }
+                    }
                     _ => c,
                 }
             }
