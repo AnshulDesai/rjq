@@ -18,9 +18,14 @@ pub enum Value {
     /// A kept literal that prints as `format_f64` does; the id tells apart copies of different parses.
     Short(num::Shape, u32, f64),
     Str(Rc<String>),
+    /// A string of at most `TINY` bytes, kept inline.
+    Tiny(u8, [u8; TINY]),
     Arr(Rc<Vec<Value>>),
     Obj(Rc<Map>),
 }
+
+/// The longest string `Value::Tiny` holds.
+pub const TINY: usize = 14;
 
 /// An object: keys in insertion order, with an index once it grows.
 #[derive(Clone, Debug, Default)]
@@ -87,6 +92,23 @@ impl Map {
         }
     }
 
+    /// Sets the entry for string value `k`, making its `Rc` key only when the entry is new.
+    pub fn set(&mut self, k: &Value, value: Value) {
+        if let Value::Str(key) = k {
+            self.insert(key.clone(), value);
+            return;
+        }
+        let ks = k.as_str().unwrap_or("");
+        match self.position(ks) {
+            Some(i) => self.entries[i].1 = value,
+            None => {
+                if let Some(key) = k.rc_string() {
+                    self.insert(key, value);
+                }
+            }
+        }
+    }
+
     pub fn remove(&mut self, key: &str) -> Option<Value> {
         let i = self.position(key)?;
         let (_, v) = self.entries.remove(i);
@@ -139,11 +161,62 @@ impl Value {
     }
 
     pub fn str(s: &str) -> Value {
-        Value::Str(Rc::new(s.to_string()))
+        match Value::tiny(s) {
+            Some(v) => v,
+            None => Value::Str(Rc::new(s.to_string())),
+        }
     }
 
     pub fn string(s: String) -> Value {
-        Value::Str(Rc::new(s))
+        match Value::tiny(&s) {
+            Some(v) => v,
+            None => Value::Str(Rc::new(s)),
+        }
+    }
+
+    /// A string kept on the heap whatever its length, so copies share one `Rc`, as program constants do.
+    pub fn heap_str(s: &str) -> Value {
+        Value::Str(Rc::new(s.to_string()))
+    }
+
+    /// A `Tiny` string, when `s` fits.
+    pub fn tiny(s: &str) -> Option<Value> {
+        if s.len() > TINY {
+            return None;
+        }
+        let mut b = [0u8; TINY];
+        b[..s.len()].copy_from_slice(s.as_bytes());
+        Some(Value::Tiny(s.len() as u8, b))
+    }
+
+    /// A string value that shares `s`, or holds it inline when short.
+    pub fn shared_str(s: &Rc<String>) -> Value {
+        match Value::tiny(s) {
+            Some(v) => v,
+            None => Value::Str(s.clone()),
+        }
+    }
+
+    pub fn is_string(&self) -> bool {
+        matches!(self, Value::Str(_) | Value::Tiny(..))
+    }
+
+    /// The string, owned, reusing a heap string nothing else holds.
+    pub fn into_string(self) -> Option<String> {
+        match self {
+            Value::Str(s) => Some(Rc::try_unwrap(s).unwrap_or_else(|s| s.as_str().to_string())),
+            Value::Tiny(..) => self.as_str().map(|s| s.to_string()),
+            _ => None,
+        }
+    }
+
+    /// The string as an `Rc`, as object keys hold it.
+    pub fn rc_string(&self) -> Option<Rc<String>> {
+        match self {
+            Value::Str(s) => Some(s.clone()),
+            Value::Tiny(..) => self.as_str().map(|s| Rc::new(s.to_string())),
+            _ => None,
+        }
     }
 
     pub fn arr(v: Vec<Value>) -> Value {
@@ -182,8 +255,8 @@ impl Value {
             Value::Null => Kind::Null,
             Value::False => Kind::False,
             Value::True => Kind::True,
-            Value::Num(_) | Value::Lit(_) | Value::Short(..) | Value::Short(..) => Kind::Number,
-            Value::Str(_) => Kind::String,
+            Value::Num(_) | Value::Lit(_) | Value::Short(..) => Kind::Number,
+            Value::Str(_) | Value::Tiny(..) => Kind::String,
             Value::Arr(_) => Kind::Array,
             Value::Obj(_) => Kind::Object,
         }
@@ -212,6 +285,8 @@ impl Value {
     pub fn as_str(&self) -> Option<&str> {
         match self {
             Value::Str(s) => Some(s.as_str()),
+            // Built only from &str, so the bytes are UTF-8.
+            Value::Tiny(n, b) => std::str::from_utf8(&b[..*n as usize]).ok(),
             _ => None,
         }
     }
@@ -244,7 +319,6 @@ pub fn compare(a: &Value, b: &Value) -> Ordering {
         return ka.cmp(&kb);
     }
     match (a, b) {
-        (Value::Str(x), Value::Str(y)) => x.as_bytes().cmp(y.as_bytes()),
         (Value::Arr(x), Value::Arr(y)) => {
             let mut i = 0;
             while i < x.len() && i < y.len() {
@@ -279,13 +353,11 @@ pub fn compare(a: &Value, b: &Value) -> Ordering {
             }
             Ordering::Equal
         }
-        _ => {
-            if ka == Kind::Number {
-                compare_numbers(a, b)
-            } else {
-                Ordering::Equal
-            }
-        }
+        _ => match ka {
+            Kind::Number => compare_numbers(a, b),
+            Kind::String => a.as_str().unwrap_or("").as_bytes().cmp(b.as_str().unwrap_or("").as_bytes()),
+            _ => Ordering::Equal,
+        },
     }
 }
 

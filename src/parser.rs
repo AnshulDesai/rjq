@@ -351,7 +351,7 @@ impl<'a> Parser<'a> {
         match self.peek().clone() {
             Tok::Binding(n) => {
                 self.bump();
-                let key = Ast::Literal(Value::str(&n));
+                let key = Ast::Literal(Value::heap_str(&n));
                 if self.is_op(":") {
                     self.bump();
                     let p = self.pattern()?;
@@ -362,12 +362,12 @@ impl<'a> Parser<'a> {
             Tok::Ident(n) => {
                 self.bump();
                 self.expect_op(":")?;
-                Ok((Ast::Literal(Value::str(&n)), None, Some(self.pattern()?)))
+                Ok((Ast::Literal(Value::heap_str(&n)), None, Some(self.pattern()?)))
             }
             Tok::Keyword(k) => {
                 self.bump();
                 self.expect_op(":")?;
-                Ok((Ast::Literal(Value::str(k)), None, Some(self.pattern()?)))
+                Ok((Ast::Literal(Value::heap_str(k)), None, Some(self.pattern()?)))
             }
             Tok::Str(_) | Tok::Format(_) => {
                 let key = self.string_term()?;
@@ -436,7 +436,7 @@ impl<'a> Parser<'a> {
             match self.peek().clone() {
                 Tok::Field(f) => {
                     self.bump();
-                    t = Ast::Index(Box::new(t), Box::new(Ast::Literal(Value::str(&f))));
+                    t = Ast::Index(Box::new(t), Box::new(Ast::Literal(Value::heap_str(&f))));
                     t = self.opt(t);
                 }
                 Tok::Op(".") => match self.peek_at(1).clone() {
@@ -531,11 +531,11 @@ impl<'a> Parser<'a> {
         }
         if out.len() == 1 {
             if let StrPart::Text(s) = &out[0] {
-                return Ok(Ast::Literal(Value::str(s)));
+                return Ok(Ast::Literal(Value::heap_str(s)));
             }
         }
         if out.is_empty() {
-            return Ok(Ast::Literal(Value::str("")));
+            return Ok(Ast::Literal(Value::heap_str("")));
         }
         Ok(Ast::Str(fmt, out))
     }
@@ -558,7 +558,7 @@ impl<'a> Parser<'a> {
             }
             Tok::Field(f) => {
                 self.bump();
-                let t = Ast::Index(Box::new(Ast::Identity), Box::new(Ast::Literal(Value::str(&f))));
+                let t = Ast::Index(Box::new(Ast::Identity), Box::new(Ast::Literal(Value::heap_str(&f))));
                 Ok(self.opt(t))
             }
             Tok::Num(n) => {
@@ -737,23 +737,23 @@ impl<'a> Parser<'a> {
             let (key, default): (Ast, Option<Ast>) = match self.peek().clone() {
                 Tok::Ident(n) => {
                     self.bump();
-                    (Ast::Literal(Value::str(&n)), Some(field(&n)))
+                    (Ast::Literal(Value::heap_str(&n)), Some(field(&n)))
                 }
                 Tok::Keyword(k) => {
                     self.bump();
-                    (Ast::Literal(Value::str(k)), Some(field(k)))
+                    (Ast::Literal(Value::heap_str(k)), Some(field(k)))
                 }
                 Tok::Binding(n) => {
                     self.bump();
                     if self.is_op(":") {
                         (Ast::Var(n), None)
                     } else {
-                        (Ast::Literal(Value::str(&n)), Some(Ast::Pos(pos, Box::new(Ast::Var(n)))))
+                        (Ast::Literal(Value::heap_str(&n)), Some(Ast::Pos(pos, Box::new(Ast::Var(n)))))
                     }
                 }
                 Tok::Loc => {
                     self.bump();
-                    (Ast::Literal(Value::str("__loc__")), Some(Ast::Loc(pos)))
+                    (Ast::Literal(Value::heap_str("__loc__")), Some(Ast::Loc(pos)))
                 }
                 Tok::Num(n) => {
                     self.bump();
@@ -830,7 +830,7 @@ enum Assoc {
 }
 
 fn field(name: &str) -> Ast {
-    Ast::Index(Box::new(Ast::Identity), Box::new(Ast::Literal(Value::str(name))))
+    Ast::Index(Box::new(Ast::Identity), Box::new(Ast::Literal(Value::heap_str(name))))
 }
 
 fn make_binop(op: &str, l: Ast, r: Ast) -> Ast {
@@ -899,10 +899,7 @@ pub fn constant(a: &Ast) -> Option<Value> {
         Ast::Object(pairs) => {
             let mut m = Map::new();
             for (k, v) in pairs {
-                let key = match constant(k)? {
-                    Value::Str(s) => s,
-                    _ => return None,
-                };
+                let key = constant(k)?.rc_string()?;
                 m.insert(key, constant(v)?);
             }
             Some(Value::obj(m))
@@ -925,7 +922,7 @@ pub fn jq_const(a: &Ast, src: &str, base: usize, file: &str) -> Option<Value> {
                     StrPart::Interp(_) => return None,
                 }
             }
-            Some(Value::str(&s))
+            Some(Value::heap_str(&s))
         }
         Ast::Loc(pos) => {
             let end = (base + *pos).min(src.len());
@@ -958,10 +955,7 @@ pub fn jq_const(a: &Ast, src: &str, base: usize, file: &str) -> Option<Value> {
         Ast::Object(pairs) => {
             let mut m = Map::new();
             for (k, v) in pairs {
-                let key = match jq_const(k, src, base, file)? {
-                    Value::Str(s) => s,
-                    _ => return None,
-                };
+                let key = jq_const(k, src, base, file)?.rc_string()?;
                 m.insert(key, jq_const(v, src, base, file)?);
             }
             Some(Value::obj(m))

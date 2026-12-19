@@ -320,12 +320,12 @@ impl Parser {
                 i = j + 1;
                 k
             }
-            None => match self.fast_string(i) {
-                Some((Value::Str(k), end)) => {
+            None => match self.fast_text(i) {
+                Some((k, end)) => {
                     i = end;
-                    k
+                    Rc::new(k)
                 }
-                _ => return Err(self.bad_string(i)),
+                None => return Err(self.bad_string(i)),
             },
         };
         i = self.skip_ws(i);
@@ -343,6 +343,11 @@ impl Parser {
 
     // A string whose opening quote is at q: its value and the index after the closing quote.
     fn fast_string(&self, q: usize) -> Option<(Value, usize)> {
+        let (text, end) = self.fast_text(q)?;
+        Some((Value::string(text), end))
+    }
+
+    fn fast_text(&self, q: usize) -> Option<(String, usize)> {
         let b = &self.buf;
         let s = q + 1;
         let mut j = s;
@@ -373,7 +378,7 @@ impl Parser {
                 Err(_) => replace_bad(&b[s..j]),
             }
         };
-        Some((Value::string(text), j + 1))
+        Some((text, j + 1))
     }
 
     fn fast_literal(&mut self, s: usize, e: usize) -> Option<Value> {

@@ -476,7 +476,7 @@ impl<'a> Run<'a> {
                     }
                 }
                 Act::ObjectKey => match self.constant(at) {
-                    Some(Value::Str(_)) | None => {}
+                    Some(Value::Str(_) | Value::Tiny(..)) | None => {}
                     Some(v) => self.fail(
                         format!("Cannot use {} ({}) as object key", v.type_name(), crate::builtins::trunc(&v)),
                         at,

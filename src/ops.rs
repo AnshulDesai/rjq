@@ -90,7 +90,7 @@ pub fn str_slice(s: &str, start: usize, end: usize) -> String {
 
 pub fn get(t: &Value, k: &Value) -> R {
     match (t, k) {
-        (Value::Obj(m), Value::Str(s)) => Ok(m.get(s).cloned().unwrap_or(Value::Null)),
+        (Value::Obj(m), Value::Str(_) | Value::Tiny(..)) => Ok(m.get(k.as_str().unwrap_or("")).cloned().unwrap_or(Value::Null)),
         (Value::Arr(a), Value::Num(_)) | (Value::Arr(a), Value::Lit(_)) | (Value::Arr(a), Value::Short(..)) => {
             let d = k.as_f64().unwrap_or(0.0);
             if d.is_nan() {
@@ -109,14 +109,15 @@ pub fn get(t: &Value, k: &Value) -> R {
             let (s, e) = parse_slice(a.len(), sl)?;
             Ok(Value::arr(a[s..e].to_vec()))
         }
-        (Value::Str(st), Value::Obj(sl)) => {
+        (Value::Str(_) | Value::Tiny(..), Value::Obj(sl)) => {
+            let st = t.as_str().unwrap_or("");
             let (s, e) = parse_slice(char_len(st), sl)?;
             Ok(Value::string(str_slice(st, s, e)))
         }
         (Value::Arr(a), Value::Arr(b)) => Ok(indexes(a, b)),
-        (Value::Null, Value::Str(_)) | (Value::Null, Value::Num(_)) | (Value::Null, Value::Lit(_)) | (Value::Null, Value::Short(..)) | (Value::Null, Value::Obj(_)) => Ok(Value::Null),
+        (Value::Null, Value::Str(_) | Value::Tiny(..)) | (Value::Null, Value::Num(_)) | (Value::Null, Value::Lit(_)) | (Value::Null, Value::Short(..)) | (Value::Null, Value::Obj(_)) => Ok(Value::Null),
         _ => {
-            if let Value::Str(s) = k {
+            if let Some(s) = k.as_str() {
                 if s.len() < 30 {
                     return Err(err(format!("Cannot index {} with string \"{}\"", kind_name(t), s)));
                 }
@@ -173,12 +174,12 @@ pub fn array_set(mut a: Rc<Vec<Value>>, idx: i64, v: Value) -> R {
 pub fn set(t: Value, k: &Value, v: Value) -> R {
     let isnull = matches!(t, Value::Null);
     match k {
-        Value::Str(key) if isnull || matches!(t, Value::Obj(_)) => {
+        Value::Str(_) | Value::Tiny(..) if isnull || matches!(t, Value::Obj(_)) => {
             let mut m = match t {
                 Value::Obj(m) => m,
                 _ => Rc::new(Map::new()),
             };
-            Rc::make_mut(&mut m).insert(key.clone(), v);
+            Rc::make_mut(&mut m).set(k, v);
             Ok(Value::Obj(m))
         }
         Value::Num(_) | Value::Lit(_) | Value::Short(..) if isnull || matches!(t, Value::Arr(_)) => {
@@ -210,7 +211,7 @@ pub fn set(t: Value, k: &Value, v: Value) -> R {
                 _ => Err(err("A slice of an array can only be assigned another array".to_string())),
             }
         }
-        Value::Obj(_) if matches!(t, Value::Str(_)) => Err(err("Cannot update string slices".to_string())),
+        Value::Obj(_) if t.is_string() => Err(err("Cannot update string slices".to_string())),
         _ => Err(err(format!("Cannot update field at {} index of {}", kind_name(k), kind_name(&t)))),
     }
 }
@@ -218,7 +219,7 @@ pub fn set(t: Value, k: &Value, v: Value) -> R {
 pub fn has(t: &Value, k: &Value) -> R {
     match (t, k) {
         (Value::Null, _) => Ok(Value::False),
-        (Value::Obj(m), Value::Str(s)) => Ok(Value::from_bool(m.contains_key(s))),
+        (Value::Obj(m), Value::Str(_) | Value::Tiny(..)) => Ok(Value::from_bool(m.contains_key(k.as_str().unwrap_or("")))),
         (Value::Arr(a), Value::Num(_)) | (Value::Arr(a), Value::Lit(_)) | (Value::Arr(a), Value::Short(..)) => {
             let d = k.as_f64().unwrap_or(0.0);
             if d.is_nan() {
@@ -274,8 +275,8 @@ fn dels(t: Value, keys: &[Value]) -> R {
         }
         Value::Obj(mut m) => {
             for key in keys {
-                match key {
-                    Value::Str(s) => {
+                match key.as_str() {
+                    Some(s) => {
                         Rc::make_mut(&mut m).remove(s);
                     }
                     _ => return Err(err(format!("Cannot delete {} field of object", kind_name(key)))),
@@ -425,7 +426,7 @@ impl<'a> SortKeys<'a> {
                 Value::Arr(a) if single => &a[0],
                 _ => k,
             };
-            strs &= matches!(k, Value::Str(_));
+            strs &= k.is_string();
             nums &= matches!(k, Value::Num(_) | Value::Short(..));
             inner.push(k);
         }
@@ -615,7 +616,7 @@ fn contains_inner(a: &Value, b: &Value) -> bool {
             }
             true
         }
-        (Value::Str(sa), Value::Str(sb)) => memmem(sa.as_bytes(), sb.as_bytes()),
+        (Value::Str(_) | Value::Tiny(..), Value::Str(_) | Value::Tiny(..)) => memmem(a.as_str().unwrap_or("").as_bytes(), b.as_str().unwrap_or("").as_bytes()),
         _ => equal(a, b),
     }
 }

@@ -364,14 +364,14 @@ fn module_search(meta: &Option<Value>, here: &str, opts: &Options) -> Search {
     let mut raw = Vec::new();
     if let Some(Value::Obj(m)) = meta {
         match m.get("search") {
-            Some(Value::Str(s)) => raw.push(relative(s, here)),
             Some(Value::Arr(a)) => {
                 for v in a.iter() {
-                    if let Value::Str(s) = v {
+                    if let Some(s) = v.as_str() {
                         raw.push(relative(s, here));
                     }
                 }
             }
+            Some(v) if v.is_string() => raw.push(relative(v.as_str().unwrap_or(""), here)),
             _ => {}
         }
     }

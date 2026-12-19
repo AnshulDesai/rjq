@@ -222,6 +222,8 @@ fn identical(a: &Value, b: &Value) -> bool {
         (Value::Lit(x), Value::Lit(y)) => Rc::ptr_eq(x, y),
         (Value::Short(_, i, x), Value::Short(_, j, y)) => i == j && x.to_bits() == y.to_bits(),
         (Value::Str(x), Value::Str(y)) => Rc::ptr_eq(x, y),
+        // Inline strings have no address; equal bytes stand in for the same string.
+        (Value::Tiny(n, x), Value::Tiny(m, y)) => n == m && x == y,
         (Value::Arr(x), Value::Arr(y)) => Rc::ptr_eq(x, y),
         (Value::Obj(x), Value::Obj(y)) => Rc::ptr_eq(x, y),
         _ => false,
@@ -269,7 +271,8 @@ fn take_at(root: Value, p: &Value) -> Result<(Value, Value), Value> {
 
 fn take_key(root: &mut Value, k: &Value) -> Option<Value> {
     match (root, k) {
-        (Value::Obj(m), Value::Str(key)) => {
+        (Value::Obj(m), Value::Str(_) | Value::Tiny(..)) => {
+            let key = k.as_str().unwrap_or("");
             if !m.contains_key(key) {
                 return None;
             }
@@ -537,7 +540,7 @@ impl Vm {
                         continue;
                     }
                     let r = match (&t, &k) {
-                        (Value::Null, _) | (Value::Arr(_), _) | (Value::Str(_), _) => ops::get(&t, &k),
+                        (Value::Null, _) | (Value::Arr(_), _) | (Value::Str(_), _) | (Value::Tiny(..), _) => ops::get(&t, &k),
                         _ => Err(ops::err(format!("Cannot index {} with object", t.type_name()))),
                     };
                     match r {
@@ -637,8 +640,8 @@ impl Vm {
                     let k = pop(&mut self.st.stack);
                     let obj = pop(&mut self.st.stack);
                     match (obj, k) {
-                        (Value::Obj(mut m), Value::Str(k)) => {
-                            Rc::make_mut(&mut m).insert(k, v);
+                        (Value::Obj(mut m), k @ (Value::Str(_) | Value::Tiny(..))) => {
+                            Rc::make_mut(&mut m).set(&k, v);
                             push(&mut self.st.stack, Value::Obj(m));
                             push(&mut self.st.stack, stktop);
                         }

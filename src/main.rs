@@ -431,9 +431,9 @@ fn run() -> i32 {
                     }
                 }
                 Some(Err(e)) => {
-                    let m = match &e {
-                        Value::Str(s) => s.as_str().to_string(),
-                        other => json::to_json(other),
+                    let m = match e.as_str() {
+                        Some(s) => s.to_string(),
+                        None => json::to_json(&e),
                     };
                     let _ = out.flush();
                     if !f.seq {
@@ -480,9 +480,9 @@ fn load_file(path: &str, raw: bool) -> Result<Value, String> {
         match r {
             json::Parsed::Value(v) => vals.push(v),
             json::Parsed::Error(e) => {
-                return Err(match e {
-                    Value::Str(s) => s.as_str().to_string(),
-                    other => json::to_json(&other),
+                return Err(match e.as_str() {
+                    Some(s) => s.to_string(),
+                    None => json::to_json(&e),
                 })
             }
         }
@@ -513,7 +513,7 @@ fn process<W: Write>(machine: &mut vm::Vm, input: Value, f: &Flags, style: &json
         match machine.next() {
             Some(vm::Step::Out(v)) => {
                 buf.clear();
-                if f.raw_output && matches!(v, Value::Str(_)) {
+                if f.raw_output && v.is_string() {
                     let s = v.as_str().unwrap_or("");
                     if f.ascii {
                         json::dump_string(s, true, &mut buf);
@@ -552,7 +552,7 @@ fn process<W: Write>(machine: &mut vm::Vm, input: Value, f: &Flags, style: &json
                 let _ = out.flush();
                 let pos = position(machine);
                 match &e {
-                    Value::Str(s) => eprintln!("jq: error (at {}): {}", pos, s),
+                    Value::Str(_) | Value::Tiny(..) => eprintln!("jq: error (at {}): {}", pos, e.as_str().unwrap_or("")),
                     other => eprintln!("jq: error (at {}) (not a string): {}", pos, json::to_json(other)),
                 }
                 return ERROR_UNKNOWN;
@@ -561,8 +561,8 @@ fn process<W: Write>(machine: &mut vm::Vm, input: Value, f: &Flags, style: &json
                 let _ = out.flush();
                 machine.halted = true;
                 match msg {
-                    Some(Value::Str(s)) => {
-                        let _ = std::io::stderr().write_all(s.as_bytes());
+                    Some(v @ (Value::Str(_) | Value::Tiny(..))) => {
+                        let _ = std::io::stderr().write_all(v.as_str().unwrap_or("").as_bytes());
                     }
                     Some(Value::Null) | None => {}
                     Some(v) => eprintln!("{}", json::to_json(&v)),

@@ -436,20 +436,31 @@ fn add_all(input: &Value) -> R {
     Ok(acc)
 }
 
+// Joins two strings, appending in place when nothing else holds `a`.
+fn concat(a: Value, b: &Value) -> Value {
+    let y = b.as_str().unwrap_or("");
+    match a {
+        Value::Str(mut x) => {
+            Rc::make_mut(&mut x).push_str(y);
+            Value::Str(x)
+        }
+        a => {
+            let x = a.as_str().unwrap_or("");
+            let mut s = String::with_capacity(x.len() + y.len());
+            s.push_str(x);
+            s.push_str(y);
+            Value::string(s)
+        }
+    }
+}
+
 pub fn plus(a: Value, b: Value) -> R {
     match (a, b) {
         (Value::Null, b) => Ok(b),
         (a, Value::Null) => Ok(a),
         (a, b) => match (&a, &b) {
             (Value::Num(_) | Value::Lit(_) | Value::Short(..), Value::Num(_) | Value::Lit(_) | Value::Short(..)) => Ok(Value::Num(num_of(&a).unwrap_or(0.0) + num_of(&b).unwrap_or(0.0))),
-            (Value::Str(_), Value::Str(y)) => {
-                let y = y.clone();
-                if let Value::Str(mut x) = a {
-                    Rc::make_mut(&mut x).push_str(&y);
-                    return Ok(Value::Str(x));
-                }
-                Ok(Value::Null)
-            }
+            (Value::Str(_) | Value::Tiny(..), Value::Str(_) | Value::Tiny(..)) => Ok(concat(a, &b)),
             (Value::Arr(_), Value::Arr(y)) => {
                 let y = y.clone();
                 if let Value::Arr(mut x) = a {
@@ -531,8 +542,9 @@ fn merge_recursive(a: &Map, b: &Map) -> Map {
 fn multiply(a: &Value, b: &Value) -> R {
     match (a, b) {
         (Value::Num(_) | Value::Lit(_) | Value::Short(..), Value::Num(_) | Value::Lit(_) | Value::Short(..)) => Ok(Value::Num(num_of(a).unwrap_or(0.0) * num_of(b).unwrap_or(0.0))),
-        (Value::Str(s), Value::Num(_) | Value::Lit(_) | Value::Short(..)) | (Value::Num(_) | Value::Lit(_) | Value::Short(..), Value::Str(s)) => {
-            let d = if let Value::Str(_) = a { num_of(b) } else { num_of(a) }.unwrap_or(0.0);
+        (Value::Str(_) | Value::Tiny(..), Value::Num(_) | Value::Lit(_) | Value::Short(..)) | (Value::Num(_) | Value::Lit(_) | Value::Short(..), Value::Str(_) | Value::Tiny(..)) => {
+            let s = if a.is_string() { a } else { b }.as_str().unwrap_or("");
+            let d = if a.is_string() { num_of(b) } else { num_of(a) }.unwrap_or(0.0);
             if d < 0.0 || d.is_nan() {
                 return Ok(Value::Null);
             }
@@ -557,7 +569,7 @@ fn divide(a: &Value, b: &Value) -> R {
             }
             Ok(Value::Num(num_of(a).unwrap_or(0.0) / d))
         }
-        (Value::Str(x), Value::Str(y)) => Ok(split_str(x, y)),
+        (Value::Str(_) | Value::Tiny(..), Value::Str(_) | Value::Tiny(..)) => Ok(split_str(a.as_str().unwrap_or(""), b.as_str().unwrap_or(""))),
         _ => Err(type_error2(a, b, "cannot be divided")),
     }
 }
@@ -622,9 +634,9 @@ fn is_ws(c: char) -> bool {
 }
 
 fn trim(v: &Value, left: bool, right: bool) -> R {
-    let s = match v {
-        Value::Str(s) => s,
-        _ => return Err(msg("trim input must be a string")),
+    let s = match v.as_str() {
+        Some(s) => s,
+        None => return Err(msg("trim input must be a string")),
     };
     let mut t: &str = s;
     if left {
@@ -663,8 +675,8 @@ fn implode(v: &Value) -> R {
 
 /// Byte offsets of each match of `needle`, as codepoint offsets like jq's _strindices.
 fn strindices(h: &Value, n: &Value) -> R {
-    let (hs, ns) = match (h, n) {
-        (Value::Str(a), Value::Str(b)) => (a, b),
+    let (hs, ns) = match (h.as_str(), n.as_str()) {
+        (Some(a), Some(b)) => (a, b),
         _ => return Err(msg("_strindices requires string inputs")),
     };
     let mut out = Vec::new();
@@ -702,6 +714,7 @@ pub fn length(v: &Value) -> R {
         Value::Arr(a) => Ok(Value::Num(a.len() as f64)),
         Value::Obj(m) => Ok(Value::Num(m.len() as f64)),
         Value::Str(s) => Ok(Value::Num(s.chars().count() as f64)),
+        Value::Tiny(..) => Ok(Value::Num(v.as_str().unwrap_or("").chars().count() as f64)),
         Value::Num(x) => Ok(Value::Num(x.abs())),
         Value::Lit(n) => Ok(json::number_value(num::abs(n))),
         Value::Short(s, _, x) => Ok(Value::short(x.abs(), *s)),
@@ -712,7 +725,7 @@ pub fn length(v: &Value) -> R {
 
 pub fn tostring(v: &Value) -> Value {
     match v {
-        Value::Str(_) => v.clone(),
+        Value::Str(_) | Value::Tiny(..) => v.clone(),
         _ => Value::string(json::to_json(v)),
     }
 }
@@ -748,9 +761,9 @@ fn sort_args(input: &Value, keys: &Value) -> Result<(Rc<Vec<Value>>, Rc<Vec<Valu
 }
 
 fn format(input: &Value, fmt: &Value) -> R {
-    let f = match fmt {
-        Value::Str(f) => f.as_str(),
-        _ => return Err(type_error(fmt, "is not a valid format")),
+    let f = match fmt.as_str() {
+        Some(f) => f,
+        None => return Err(type_error(fmt, "is not a valid format")),
     };
     match f {
         "json" => Ok(Value::string(json::to_json(input))),
@@ -778,7 +791,8 @@ fn format(input: &Value, fmt: &Value) -> R {
                             json::dump_number(x, &mut line);
                         }
                     }
-                    Value::Str(s) => {
+                    Value::Str(_) | Value::Tiny(..) => {
+                        let s = x.as_str().unwrap_or("");
                         if f == "csv" {
                             line.push('"');
                             if s.contains('"') {
@@ -854,7 +868,8 @@ fn format(input: &Value, fmt: &Value) -> R {
                 }
                 first = false;
                 match x {
-                    Value::Str(s) => {
+                    Value::Str(_) | Value::Tiny(..) => {
+                        let s = x.as_str().unwrap_or("");
                         line.push('\'');
                         line.push_str(&s.replace('\'', "'\\''"));
                         line.push('\'');
@@ -1049,10 +1064,10 @@ fn base32_decode(data: &[u8]) -> Option<Vec<u8>> {
     Some(out)
 }
 
-fn cached_regex(ctx: &mut Ctx, pat: &Rc<String>, fl: &str) -> Result<Rc<regex::Regex>, String> {
+fn cached_regex(ctx: &mut Ctx, pat: &str, fl: &str) -> Result<Rc<regex::Regex>, String> {
     let mut i = 0;
     while i < ctx.regexes.len() {
-        if (Rc::ptr_eq(&ctx.regexes[i].0, pat) || *ctx.regexes[i].0 == **pat) && ctx.regexes[i].1 == fl {
+        if ctx.regexes[i].0.as_str() == pat && ctx.regexes[i].1 == fl {
             return Ok(ctx.regexes[i].2.clone());
         }
         i += 1;
@@ -1061,24 +1076,25 @@ fn cached_regex(ctx: &mut Ctx, pat: &Rc<String>, fl: &str) -> Result<Rc<regex::R
     if ctx.regexes.len() >= 32 {
         ctx.regexes.remove(0);
     }
-    ctx.regexes.push((pat.clone(), fl.to_string(), r.clone()));
+    ctx.regexes.push((Rc::new(pat.to_string()), fl.to_string(), r.clone()));
     Ok(r)
 }
 
 // Checks match's arguments in jq's order, giving the subject, compiled pattern and g flag.
-fn regex_args<'a>(ctx: &mut Ctx, input: &'a Value, re: &Value, flags: &Value) -> Result<(&'a Rc<String>, Rc<regex::Regex>, bool), Raise> {
-    let s = match input {
-        Value::Str(s) => s,
-        _ => return Err(type_error(input, "cannot be matched, as it is not a string")),
+fn regex_args<'a>(ctx: &mut Ctx, input: &'a Value, re: &Value, flags: &Value) -> Result<(&'a str, Rc<regex::Regex>, bool), Raise> {
+    let s = match input.as_str() {
+        Some(s) => s,
+        None => return Err(type_error(input, "cannot be matched, as it is not a string")),
     };
-    let pat = match re {
-        Value::Str(p) => p,
-        _ => return Err(type_error(re, "is not a string")),
+    let pat = match re.as_str() {
+        Some(p) => p,
+        None => return Err(type_error(re, "is not a string")),
     };
     let mut global = false;
     let mut fl = String::new();
     match flags {
-        Value::Str(f) => {
+        Value::Str(_) | Value::Tiny(..) => {
+            let f = flags.as_str().unwrap_or("");
             for c in f.chars() {
                 match c {
                     'g' => global = true,
@@ -1195,9 +1211,9 @@ fn sub_const(ctx: &mut Ctx, input: &Value, re: &Value, flags: &Value, rep: &Valu
         let (lo, hi) = if me < ms { (me, ms) } else { (ms, me) };
         let gap = if lo > prev { &s[prev..lo] } else { "" };
         match rep {
-            Value::Str(r) => {
+            Value::Str(_) | Value::Tiny(..) => {
                 out.push_str(gap);
-                out.push_str(r);
+                out.push_str(rep.as_str().unwrap_or(""));
             }
             Value::Null => out.push_str(gap),
             _ => return Err(type_error2(&Value::str(gap), rep, "cannot be added")),
@@ -1225,9 +1241,10 @@ fn sub_step(state: Value, inserts: &Value) -> R {
         _ => return Err(msg("invalid sub state")),
     };
     let v = Rc::make_mut(&mut st);
-    let input = match &v[0] {
-        Value::Str(s) => s.clone(),
-        _ => return Err(msg("invalid sub state")),
+    let held = v[0].clone();
+    let input = match held.as_str() {
+        Some(s) => s,
+        None => return Err(msg("invalid sub state")),
     };
     let k = sub_pos(&v[4]);
     let prev = sub_pos(&v[5]);
@@ -1248,21 +1265,20 @@ fn sub_step(state: Value, inserts: &Value) -> R {
     let mut ix = 0;
     while ix < ins.len() {
         let piece: &str = match &ins[ix] {
-            Value::Str(x) => x,
+            Value::Str(_) | Value::Tiny(..) => ins[ix].as_str().unwrap_or(""),
             Value::Null => "",
             other => return Err(type_error2(&Value::str(gap), other, "cannot be added")),
         };
         if ix < rs.len() {
-            if let Value::Str(r) = &mut rs[ix] {
-                let r = Rc::make_mut(r);
-                r.push_str(gap);
-                r.push_str(piece);
-            }
+            let mut r = std::mem::replace(&mut rs[ix], Value::Null).into_string().unwrap_or_default();
+            r.push_str(gap);
+            r.push_str(piece);
+            rs[ix] = Value::Str(Rc::new(r));
         } else {
             let mut r = String::with_capacity(gap.len() + piece.len());
             r.push_str(gap);
             r.push_str(piece);
-            rs.push(Value::string(r));
+            rs.push(Value::Str(Rc::new(r)));
         }
         ix += 1;
     }
@@ -1279,9 +1295,10 @@ fn sub_end(state: Value) -> R {
         _ => return Err(msg("invalid sub state")),
     };
     let v = Rc::make_mut(&mut st);
-    let input = match &v[0] {
-        Value::Str(s) => s.clone(),
-        _ => return Err(msg("invalid sub state")),
+    let held = v[0].clone();
+    let input = match held.as_str() {
+        Some(s) => s,
+        None => return Err(msg("invalid sub state")),
     };
     let prev = sub_pos(&v[5]).min(input.len());
     let tail = &input[prev..];
@@ -1290,23 +1307,36 @@ fn sub_end(state: Value) -> R {
         _ => Rc::new(Vec::new()),
     };
     for r in Rc::make_mut(&mut results).iter_mut() {
-        if let Value::Str(x) = r {
-            Rc::make_mut(x).push_str(tail);
+        if r.is_string() {
+            let mut x = std::mem::replace(r, Value::Null).into_string().unwrap_or_default();
+            x.push_str(tail);
+            *r = Value::string(x);
         }
     }
     Ok(Value::Arr(results))
 }
 
 fn ascii_case(input: Value, up: bool) -> R {
+    let b = match input.as_str() {
+        Some(t) => t.as_bytes(),
+        None => return Err(msg("explode input must be a string")),
+    };
+    let hit = |c: &u8| if up { c.is_ascii_lowercase() } else { c.is_ascii_uppercase() };
+    if !b.iter().any(hit) {
+        return Ok(input);
+    }
+    if let Value::Tiny(n, mut t) = input {
+        if up {
+            t.make_ascii_uppercase();
+        } else {
+            t.make_ascii_lowercase();
+        }
+        return Ok(Value::Tiny(n, t));
+    }
     let mut s = match input {
         Value::Str(s) => s,
         _ => return Err(msg("explode input must be a string")),
     };
-    let b = s.as_bytes();
-    let hit = |c: &u8| if up { c.is_ascii_lowercase() } else { c.is_ascii_uppercase() };
-    if !b.iter().any(hit) {
-        return Ok(Value::Str(s));
-    }
     let m = Rc::make_mut(&mut s);
     if up {
         m.make_ascii_uppercase();
@@ -1318,18 +1348,18 @@ fn ascii_case(input: Value, up: bool) -> R {
 
 // jq's ltrimstr and rtrimstr; rtrimstr("") gives "" because jq slices with `.[:-0]`.
 fn trim_str(input: Value, affix: &Value, left: bool) -> R {
-    let (s, a) = match (&input, affix) {
-        (Value::Str(s), Value::Str(a)) => (s, a),
+    let (s, a) = match (input.as_str(), affix.as_str()) {
+        (Some(s), Some(a)) => (s, a),
         _ => return Err(msg(if left { "startswith() requires string inputs" } else { "endswith() requires string inputs" })),
     };
     if left {
-        if !s.starts_with(a.as_str()) || a.is_empty() {
-            return Ok(input);
+        if !s.starts_with(a) || a.is_empty() {
+            return Ok(input.clone());
         }
         return Ok(Value::str(&s[a.len()..]));
     }
-    if !s.ends_with(a.as_str()) {
-        return Ok(input);
+    if !s.ends_with(a) {
+        return Ok(input.clone());
     }
     if a.is_empty() {
         return Ok(Value::str(""));
@@ -1340,7 +1370,7 @@ fn trim_str(input: Value, affix: &Value, left: bool) -> R {
 // The one-argument forms of match and test: a pattern, or an array of pattern and flags.
 fn match1(ctx: &mut Ctx, input: &Value, val: &Value, test: &Value) -> R {
     match val {
-        Value::Str(_) => match_impl(ctx, input, val, &Value::Null, test),
+        Value::Str(_) | Value::Tiny(..) => match_impl(ctx, input, val, &Value::Null, test),
         Value::Arr(a) if a.len() > 1 => match_impl(ctx, input, &a[0], &a[1], test),
         Value::Arr(a) if !a.is_empty() => match_impl(ctx, input, &a[0], &Value::Null, test),
         _ => Err(Raise::Error(Value::string(format!("{} not a string or array", val.type_name())))),
@@ -1440,11 +1470,12 @@ pub fn call(id: usize, ctx: &mut Ctx, input: Value, args: Vec<Value>) -> R {
                 };
                 r.map_err(|e| Raise::Error(Value::string(e)))
             }
+            Value::Tiny(..) => json::parse_one_keys(input.as_str().unwrap_or(""), &mut ctx.keys).map_err(|e| Raise::Error(Value::string(e))),
             _ => Err(type_error(&input, "only strings can be parsed")),
         },
         N::ToNumber => match &input {
             Value::Num(_) | Value::Lit(_) | Value::Short(..) => Ok(input),
-            Value::Str(s) => match num::scan_number(s.as_bytes(), false) {
+            Value::Str(_) | Value::Tiny(..) => match num::scan_number(input.as_str().unwrap_or("").as_bytes(), false) {
                 Some(n) => Ok(json::token_value(n)),
                 None => Err(type_error(&input, "cannot be parsed as a number")),
             },
@@ -1452,8 +1483,8 @@ pub fn call(id: usize, ctx: &mut Ctx, input: Value, args: Vec<Value>) -> R {
         },
         N::ToBoolean => match &input {
             Value::True | Value::False => Ok(input),
-            Value::Str(s) if s.as_str() == "true" => Ok(Value::True),
-            Value::Str(s) if s.as_str() == "false" => Ok(Value::False),
+            v if v.as_str() == Some("true") => Ok(Value::True),
+            v if v.as_str() == Some("false") => Ok(Value::False),
             _ => Err(type_error(&input, "cannot be parsed as a boolean")),
         },
         N::ToString => Ok(tostring(&input)),
@@ -1461,21 +1492,21 @@ pub fn call(id: usize, ctx: &mut Ctx, input: Value, args: Vec<Value>) -> R {
             Value::Obj(_) | Value::Arr(_) => ops::keys(&input, matches!(TABLE[id].2, N::Keys)).map_err(Raise::Error),
             _ => Err(type_error(&input, "has no keys")),
         },
-        N::StartsWith => match (&input, &a0()) {
-            (Value::Str(a), Value::Str(b)) => Ok(Value::from_bool(a.starts_with(b.as_str()))),
+        N::StartsWith => match (input.as_str(), a0().as_str()) {
+            (Some(a), Some(b)) => Ok(Value::from_bool(a.starts_with(b))),
             _ => Err(msg("startswith() requires string inputs")),
         },
-        N::EndsWith => match (&input, &a0()) {
-            (Value::Str(a), Value::Str(b)) => Ok(Value::from_bool(a.ends_with(b.as_str()))),
+        N::EndsWith => match (input.as_str(), a0().as_str()) {
+            (Some(a), Some(b)) => Ok(Value::from_bool(a.ends_with(b))),
             _ => Err(msg("endswith() requires string inputs")),
         },
-        N::Split => match (&input, &a0()) {
-            (Value::Str(a), Value::Str(b)) => Ok(split_str(a, b)),
+        N::Split => match (input.as_str(), a0().as_str()) {
+            (Some(a), Some(b)) => Ok(split_str(a, b)),
             _ => Err(msg("split input and separator must be strings")),
         },
-        N::Explode => match &input {
-            Value::Str(s) => Ok(explode(s)),
-            _ => Err(msg("explode input must be a string")),
+        N::Explode => match input.as_str() {
+            Some(s) => Ok(explode(s)),
+            None => Err(msg("explode input must be a string")),
         },
         N::Implode => implode(&input),
         N::StrIndices => strindices(&input, &a0()),
@@ -1489,9 +1520,9 @@ pub fn call(id: usize, ctx: &mut Ctx, input: Value, args: Vec<Value>) -> R {
         N::Contains => ops::contains(&input, &a0()).map_err(Raise::Error),
         N::Length => length(&input),
         N::AddAll => add_all(&input),
-        N::Utf8ByteLength => match &input {
-            Value::Str(s) => Ok(Value::Num(s.len() as f64)),
-            _ => Err(type_error(&input, "only strings have UTF-8 byte length")),
+        N::Utf8ByteLength => match input.as_str() {
+            Some(s) => Ok(Value::Num(s.len() as f64)),
+            None => Err(type_error(&input, "only strings have UTF-8 byte length")),
         },
         N::Type => Ok(Value::str(input.type_name())),
         N::IsInfinite => Ok(Value::from_bool(input.as_f64().map(|x| x.is_infinite()).unwrap_or(false))),
@@ -1560,15 +1591,12 @@ pub fn call(id: usize, ctx: &mut Ctx, input: Value, args: Vec<Value>) -> R {
         N::GetProgOrigin => Ok(ctx.prog_origin.clone()),
         N::GetJqOrigin => Ok(ctx.jq_origin.clone()),
         N::MatchImpl => match_impl(ctx, &input, &a0(), &a1(), &a2()),
-        N::ModuleMeta => match &input {
-            Value::Str(name) => {
-                let origin = match &ctx.jq_origin {
-                    Value::Str(o) => o.as_str().to_string(),
-                    _ => String::new(),
-                };
+        N::ModuleMeta => match input.as_str() {
+            Some(name) => {
+                let origin = ctx.jq_origin.as_str().unwrap_or("").to_string();
                 crate::program::module_meta(name, &ctx.search_list, &origin).map_err(|e| Raise::Error(Value::string(e)))
             }
-            _ => Err(msg("modulemeta input module name must be a string")),
+            None => Err(msg("modulemeta input module name must be a string")),
         },
         N::Input => match ctx.inputs.as_mut() {
             Some(src) => match src.next_input() {
@@ -1587,15 +1615,15 @@ pub fn call(id: usize, ctx: &mut Ctx, input: Value, args: Vec<Value>) -> R {
         N::Stderr => {
             use std::io::Write;
             // jq 1.7+ writes strings raw and everything else as compact JSON.
-            let s = match &input {
-                Value::Str(t) => t.to_string(),
-                _ => json::to_json(&input),
+            let s = match input.as_str() {
+                Some(t) => t.to_string(),
+                None => json::to_json(&input),
             };
             let _ = std::io::stderr().write_all(s.as_bytes());
             Ok(input)
         }
-        N::StrPTime => match (&input, &a0()) {
-            (Value::Str(s), Value::Str(f)) => {
+        N::StrPTime => match (input.as_str(), a0().as_str()) {
+            (Some(s), Some(f)) => {
                 let tm = time::strptime(s, f, &ctx.locale()).map_err(time_err)?;
                 Ok(tm_to_value(&tm))
             }
@@ -1609,7 +1637,7 @@ pub fn call(id: usize, ctx: &mut Ctx, input: Value, args: Vec<Value>) -> R {
                     let t = input.as_f64().unwrap_or(0.0);
                     if local { time::localtime(t) } else { time::gmtime(t) }.map_err(time_err)?
                 }
-                Value::Arr(_) if !matches!(a0(), Value::Str(_)) => {
+                Value::Arr(_) if !a0().is_string() => {
                     return Err(msg(&format!("{}/1 requires a string format", name)));
                 }
                 Value::Arr(_) => match value_to_tm(&input) {
@@ -1621,9 +1649,10 @@ pub fn call(id: usize, ctx: &mut Ctx, input: Value, args: Vec<Value>) -> R {
                 },
                 _ => return Err(msg(&format!("{}/1 requires parsed datetime inputs", name))),
             };
-            let f = match a0() {
-                Value::Str(f) => f,
-                _ => return Err(msg(&format!("{}/1 requires a string format", name))),
+            let fv = a0();
+            let f = match fv.as_str() {
+                Some(f) => f,
+                None => return Err(msg(&format!("{}/1 requires a string format", name))),
             };
             let loc = ctx.locale();
             let out = if local { time::strflocaltime(&tm, &f, &loc) } else { time::strftime(&tm, &f, &loc) }.map_err(time_err)?;

@@ -282,8 +282,7 @@ fn lex_string(b: &[u8], pos: &mut usize, lenient: bool) -> Result<Vec<Part>, Lex
             // Like jq, hand each run of escapes to the JSON parser as a string literal.
             let lit = format!("\"{}\"", String::from_utf8_lossy(run));
             match json::parse_one(&lit) {
-                Ok(crate::value::Value::Str(s)) => text.extend_from_slice(s.as_bytes()),
-                Ok(_) => {}
+                Ok(v) => text.extend_from_slice(v.as_str().unwrap_or("").as_bytes()),
                 Err(_) if lenient => {}
                 Err(m) => return Err(LexError { msg: m, pos: run_start, len: run.len() }),
             }

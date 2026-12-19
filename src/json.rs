@@ -448,9 +448,10 @@ impl Parser {
                     self.next = Some(next);
                     return Err("':' not as part of an object".to_string());
                 }
-                match next {
-                    Value::Str(s) => self.stack.push(Frame::Key(s)),
-                    v => {
+                match next.rc_string() {
+                    Some(s) => self.stack.push(Frame::Key(s)),
+                    None => {
+                        let v = next;
                         self.next = Some(v);
                         return Err("Object keys must be strings".to_string());
                     }
@@ -567,7 +568,7 @@ impl Parser {
                 if self.next.is_none() || self.last == Last::None {
                     return Err("Expected string key before ':'".to_string());
                 }
-                if !matches!(self.next, Some(Value::Str(_))) {
+                if !matches!(self.next, Some(Value::Str(_) | Value::Tiny(..))) {
                     return Err("Object keys must be strings".to_string());
                 }
                 if self.last != Last::Value {
@@ -595,7 +596,7 @@ impl Parser {
                         let n = self.path.len();
                         self.path[n - 1] = Value::Num(i + 1.0);
                     }
-                    Value::Str(_) => {
+                    Value::Str(_) | Value::Tiny(..) => {
                         if let Some(v) = self.next.take() {
                             self.output = Some(vec![Value::arr(self.path.clone()), v]);
                         }
@@ -639,7 +640,7 @@ impl Parser {
                     return Err("Unmatched '}' in the middle of an array".to_string());
                 }
                 if let Some(v) = self.next.take() {
-                    if !matches!(self.path.last(), Some(Value::Str(_))) {
+                    if !matches!(self.path.last(), Some(Value::Str(_) | Value::Tiny(..))) {
                         self.next = Some(v);
                         return Err("Objects must consist of key:value pairs".to_string());
                     }
@@ -943,10 +944,7 @@ fn finish_one_ref(p: &mut Parser, keys: &mut KeyCache) -> Result<Value, String> 
 }
 
 fn err_text(e: Value) -> String {
-    match e {
-        Value::Str(s) => s.as_str().to_string(),
-        _ => String::new(),
-    }
+    e.into_string().unwrap_or_default()
 }
 
 /// Output options, as jq's dump flags.
@@ -1019,7 +1017,7 @@ fn color_index(v: &Value) -> usize {
         Value::False => 1,
         Value::True => 2,
         Value::Num(_) | Value::Lit(_) | Value::Short(..) => 3,
-        Value::Str(_) => 4,
+        Value::Str(_) | Value::Tiny(..) => 4,
         Value::Arr(_) => 5,
         Value::Obj(_) => 6,
     }
@@ -1156,6 +1154,7 @@ fn dump_core<W: std::io::Write>(v: &Value, style: &Style, out: &mut String, mut 
                     _ => dump_number(x, out),
                 },
                 Value::Str(s) => dump_string(s, style.ascii, out),
+                Value::Tiny(..) => dump_string(x.as_str().unwrap_or(""), style.ascii, out),
                 Value::Arr(a) => {
                     if a.is_empty() {
                         out.push_str("[]");

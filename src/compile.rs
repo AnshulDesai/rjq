@@ -488,7 +488,7 @@ impl Compiler {
             other => (None, other),
         };
         if let Some(v) = crate::parser::jq_const(inner, &self.src, 0, &self.file) {
-            if !matches!(v, Value::Str(_)) {
+            if !v.is_string() {
                 if pos.is_some() {
                     self.cur_pos = pos;
                 }
@@ -868,10 +868,10 @@ impl Compiler {
     }
 
     fn string(&mut self, fmt: &str, parts: &[StrPart]) -> CResult<()> {
-        let mut acc = Ast::Literal(Value::str(""));
+        let mut acc = Ast::Literal(Value::heap_str(""));
         for p in parts {
             let piece = match p {
-                StrPart::Text(t) => Ast::Literal(Value::str(t)),
+                StrPart::Text(t) => Ast::Literal(Value::heap_str(t)),
                 StrPart::Interp(q) => Ast::Pipe(Box::new(q.clone()), Box::new(Ast::Format(fmt.to_string()))),
             };
             acc = Ast::Binop(Op::Add, Box::new(acc), Box::new(piece));
@@ -1014,7 +1014,7 @@ fn const_path(a: &Ast) -> Option<Value> {
             Ast::Identity => break,
             Ast::Index(t, k) => {
                 match strip(k) {
-                    Ast::Literal(Value::Str(s)) => keys.push(Value::Str(s.clone())),
+                    Ast::Literal(v @ (Value::Str(_) | Value::Tiny(..))) => keys.push(v.clone()),
                     Ast::Literal(Value::Num(x) | Value::Short(_, _, x)) if x.fract() == 0.0 && x.abs() < 1e9 => keys.push(Value::Num(*x)),
                     _ => return None,
                 }
@@ -1094,7 +1094,7 @@ pub fn op_name(op: &Op) -> &'static str {
 fn is_const_str(a: &Ast) -> bool {
     match a {
         Ast::Pos(_, inner) => is_const_str(inner),
-        Ast::Literal(Value::Str(_)) => true,
+        Ast::Literal(Value::Str(_) | Value::Tiny(..)) => true,
         _ => false,
     }
 }
