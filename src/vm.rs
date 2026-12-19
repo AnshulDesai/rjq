@@ -167,6 +167,7 @@ pub struct Vm {
     pub ctx: Ctx,
 }
 
+#[inline(always)]
 fn push(s: &mut Stack, v: Value) {
     if let Some(old) = s.top.take() {
         let next = s.rest.take();
@@ -175,6 +176,7 @@ fn push(s: &mut Stack, v: Value) {
     s.top = Some(v);
 }
 
+#[inline(always)]
 fn pop(s: &mut Stack) -> Value {
     if let Some(v) = s.top.take() {
         return v;
