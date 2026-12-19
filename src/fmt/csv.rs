@@ -73,6 +73,12 @@ fn field(d: &[u8], i: &mut usize, tsv: bool) -> Field {
 // The rest of a quoted CSV field; gives the byte after the closing quote.
 fn quoted(d: &[u8], i: &mut usize, out: &mut Vec<u8>) -> Option<u8> {
     loop {
+        // Copy up to the next quote in one go.
+        let start = *i;
+        while *i < d.len() && d[*i] != b'"' {
+            *i += 1;
+        }
+        out.extend_from_slice(&d[start..*i]);
         match byte_at(d, i) {
             Some(b'"') => match byte_at(d, i) {
                 Some(b'"') => out.push(b'"'),
@@ -186,9 +192,17 @@ pub fn number(b: &[u8]) -> Option<Value> {
     while lead + 1 < int_end && b[lead] == b'0' {
         lead += 1;
     }
-    let mut s = String::with_capacity(b.len());
     let all_zero = b[lead..int_end].iter().all(|c| *c == b'0');
-    if neg && !(int && all_zero) {
+    let sign = neg && !(int && all_zero);
+    // The common case is already JSON: no `+`, no extra zeros, no `-0`.
+    if lead == digits && (sign || !neg) {
+        return match crate::num::scan_dec(b) {
+            Some(d) => Some(Value::fresh_dec(d)),
+            None => crate::num::scan_number(b, false).map(json::token_value),
+        };
+    }
+    let mut s = String::with_capacity(b.len());
+    if sign {
         s.push('-');
     }
     for c in &b[lead..] {
@@ -197,10 +211,59 @@ pub fn number(b: &[u8]) -> Option<Value> {
     json::parse_one(&s).ok()
 }
 
+// A CSV field without quotes or `\r`, read straight from the input; None leaves `pos` alone.
+fn plain(d: &[u8], pos: &mut usize) -> Option<(Value, Option<u8>)> {
+    let start = *pos;
+    let mut i = start;
+    while i < d.len() {
+        let c = d[i];
+        if c == b',' || c == b'\n' {
+            *pos = i + 1;
+            return Some((plain_value(&d[start..i]), Some(c)));
+        }
+        if c == b'\r' || c == b'"' {
+            return None;
+        }
+        i += 1;
+    }
+    *pos = i;
+    Some((plain_value(&d[start..i]), None))
+}
+
+fn plain_value(b: &[u8]) -> Value {
+    match b {
+        b"" => Value::Null,
+        b"true" => Value::True,
+        b"false" => Value::False,
+        _ => match number(b) {
+            Some(v) => v,
+            None => match std::str::from_utf8(b) {
+                Ok(s) => Value::str(s),
+                Err(_) => Value::string(json::utf8_lossy(b.to_vec())),
+            },
+        },
+    }
+}
+
 /// The next row at `pos` as an array, or `None` at the end of input.
 pub fn next_row(d: &[u8], pos: &mut usize, tsv: bool) -> Option<Value> {
     let mut fields = Vec::new();
     loop {
+        let at = *pos;
+        let quick = if tsv { None } else { plain(d, pos) };
+        if let Some((v, next)) = quick {
+            match next {
+                None if fields.is_empty() && *pos == at => return None,
+                None | Some(b'\n') => {
+                    fields.push(v);
+                    return Some(Value::arr(fields));
+                }
+                _ => {
+                    fields.push(v);
+                    continue;
+                }
+            }
+        }
         let f = field(d, pos, tsv);
         match f.next {
             None if fields.is_empty() && f.bytes.is_empty() && !f.quote => return None,

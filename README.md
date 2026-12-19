@@ -191,7 +191,7 @@ jq can't read or write these, so the comparison is with jaq only. Best of 3 runs
 | `--to toml` | 0.705 s | **0.334 s** | 662 | **213** |
 | `--from xml`, 57 MB | 3.292 s | **1.100 s** | 1487 | **556** |
 | `--to xml` | 1.844 s | **1.177 s** | 2339 | **684** |
-| `--from csv`, 32 MB | 0.970 s | **0.513 s** | 43 | **33** |
+| `--from csv`, 32 MB | 0.849 s | **0.331 s** | 43 | **34** |
 | `--from tsv`, 32 MB | 0.594 s | **0.185 s** | 43 | **34** |
 | `--to csv` | 0.381 s | **0.217 s** | 484 | **154** |
 | `--from cbor`, 24 MB | 1.476 s | **0.597 s** | 33 | **26** |
