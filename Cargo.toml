@@ -5,6 +5,13 @@ version = "0.2.0"
 edition = "2024"
 license = "MIT"
 
+[workspace]
+members = ["proved/*"]
+
+# Kernels with proved contracts; each is std-only and lives in this repository.
+[dependencies]
+rjq_codepoint = { path = "proved/codepoint" }
+
 [lib]
 name = "rjq"
 path = "src/lib.rs"

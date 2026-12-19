@@ -13,7 +13,10 @@ rattle_library(
     # Its constants call core's `const fn`s and need std types' layouts.
     const_eval = True,
     visibility = ["//visibility:public"],
-    deps = ["@rattle//library/std"],
+    deps = [
+        "//proved/codepoint:rjq_codepoint",
+        "@rattle//library/std",
+    ],
 )
 
 # The jq-compatible CLI. Rattle names each crate after its target, so this one can't also be `rjq`.

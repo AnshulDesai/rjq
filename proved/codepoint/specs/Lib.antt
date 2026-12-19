@@ -1,0 +1,14 @@
+-- The vocabulary of rjq's proved contracts.
+
+from Prim.Native.Nat use ℕ
+from RattleIntegers.Integer use ℤ, negative_part, positive_part
+from native.Bool use eqb, leb, ltb
+from std.Bool use cond, ◌&&◌, ◌||◌
+
+-- jq's `implode` keeps a Unicode scalar value and replaces anything else with U+FFFD.
+abbrev pub scalar_or_replacement : ℕ → ℕ
+scalar_or_replacement n = cond (ltb n 0xd800 || (leb 0xe000 n && ltb n 0x110000)) n 0xfffd
+
+-- A negative codepoint has a negative part.
+abbrev pub implode_char : ℤ → ℕ
+implode_char cp = cond (eqb (negative_part cp) 0) (scalar_or_replacement (positive_part cp)) 0xfffd

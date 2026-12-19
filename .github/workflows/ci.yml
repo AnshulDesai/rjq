@@ -50,6 +50,9 @@ jobs:
           test "$(./jq-linux-amd64 --version)" = jq-1.8.1
           echo "JQ=$dir/jq-linux-amd64" >> "$GITHUB_ENV"
 
+      - name: Proved crates' cargo copies are current
+        run: python3 tools/strip_contracts.py --check
+
       - name: Build
         run: cargo build --release --locked
 

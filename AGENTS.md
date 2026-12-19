@@ -9,6 +9,11 @@ rjq is jq written in Rattle. Each `.rs` file is in Rattle's Rust dialect, which 
 - Deep input must not overflow the stack. Prefer loops and explicit stacks to recursion on input size.
 - Errors are values. Never panic on any input.
 
+## Proved kernels
+
+- `proved/NAME/` is a crate in plain Rattle, with contracts in `src/lib.rt`, their vocabulary in `specs/` and their proofs in `proofs/`. `bazel build //proved/NAME:rjq_NAME` checks it in seconds.
+- Cargo builds `gen/lib.rs`, which `tools/strip_contracts.py` writes from `src/lib.rt`. Never edit it; rerun the tool.
+
 ## Comments
 
 - Write a comment only when a senior engineer couldn't get the intent from the code: a reason, a jq quirk, an invariant.

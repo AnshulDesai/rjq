@@ -5,3 +5,10 @@ version = 4
 [[package]]
 name = "rjq"
 version = "0.2.0"
+dependencies = [
+ "rjq_codepoint",
+]
+
+[[package]]
+name = "rjq_codepoint"
+version = "0.2.0"

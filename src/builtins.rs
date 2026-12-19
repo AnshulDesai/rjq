@@ -793,9 +793,7 @@ fn implode(v: &Value) -> R {
             Some(d) if !d.is_nan() => d,
             _ => return Err(type_error(n, "can't be imploded, unicode codepoint needs to be numeric")),
         };
-        let cp = ops::to_int(d);
-        let c = if cp < 0 || cp > 0x10FFFF || (0xD800..=0xDFFF).contains(&cp) { '\u{FFFD}' } else { char::from_u32(cp as u32).unwrap_or('\u{FFFD}') };
-        s.push(c);
+        s.push(rjq_codepoint::implode_char(ops::to_int(d)));
     }
     Ok(Value::string(s))
 }

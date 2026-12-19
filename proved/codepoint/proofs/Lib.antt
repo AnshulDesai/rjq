@@ -1,0 +1,9 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
+from Rattle.rjq_codepoint.crate.needs use implode_char-returns-goal
+from RattleIntegers.Integer use positive_part
+
+pub implode_char-returns {𝓁} : implode_char-returns-goal {𝓁}
+implode_char-returns known = grind (known.from_u32.ensures.value (positive_part known.args.cp))
