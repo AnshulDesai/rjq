@@ -167,6 +167,8 @@ pub struct FileInputs {
     // Values of a format parsed all at once, and how many are taken.
     queue: Vec<Value>,
     taken: usize,
+    // An error found after the values in `queue`, raised once they are taken.
+    pending: Option<String>,
     lines: usize,
     failures: u32,
 }
@@ -185,6 +187,7 @@ impl FileInputs {
             pos: 0,
             queue: Vec::new(),
             taken: 0,
+            pending: None,
             lines: 0,
             failures: 0,
         }
@@ -207,6 +210,7 @@ impl FileInputs {
             self.pos = 0;
             self.queue = Vec::new();
             self.taken = 0;
+            self.pending = None;
             self.lines = 0;
             let stream = self.fmt == Format::Raw0;
             let r = if f == "-" {
@@ -244,12 +248,16 @@ impl FileInputs {
                     Ok(t) => t,
                     Err(e) => return Err(e.to_string()),
                 };
-                let parsed = match self.fmt {
-                    Format::Yaml => yaml::parse(text),
-                    Format::Toml => toml::parse(text),
-                    _ => xml::parse(text),
-                };
-                self.queue = parsed?;
+                match self.fmt {
+                    Format::Yaml => self.queue = yaml::parse(text)?,
+                    Format::Toml => self.queue = toml::parse(text)?,
+                    _ => {
+                        // jaq gives the XML nodes before a syntax error, then the error.
+                        let (vals, err) = xml::parse_partial(text);
+                        self.queue = vals;
+                        self.pending = err;
+                    }
+                }
             }
             return Ok(true);
         }
@@ -294,7 +302,7 @@ impl FileInputs {
             }
             _ => {
                 if self.taken >= self.queue.len() {
-                    return None;
+                    return self.pending.take().map(Err);
                 }
                 let v = std::mem::replace(&mut self.queue[self.taken], Value::Null);
                 self.taken += 1;
@@ -376,7 +384,7 @@ impl InputSource for FileInputs {
         if self.slurp {
             return self.slurped;
         }
-        self.next_file >= self.files.len() && self.reader.is_none() && self.pos >= self.data.len() && self.taken >= self.queue.len()
+        self.next_file >= self.files.len() && self.reader.is_none() && self.pos >= self.data.len() && self.taken >= self.queue.len() && self.pending.is_none()
     }
 }
 

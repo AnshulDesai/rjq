@@ -19,7 +19,7 @@ one() {
     echo "== $(basename "$f") $*"
     cat "$tmp/out"
     if [ $rc = 0 ]; then echo "-- ok"; else echo "-- error"; fi
-    sed -E 's/^(jq: error[^:]*: |Error: )//; s/^failed to parse: //' "$tmp/err"
+    sed -E 's/^(jq: error( \(at [^)]*\))?: |jq: parse error: |Error: )//; s/^failed to parse: //' "$tmp/err"
 }
 
 for f in "$here/$fmt"/*; do
