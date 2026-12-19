@@ -59,36 +59,54 @@ pub struct Ctx {
     keys: json::KeyCache,
     /// A second reference to the current input, so a big document is not freed piece by piece
     /// before exit. Dropped once the program changes the input: see `release`.
-    pub keep: Option<Value>,
+    keep: Option<Value>,
+    /// The program has iterated the kept input, so its parts may be shared only through `keep`.
+    kept_open: bool,
 }
 
 impl Ctx {
-    /// Called before `v` is changed in place. A shared container may be the kept input or part
-    /// of it, so `keep` is dropped: later changes then need no copy.
+    pub fn set_keep(&mut self, v: Option<Value>) {
+        self.keep = v;
+        self.kept_open = false;
+    }
+
+    pub fn take_keep(&mut self) -> Option<Value> {
+        self.keep.take()
+    }
+
+    fn is_kept(&self, v: &Value) -> bool {
+        match (v, &self.keep) {
+            (Value::Arr(a), Some(Value::Arr(b))) => Rc::ptr_eq(a, b),
+            (Value::Obj(a), Some(Value::Obj(b))) => Rc::ptr_eq(a, b),
+            _ => false,
+        }
+    }
+
+    /// Called when `.[]` starts on `v`.
+    #[inline]
+    pub fn opened(&mut self, v: &Value) {
+        if self.keep.is_some() && !self.kept_open && self.is_kept(v) {
+            self.kept_open = true;
+        }
+    }
+
+    /// Called before `v` is changed in place. If `v` is the kept input, or a shared part of it,
+    /// `keep` is dropped so the change, and later ones, need no copy.
     #[inline]
     pub fn release(&mut self, v: &Value) {
         if self.keep.is_none() {
             return;
         }
-        let shared = match v {
-            Value::Arr(a) => Rc::strong_count(a) > 1,
-            Value::Obj(m) => Rc::strong_count(m) > 1,
-            _ => false,
-        };
-        if shared {
+        if (self.kept_open && is_shared(v)) || self.is_kept(v) {
             self.keep = None;
         }
     }
 
-    /// `release` for a part of the input, not the whole of it.
+    /// For a builtin that reads a part of the input which is then freed: drops `keep` so that
+    /// memory can be reused. The whole input stays kept.
     pub fn release_part(&mut self, v: &Value) {
-        let whole = match (v, &self.keep) {
-            (Value::Arr(a), Some(Value::Arr(b))) => Rc::ptr_eq(a, b),
-            (Value::Obj(a), Some(Value::Obj(b))) => Rc::ptr_eq(a, b),
-            _ => false,
-        };
-        if !whole {
-            self.release(v);
+        if self.keep.is_some() && self.kept_open && is_shared(v) && !self.is_kept(v) {
+            self.keep = None;
         }
     }
 
@@ -106,6 +124,7 @@ impl Ctx {
             regexes: Vec::new(),
             keys: json::KeyCache::new(),
             keep: None,
+            kept_open: false,
         }
     }
 
@@ -1455,6 +1474,14 @@ fn value_to_tm(v: &Value) -> Option<time::Tm> {
 
 fn time_err(e: String) -> Raise {
     Raise::Error(Value::string(e))
+}
+
+fn is_shared(v: &Value) -> bool {
+    match v {
+        Value::Arr(a) => Rc::strong_count(a) > 1,
+        Value::Obj(m) => Rc::strong_count(m) > 1,
+        _ => false,
+    }
 }
 
 /// Whether this builtin can change its input in place when nothing else holds it.

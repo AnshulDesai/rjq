@@ -513,6 +513,23 @@ impl Vm {
         }
     }
 
+    /// A fork whose saved state has null in place of the top. The top stays out of the frozen
+    /// part, so it is not shared with the saved state.
+    #[inline(never)]
+    fn fork_null(&mut self, t: usize) {
+        let v = if top_ref(&self.st.stack).is_some() { Some(pop(&mut self.st.stack)) } else { None };
+        let mut st = self.st.snapshot();
+        st.pc = t;
+        if v.is_none() {
+            pop(&mut st.stack);
+        }
+        push(&mut st.stack, Value::Null);
+        if let Some(v) = v {
+            push(&mut self.st.stack, v);
+        }
+        self.cps.push(Cp { kind: Kind::Fork, st });
+    }
+
     /// Resumes a saved state, keeping the local stack's buffer.
     fn restore(&mut self, st: State) {
         let mut buf = std::mem::take(&mut self.st.stack.local);
@@ -679,20 +696,7 @@ impl Vm {
                 Insn::Fork(t) => {
                     self.save(Kind::Fork, *t);
                 }
-                Insn::ForkNull(t) => {
-                    // The top stays out of the frozen part, so it is not shared with the saved state.
-                    let v = if top_ref(&self.st.stack).is_some() { Some(pop(&mut self.st.stack)) } else { None };
-                    let mut st = self.st.snapshot();
-                    st.pc = *t;
-                    if v.is_none() {
-                        pop(&mut st.stack);
-                    }
-                    push(&mut st.stack, Value::Null);
-                    if let Some(v) = v {
-                        push(&mut self.st.stack, v);
-                    }
-                    self.cps.push(Cp { kind: Kind::Fork, st });
-                }
+                Insn::ForkNull(t) => self.fork_null(*t),
                 Insn::Backtrack => backtracking = true,
                 Insn::Jump(t) => self.st.pc = *t,
                 Insn::JumpF(t) => {
@@ -1159,6 +1163,9 @@ impl Vm {
     /// Emits element `idx` of a container, leaving a choice point for the rest.
     /// Takes elements out of a container nothing else holds, so each one stays unshared.
     fn each_step(&mut self, mut c: Value, idx: usize, pc: usize) -> bool {
+        if idx == 0 {
+            self.ctx.opened(&c);
+        }
         let (key, val, len) = match &mut c {
             Value::Arr(a) => {
                 if idx >= a.len() {

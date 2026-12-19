@@ -417,7 +417,7 @@ fn run() -> i32 {
             };
             match next {
                 Some(Ok(v)) => {
-                    machine.ctx.keep = Some(v.clone());
+                    machine.ctx.set_keep(Some(v.clone()));
                     ret = process(&mut machine, v, &f, &style, &mut out);
                     if ret <= 0 && ret != OK_NO_OUTPUT {
                         last_result = if ret != OK_NULL_KIND { 1 } else { 0 };
@@ -426,7 +426,7 @@ fn run() -> i32 {
                         break;
                     }
                     if !machine.ctx.inputs.as_mut().map(|s| s.finished()).unwrap_or(false) {
-                        machine.ctx.keep = None;
+                        machine.ctx.set_keep(None);
                     }
                 }
                 Some(Err(e)) => {
@@ -453,7 +453,7 @@ fn run() -> i32 {
         eprintln!("jq: error: writing output failed: Broken pipe");
         ret = ERROR_SYSTEM;
     }
-    std::mem::forget(machine.ctx.keep.take());
+    std::mem::forget(machine.ctx.take_keep());
     if f.exit_status {
         if ret != OK_NO_OUTPUT {
             return ret.abs();
