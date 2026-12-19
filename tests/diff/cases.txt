@@ -949,3 +949,225 @@ null
 @csv
 [{}]
 
+first(. as [$x] ?// $x | $x)
+[1]
+
+first(. as [$x] ?// $x | $x)
+{"a":1}
+
+[limit(3; . as [$x] ?// {$x} ?// $x | $x)]
+{"x":5}
+
+[label $f | . as [$x] ?// $x | $x, break $f]
+[1]
+
+[label $f | . as [$x] ?// {$x} ?// $x | $x, break $f]
+[[1]]
+
+[. as [$x] ?// $x | $x, error("e")]
+[1]
+
+[try (. as [$x] ?// $x | $x, error("e")) catch "c:"+.]
+[1]
+
+[try (. as [$x] ?// $x | $x) catch "c:"+.] | length
+[1]
+
+[try (. as [$x] ?// $x | $x) | error("after")]
+[1]
+
+[(try (. as [$x] ?// $x | $x) catch "c") | if type == "number" then error("after") else . end]
+[1]
+
+[try ((try (. as [$x] ?// $x | $x)) | if type == "number" then error("after") else . end) catch "c:"+.]
+[1]
+
+[. as [$x] ?// $x | $x | if type=="array" then error("a") else . end]
+[1]
+
+[. as [$x] ?// $x | error(null)]
+[1]
+
+try (. as [$x] ?// $x | error(null)) catch .
+[1]
+
+[try (. as [$a] ?// $a | . as {$b} ?// $b | [$a, $b], error("x")) catch .]
+{"b":2}
+
+[try (. as [$a] ?// $a | . as {$b} ?// $b | [$a, $b], error("x")) catch .]
+[3]
+
+[try (. as [$a] ?// {$a} ?// $a | $a, error("x")) catch .]
+{"a":1}
+
+[try (. as [$a] ?// {$a} ?// $a | $a, error("x")) catch .]
+"s"
+
+try (reduce .[] as [$x] ?// $x (0; if $x == 2 then error("two") else . + $x end)) catch .
+[[1],[2],[3]]
+
+try ([foreach .[] as [$x] ?// $x (0; if ($x|type) == "number" then error("num") else . end; $x)]) catch .
+[[1],[2]]
+
+[. as [$x] ?// $x | $__loc__, error("x")]?
+[1]
+
+[try (. as [$x] ?// $x | (.[] | if . == 2 then error("e") else . end), $x) catch .]
+[1,2]
+
+[label $g | label $h | . as [$x] ?// $x | $x, break $g]
+[1]
+
+[.[] | first(. as [$x] ?// $x | $x)]
+[[1],2,[[3]]]
+
+. as [$a] ?// $a | error({a:1})
+[1]
+
+[label $out | foreach .[] as [$a] ?// $a (0; . + 1; if . == 2 then ., break $out else $a end)]
+[[1],[2],[3]]
+
+[[[1],2] | .[] |= first(. as [$a] ?// $a | $a)]
+null
+
+[[[1],2] | .[0] |= first(. as [$a] ?// $a | $a)]
+null
+
+[label $f | try (. as [$x] ?// $x | break $f) catch "c"]
+[1]
+
+[label $f | (try (. as [$x] ?// $x | $x) catch "c") | ., break $f]
+[1]
+
+[label $f | (. as [$x] ?// $x | $x)? | ., break $f]
+[1]
+
+[(. as [$x] ?// $x | $x)? | if type=="number" then error("n") else . end]
+[1]
+
+[try (try (. as [$x] ?// $x | $x) catch "in") catch "out" | if type=="number" then error("n") else . end]
+[1]
+
+[(try (try (. as [$x] ?// $x | $x) catch "in") catch "out") | if type=="number" then error("n") else . end]
+[1]
+
+[try (. as {("a","b"): [$x]} ?// $x | $x, error("e")) catch .]
+{"a":[1],"b":2}
+
+def h(f): try f catch "hc"; [try (h(. as [$a] ?// $a | $a) | if type=="number" then error else . end) catch .]
+[1]
+
+def h(f): f?; [h(. as [$a] ?// $a | $a) | if type=="number" then error("n") else . end]
+[1]
+
+[try (limit(1; .[] as [$a] ?// $a | $a) | error) catch .]
+[[1],[2]]
+
+[try (first(.[] as [$a] ?// $a | $a) | error) catch .]
+[[1],[2]]
+
+[try (first(. as [$a] ?// $a | $a) | if type=="number" then error else . end) catch .]
+[1]
+
+[first(. as [$a] ?// $a | $a) | if type=="number" then error("n") else . end]
+[1]
+
+[label $o | first(. as [$a] ?// $a | $a) | ., break $o]
+[1]
+
+[label $o | (first(. as [$a] ?// $a | $a) | ., break $o), 5]
+[1]
+
+[try (. as [$a, [$b]] ?// [$a] ?// $a | [$a, $b], error("e")) catch .]
+[1,[2]]
+
+[try (.[] |= (. as [$a] ?// $a | if ($a|type)=="number" then error("n") else $a end)) catch .]
+[[1],2]
+
+[try (.a.b |= first(. as [$a] ?// $a | $a)) catch .]
+{"a":{"b":[1]}}
+
+[try (.[] |= first(. as [$a] ?// $a | $a)) catch .]
+[[1],[2]]
+
+[try (.[] |= first(. as [$a] ?// $a | $a)) catch .]
+{"x":[1],"y":3}
+
+[try (.x |= first(. as [$a] ?// $a | $a)) catch .]
+{"x":[1],"y":3}
+
+[try (.[1:] |= first(. as [$a] ?// $a | $a)) catch .]
+[1,[2]]
+
+[try ((.a,.b) |= first(. as [$a] ?// $a | $a)) catch .]
+{"a":[1],"b":[2]}
+
+[try (.. |= first(. as [$a] ?// $a | $a)) catch .]
+[[1]]
+
+[try (path(.a |= first(. as [$a] ?// $a | $a))) catch .]
+{"a":[1]}
+
+[try (.a |= (. as [$a] ?// $a | $a, $a)) catch .]
+{"a":[1]}
+
+[try (.a |= first(. as [$a] ?// {$a} ?// $a | $a)) catch .]
+{"a":{"a":[1]}}
+
+[try (.a |= first(. as [$a] ?// {$a} ?// $a | $a)) catch .]
+{"a":[[1]]}
+
+[try (.[] |= first(. as [$a] ?// {$a} ?// $a | $a)) catch .]
+[[[1]],[2]]
+
+[try (.a |= (first(. as [$a] ?// $a | $a) | . + 1)) catch .]
+{"a":[1]}
+
+[try (.a |= limit(1; . as [$a] ?// $a | $a)) catch .]
+{"a":[1]}
+
+[try (.a |= (label $q | . as [$a] ?// $a | $a, break $q)) catch .]
+{"a":[1]}
+
+[try (.a |= (label $q | . as [$a] ?// $a | $a | ., break $q)) catch .]
+{"a":[1]}
+
+[try (.a |= try (. as [$a] ?// $a | $a)) catch .]
+{"a":[1]}
+
+[try (.a |= ((. as [$a] ?// $a | $a)?)) catch .]
+{"a":[1]}
+
+[try (.a |= (try (. as [$a] ?// $a | $a) catch "c")) catch .]
+{"a":[1]}
+
+[try (.a |= (try (. as [$a] ?// $a | $a, error("e")) catch "c")) catch .]
+{"a":[1]}
+
+[try (.[] |= first(. as [$a] ?// $a | $a)) catch .]
+{"a":[1],"b":[[2]]}
+
+[try (.[] |= (first(. as [$a] ?// $a | $a), 3)) catch .]
+[[1],[2]]
+
+[try (.[] |= (if . == [1] then empty else first(. as [$a] ?// $a | $a) end)) catch .]
+[[1],[2],[3]]
+
+[try (.[] |= (if . == [2] then empty else first(. as [$a] ?// $a | $a) end)) catch .]
+[[1],[2],[3]]
+
+[try (.[0,2] |= first(. as [$a] ?// $a | $a)) catch .]
+[[1],[2],[3]]
+
+[try (.[2,0] |= first(. as [$a] ?// $a | $a)) catch .]
+[[1],[2],[3]]
+
+[try (map_values(first(. as [$a] ?// $a | $a))) catch .]
+[[1],[2]]
+
+[try (with_entries(first(. as {$key} ?// $key | {key: $key, value: 1}))) catch .]
+{"a":1}
+
+[try (reduce .[] as $x (.; .[0] |= first(. as [$a] ?// $a | $a))) catch .]
+[[1],2]
+

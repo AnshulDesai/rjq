@@ -981,10 +981,8 @@ impl Vm {
                     push(&mut self.st.stack, Value::obj(m));
                     return true;
                 }
+                // jq's DESTRUCTURE_ALT catches errors that passed a TRY_END too.
                 Kind::Alt => {
-                    if exits > 0 {
-                        continue;
-                    }
                     self.st = cp.st;
                     return true;
                 }
@@ -1134,10 +1132,8 @@ impl Vm {
                     push(&mut self.st.stack, e);
                     return Ok(());
                 }
+                // jq's DESTRUCTURE_ALT catches errors that passed a TRY_END too.
                 Kind::Alt => {
-                    if exits > 0 {
-                        continue;
-                    }
                     self.st = cp.st;
                     return Ok(());
                 }
