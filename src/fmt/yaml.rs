@@ -2608,6 +2608,18 @@ pub fn write(v: &Value, out: &mut String) -> Result<(), String> {
     Ok(())
 }
 
+/// `toyaml`: `v` in flow style on one line, with keys unsorted and no color, whatever the flags.
+pub fn to_flow(v: &Value) -> String {
+    let mut s = String::new();
+    write_with(v, &Layout { indent: None, sort_keys: false, colors: None }, &mut s);
+    s
+}
+
+/// The error `fromyaml` raises when `input`, a string, isn't YAML; `e` is the reader's message.
+pub fn from_error(input: &Value, e: &str) -> String {
+    format!("cannot parse {} as YAML: {}", json::to_json(input), e)
+}
+
 /// jaq's output options for YAML.
 pub struct Layout<'o> {
     /// The indent per level, or None for `--compact-output`, which writes flow style.
@@ -2926,6 +2938,11 @@ mod tests {
         let mut s = String::new();
         write_with(&v, &Layout { indent: None, sort_keys: true, colors: None }, &mut s);
         assert_eq!(s, "{a: x, b: [1, {c: 2}]}");
+        assert_eq!(to_flow(&v), "{b: [1, {c: 2}], a: x}");
+        assert_eq!(to_flow(&json::parse_one(r#""a\nb""#).unwrap()), r#""a\nb""#);
+        let input = json::parse_one(r#""[""#).unwrap();
+        let e = parse("[").unwrap_err();
+        assert_eq!(from_error(&input, &e), "cannot parse \"[\" as YAML: while parsing a node, did not find expected node content at byte 1 line 2 column 1");
         s.clear();
         let c = default_colors();
         write_with(&json::parse_one(r#"{"a":[1]}"#).unwrap(), &Layout { indent: Some("  "), sort_keys: false, colors: Some(&c) }, &mut s);
