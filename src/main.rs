@@ -403,7 +403,6 @@ fn run() -> i32 {
     let mut last_result: i32 = -1;
     // The last input outlives its run and is never freed: freeing a big document piece by piece
     // just before exit costs up to a third of the run.
-    let mut keep: Option<Value> = None;
     if f.null_input {
         ret = process(&mut machine, Value::Null, &f, &style, &mut out);
     } else {
@@ -418,7 +417,7 @@ fn run() -> i32 {
             };
             match next {
                 Some(Ok(v)) => {
-                    keep = Some(v.clone());
+                    machine.ctx.keep = Some(v.clone());
                     ret = process(&mut machine, v, &f, &style, &mut out);
                     if ret <= 0 && ret != OK_NO_OUTPUT {
                         last_result = if ret != OK_NULL_KIND { 1 } else { 0 };
@@ -427,7 +426,7 @@ fn run() -> i32 {
                         break;
                     }
                     if !machine.ctx.inputs.as_mut().map(|s| s.finished()).unwrap_or(false) {
-                        keep = None;
+                        machine.ctx.keep = None;
                     }
                 }
                 Some(Err(e)) => {
@@ -454,7 +453,7 @@ fn run() -> i32 {
         eprintln!("jq: error: writing output failed: Broken pipe");
         ret = ERROR_SYSTEM;
     }
-    std::mem::forget(keep);
+    std::mem::forget(machine.ctx.keep.take());
     if f.exit_status {
         if ret != OK_NO_OUTPUT {
             return ret.abs();

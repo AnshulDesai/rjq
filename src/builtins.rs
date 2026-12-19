@@ -57,9 +57,41 @@ pub struct Ctx {
     /// Recently compiled regexes by pattern and flags; jq compiles one on every call.
     regexes: Vec<(Rc<String>, String, Rc<regex::Regex>)>,
     keys: json::KeyCache,
+    /// A second reference to the current input, so a big document is not freed piece by piece
+    /// before exit. Dropped once the program changes the input: see `release`.
+    pub keep: Option<Value>,
 }
 
 impl Ctx {
+    /// Called before `v` is changed in place. A shared container may be the kept input or part
+    /// of it, so `keep` is dropped: later changes then need no copy.
+    #[inline]
+    pub fn release(&mut self, v: &Value) {
+        if self.keep.is_none() {
+            return;
+        }
+        let shared = match v {
+            Value::Arr(a) => Rc::strong_count(a) > 1,
+            Value::Obj(m) => Rc::strong_count(m) > 1,
+            _ => false,
+        };
+        if shared {
+            self.keep = None;
+        }
+    }
+
+    /// `release` for a part of the input, not the whole of it.
+    pub fn release_part(&mut self, v: &Value) {
+        let whole = match (v, &self.keep) {
+            (Value::Arr(a), Some(Value::Arr(b))) => Rc::ptr_eq(a, b),
+            (Value::Obj(a), Some(Value::Obj(b))) => Rc::ptr_eq(a, b),
+            _ => false,
+        };
+        if !whole {
+            self.release(v);
+        }
+    }
+
     pub fn new() -> Ctx {
         Ctx {
             inputs: None,
@@ -73,6 +105,7 @@ impl Ctx {
             locale: None,
             regexes: Vec::new(),
             keys: json::KeyCache::new(),
+            keep: None,
         }
     }
 
@@ -1422,6 +1455,17 @@ fn value_to_tm(v: &Value) -> Option<time::Tm> {
 
 fn time_err(e: String) -> Raise {
     Raise::Error(Value::string(e))
+}
+
+/// Whether this builtin can change its input in place when nothing else holds it.
+pub fn mutates(id: usize) -> bool {
+    matches!(TABLE[id].2, N::SetPath | N::DelPaths | N::Plus)
+}
+
+/// Whether this builtin usually frees a part of its input right after, so the next values can
+/// reuse that memory if `keep` lets it go.
+pub fn consumes(id: usize) -> bool {
+    matches!(TABLE[id].2, N::ToJson)
 }
 
 /// Whether `call2` handles this builtin.

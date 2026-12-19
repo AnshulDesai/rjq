@@ -680,10 +680,17 @@ impl Vm {
                     self.save(Kind::Fork, *t);
                 }
                 Insn::ForkNull(t) => {
+                    // The top stays out of the frozen part, so it is not shared with the saved state.
+                    let v = if top_ref(&self.st.stack).is_some() { Some(pop(&mut self.st.stack)) } else { None };
                     let mut st = self.st.snapshot();
                     st.pc = *t;
-                    pop(&mut st.stack);
+                    if v.is_none() {
+                        pop(&mut st.stack);
+                    }
                     push(&mut st.stack, Value::Null);
+                    if let Some(v) = v {
+                        push(&mut self.st.stack, v);
+                    }
                     self.cps.push(Cp { kind: Kind::Fork, st });
                 }
                 Insn::Backtrack => backtracking = true,
@@ -724,6 +731,7 @@ impl Vm {
                     drop(pop(&mut self.st.stack));
                     let a = pop(&mut self.st.stack);
                     let b = pop(&mut self.st.stack);
+                    self.ctx.release(&a);
                     match builtins::call2(*id, a, b) {
                         Ok(v) => push(&mut self.st.stack, v),
                         Err(Raise::Error(e)) => raising = Some(e),
@@ -804,6 +812,11 @@ impl Vm {
                 }
                 Insn::Native(id, nargs) => {
                     let input = pop(&mut self.st.stack);
+                    if builtins::mutates(*id) {
+                        self.ctx.release(&input);
+                    } else if builtins::consumes(*id) {
+                        self.ctx.release_part(&input);
+                    }
                     let mut args = Vec::with_capacity(*nargs);
                     let mut i = 0;
                     while i < *nargs {
@@ -920,6 +933,7 @@ impl Vm {
                 Insn::Empty => backtracking = true,
                 Insn::ModGet(p, slot, none) => {
                     let root = pop(&mut self.st.stack);
+                    self.ctx.release(&root);
                     clear_slots(&mut self.st.frame.vars.borrow_mut(), *slot, root, Value::Null);
                     match self.mod_begin(*slot, p, *none) {
                         Ok(v) => push(&mut self.st.stack, v),
@@ -928,6 +942,7 @@ impl Vm {
                 }
                 Insn::EachModStart(slot) => {
                     let c = pop(&mut self.st.stack);
+                    self.ctx.release(&c);
                     if !matches!(c, Value::Arr(_) | Value::Obj(_)) {
                         raising = Some(iterate_error(&c));
                         continue;
