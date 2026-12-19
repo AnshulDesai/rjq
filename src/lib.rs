@@ -6,6 +6,7 @@ mod builtins;
 mod compile;
 mod fmt;
 mod io;
+mod jaq;
 mod json;
 mod lexer;
 mod names;
@@ -131,6 +132,14 @@ impl Value {
 
     pub fn as_str(&self) -> Option<&str> {
         self.0.as_str()
+    }
+
+    /// The bytes of a string or byte string.
+    pub fn as_bytes(&self) -> Option<&[u8]> {
+        match self.0.kind() {
+            Kind::String => Some(value::str_bytes(&self.0)),
+            _ => None,
+        }
     }
 
     /// An array's length, an object's entry count, or a string's length in bytes.
@@ -581,6 +590,7 @@ impl Run {
     /// Prints `debug` messages with `style`'s options, on one line; compact by default.
     pub fn set_debug_style(&mut self, style: &Style) {
         self.vm.ctx.debug_style = style.flat().0;
+        self.vm.ctx.out_style = style.0.clone();
     }
 
     /// The next value from the inputs that the program hasn't read itself, or jq's parse error text.

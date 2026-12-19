@@ -2332,6 +2332,7 @@ impl Keys {
                         let what = if let Value::Arr(_) = v { "an array" } else { "an object" };
                         Err(format!("object keys must be strings, not {} ({}:{})", what, at.line, at.col))
                     }
+                    Value::Bytes(b) => Ok(Rc::new(json::utf8_lossy(b.to_vec()))),
                     _ => Ok(Rc::new(json::to_json(&v))),
                 };
             }
@@ -2409,7 +2410,7 @@ fn plain_scalar(s: Cow<str>, tag: Option<&str>, mark: Mark) -> Result<Value, Str
         },
         (_, Some("str")) => string_value(s),
         (_, Some("binary")) => match base64(t) {
-            Some(b) => Value::string(json::utf8_lossy(b)),
+            Some(b) => Value::bytes(b),
             None => return Err(tag_error(t, true, "binary", mark)),
         },
         (_, None) => match int_value(t) {
@@ -2771,6 +2772,7 @@ impl Writer<'_, '_> {
                 self.styled(NUM, &t);
             }
             Value::Str(_) | Value::Tiny(..) => self.string(STR, v.as_str().unwrap_or("")),
+            Value::Bytes(b) => self.styled(STR, &format!("!!binary {}", crate::builtins::base64_encode(b))),
             Value::Arr(a) if block && !a.is_empty() => {
                 let n = a.len();
                 for (i, x) in a.iter().enumerate() {

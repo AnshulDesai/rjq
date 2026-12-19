@@ -22,6 +22,10 @@ rjq matches jq 1.8.1 by default. It differs only where jq is clearly wrong or li
 
 rjq has jaq's format and file options, which jq 1.8.1 lacks: `--from FORMAT`, `--to FORMAT` (`raw`, `raw0`, `json`, `cbor`, `yaml`, `toml`, `xml`, `csv`, `tsv`), `--raw-input0`, `-i`/`--in-place` and `-o`/`--output FILE`. Without them rjq behaves exactly as jq. `--stream`, `--seq` and `--strict` apply to JSON input only.
 
+rjq also has the builtins jaq 3.2 has and jq 1.8.1 lacks: `fromyaml`, `toyaml`, `fromtoml`, `totoml`, `fromxml`, `toxml`, `fromcsv`, `tocsv`, `fromtsv`, `totsv`, `fromcbor`, `tocbor`, `tobytes`, `isarray`, `isboolean`, `isnumber`, `isobject`, `isstring`, `escape_html`, `unescape_html`, `escape_sh`, `encode_uri`, `decode_uri`, `encode_base64`, `decode_base64`, `pow10`, `ilogb`, `key_values`, `path_value(f)`, `totype(p; e)`, `min_by_or_empty(f)`, `max_by_or_empty(f)`, `debug_empty`, `stderr_empty`, `error_empty`, `halt($code)`, `repl`, and jaq's regex helpers `matches`, `split_`, `split_matches`, `scan_` and `capture_of_match`. jq rejects these names as undefined, so no program jq runs can tell. `builtins` still lists only jq's names, and a definition of your own with one of these names wins.
+
+Like jaq, rjq has byte strings, made by `tobytes`, `tocbor`, CBOR byte strings and YAML `!!binary`. A byte string has type `"string"`, equals and sorts with the text string of the same bytes, and has its byte count as `length`; `.[i]` is a byte, `.[i:j]` a byte string, `+` joins two, and `startswith`, `endswith`, `ltrimstr` and `rtrimstr` compare bytes. JSON has no byte strings, so JSON output, `tojson` and `tostring` give the text the bytes decode to, with bad UTF-8 replaced by U+FFFD as jq does for input. `-r`, `-j` and `--raw-output0` write the raw bytes, so `rjq -nj '... | tocbor'` writes binary CBOR. `--to cbor` writes a CBOR byte string and `--to yaml` writes `!!binary`. A program that never makes one sees no change.
+
 ## Differences from jaq 3.2
 
 The options above follow jaq 3.2 except in these places.
@@ -29,7 +33,7 @@ The options above follow jaq 3.2 except in these places.
 | Area | jaq 3.2 | rjq | Why |
 |---|---|---|---|
 | Number output | its own forms: `Infinity`, `NaN`, `1.0`, `+1.5` and `007.5` from CSV | jq 1.8.1's: `1.7976931348623157e+308`, `null`, `1`, `1.5`, `7.5` | One number printer, jq's; jaq's forms aren't always JSON |
-| CBOR byte strings | kept as byte strings, printed as `b"\x01\xff"` | text strings, bad UTF-8 replaced by U+FFFD | rjq has no byte-string value; `b"..."` isn't JSON |
+| CBOR byte strings | byte strings, printed as `b"\x01\xff"` | byte strings, printed in JSON as their text with bad UTF-8 replaced by U+FFFD; `-r` writes the bytes | `b"..."` isn't JSON |
 | CBOR map keys that aren't text | kept as values (`{1:2}`) | the key's JSON text (`{"1":2}`) | jq objects have string keys only |
 | CBOR tags other than 2 and 3 (bignums) | `unsupported tag: N` | the tagged item, tag ignored | RFC 8949 lets decoders skip unknown tags; self-described CBOR (tag 55799) then reads |
 | CBOR `undefined` | `unsupported simple value: 23` | `null` | RFC 8949 section 6.1 maps it to null for JSON |
@@ -60,7 +64,7 @@ The options above follow jaq 3.2 except in these places.
 | `--to xml` error messages | `invalid entry in tac object: {""x"": 1}` | `invalid entry in tac object: {"x": 1}` | jaq quotes the key twice |
 | YAML: mapping keys that are null, booleans or numbers | kept as non-string keys, printed as non-JSON (`1: a` gives `{1:"a"}`) | the key's JSON text (`{"1":"a"}`; an empty key gives `"null"`) | rjq objects, like jq's, have only string keys |
 | YAML: mapping keys that are sequences or mappings | printed as non-JSON (`? [a]` gives `{["a"]:null}`) | an error: `object keys must be strings, not an array (1:2)` | No string form is safe: through aliases a key's text can grow exponentially |
-| YAML: `!!binary` | a byte string (`b"hello"`) | the decoded bytes as a string, with invalid UTF-8 replaced by U+FFFD | rjq has no byte-string value yet; `--to yaml` writes such a string as an ordinary one, never `!!binary` |
+| YAML: `!!binary` | a byte string, printed as `b"hello"` | a byte string, printed in JSON as its text with bad UTF-8 replaced by U+FFFD; `--to yaml` writes it back as `!!binary` | `b"..."` isn't JSON |
 | YAML: `.inf`, `-.inf`, `.nan` read and printed as JSON | `Infinity`, `-Infinity`, `NaN`, which aren't JSON | as jq prints infinities and NaN (`1.7976931348623157e+308`, `null`) | JSON output stays JSON; `--to yaml` still writes `.inf` and `.nan` as jaq does |
 | YAML: number text | jaq's (`1e5`, `1e+100`) | jq 1.8.1's, as rjq prints JSON (`1E+5`, `1E+100`) | Same numbers, as in rjq's JSON output |
 | YAML: `---` after a top-level block scalar (`--- \|` then `foo`, `---`, `bar`) | reads `---` and the lines after it into the scalar (`"foo\n---\nbar\n"`) | `---` starts the next document (`"foo\n"`, then `"bar"`) | The YAML spec ends a document at `---`; saphyr-parser misses it here |
@@ -68,3 +72,16 @@ The options above follow jaq 3.2 except in these places.
 | YAML: block collections nested thousands of levels deep | crashes with a stack overflow | reads them | rjq builds values without recursion |
 | YAML: `-S` with `--to yaml` | sorts keys only in compact (flow) output | sorts keys in every layout | `-S` asks for sorted keys |
 | YAML: a broken flow collection that spans lines and holds over 1024 tokens | reports the first scanner error inside it | may report an earlier structure error inside it instead | rjq hands such a collection to the parser as it scans it rather than holding every token (jaq takes 1.5 GB for a 25 MB flow document) |
+| Byte strings in JSON output, `tojson` and `@json` | `b"ab"` | `"ab"`: the text the bytes decode to, bad UTF-8 as U+FFFD | JSON output stays JSON |
+| `b"..."` in JSON text | read as a byte string, so `tobytes \| tojson \| fromjson` gives the bytes back | a parse error, as in jq | rjq reads JSON as jq does |
+| Byte strings as object keys (`{("a" \| tobytes): 1}`, CBOR byte-string keys, YAML `!!binary` keys) | kept as byte-string keys (`{b"a":1}`) | the key's text (`{"a":1}`) | Objects have string keys only, as in jq |
+| jq's builtins given a byte string (`explode`, `test`, `ascii_downcase`, `.[]`, `keys`, `split`) | `cannot use b"ab" as string` and the like | jq's error for that builtin (`explode input must be a string`) | jq's builtins keep jq's messages |
+| Other jq builtins on byte strings | `@sh`, `@csv` and `@base64d` reject them; `contains` compares them whole; `.[1.7]` and `has(1.5)` fail; `has(-1)` counts from the end; `reverse` fails | jq's formats, `contains` and `inside` use the text; `.[1.7]`, `has` and `reverse` treat the bytes as an array of numbers, as jq treats arrays | The closest jq meaning |
+| Repeating a byte string 0 times (`. * 0`) | `null` | an empty byte string | jq 1.8.1 gives `""` for `"ab" * 0` |
+| `toxml` of a byte string | writes `b"ab"` | writes its text | `b"..."` means nothing in XML |
+| Values shown in format errors (`cannot serialise {"a":b"ab"} as TOML: ...`) | byte strings inside the value as `b"ab"` | as JSON text (`{"a":"ab"}`); a byte string on its own still shows as `b"ab"` | rjq's JSON printer shows the value |
+| `decode_uri` and `decode_base64` results that aren't UTF-8 | written out as raw bytes, so the output isn't UTF-8 | bad UTF-8 replaced by U+FFFD | As jq does with every string it builds |
+| Errors from jq builtins that jaq's are built on (`1 \| key_values`, `1 \| path_value(1)`, `"x" \| totype(isnumber; error)`) | jaq's wording (`cannot use 1 as iterable (array or object)`) | jq's wording (`number (1) has no keys`) | rjq builds them on jq's `keys`, `path` and `fromjson` |
+| `path_value` on a slice | the path holds `{"start":1}` | `{"start":1,"end":null}` | `path` gives slices this way in jq |
+| `@csv` and `@tsv` | jaq's `tocsv` and `totsv` | jq's | jq's formats |
+| `repl` | line editing and a history file, read from the terminal | plain lines from `/dev/tty`, or stdin when there is none; no history | rjq uses only the standard library |

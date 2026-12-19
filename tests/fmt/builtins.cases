@@ -1,0 +1,270 @@
+# jaq 3.2 builtins: one program per line, run as `rjq -nc PROGRAM`. Expected output is in
+# builtins.expected; it matches jaq's except where a `# differs:` line gives the reason.
+[1,"a",[],{},null,true,nan] | map(isarray), map(isboolean), map(isnumber), map(isobject), map(isstring)
+"<a&\"'>"|escape_html
+"&lt;&amp;&#39;&apos;&quot;&gt;"|unescape_html
+"&amp;lt;"|unescape_html
+1|escape_html
+"it's"|escape_sh
+"aé b/?~-_."|encode_uri
+"a%C3%A9%zz%2%41%"|decode_uri
+# differs: bad UTF-8 in the result becomes U+FFFD, as jq does; jaq writes the raw bytes
+"%ff%41"|decode_uri
+# differs: bad UTF-8 in the result becomes U+FFFD, as jq does; jaq writes the raw bytes
+"/w=="|decode_base64
+"aé"|encode_base64
+"YcOp"|decode_base64
+"YcO"|decode_base64
+"!!"|decode_base64
+"YQ"|decode_base64
+"YR=="|decode_base64
+"Y"|decode_base64
+"YQ==YQ=="|decode_base64
+"===="|decode_base64
+"YQ="|decode_base64
+""|decode_base64
+"YWJjZA==="|decode_base64
+"YWJjZA=a"|decode_base64
+1|encode_base64
+# differs: numbers print as jq prints them
+2|pow10
+# differs: jq's builtins raise jq's messages
+[pow10]
+{a:1,b:2}|key_values
+[5,6]|key_values
+# differs: jq's builtins raise jq's messages
+1|key_values
+[1|debug_empty]
+[1|stderr_empty]
+try error_empty catch .
+try ({a:1}|error_empty) catch .
+[3,1,2]|[min_by_or_empty(.)],[max_by_or_empty(-.)]
+[]|[min_by_or_empty(.)]
+[path_value(.a,.b)]
+{a:1}|[path_value(..)]
+# differs: path() gives a slice as {"start","end"}, as jq does
+[1,{"a":2}]|[path_value(.[1:][0].a, .[0])]
+# differs: path() gives a slice as {"start","end"}, as jq does
+{a:[1,2,3]}|[path_value(.a[1:])]
+# differs: jq's builtins raise jq's messages
+1|path_value(1)
+"abcab"|matches("a";"g")
+"abcab"|matches("a";"")
+"aéb"|matches("(?<x>b)|(c)";"g")
+"abcab"|split_("b";"g")
+"abab"|split_("b";"")
+"abcab"|split_matches("(b)";"g")
+"abab"|split_matches("b";"")
+"abcab"|[scan_("a(b)";"g")]
+"abcab"|[scan_("a";"g")]
+"xyz"|matches("";"g")
+"aé"|split_("";"g")
+8|ilogb
+0|ilogb
+nan|ilogb
+infinite|ilogb
+0.1|ilogb
+1e-310|ilogb
+"a"|ilogb
+[{name:"x",string:"1"},{string:"y"}]|capture_of_match
+"1"|totype(isnumber; error("no"))
+# differs: fromjson raises jq's message
+"x"|try totype(isnumber; error("no")) catch .
+"a: 1\n---\nb: [2]"|fromyaml
+"a: [1"|[fromyaml]
+"a: 1\n---\nb: [2"|fromyaml
+""|[fromyaml]
+1|fromyaml
+{a:[1,{b:null}],c:"x y"}|toyaml
+[]|toyaml
+"s"|toyaml
+{a:1}|toyaml|fromyaml
+"a = 1\n[b]\nc = 2"|fromtoml
+"a = "|fromtoml
+""|fromtoml
+{a:1,b:{c:[1,2]}}|totoml
+[1]|totoml
+1|totoml
+{a:null}|totoml
+"<a x=\"1\">t<b/></a><c/>"|fromxml
+"<a>t</a><b"|fromxml
+""|[fromxml]
+# differs: jaq doubles the quotes of the key in this message
+{a:{}}|toxml
+[{t:"a",c:["x"]}]|toxml
+1|toxml
+"x"|toxml
+"a,b\n1,\"2\"\n"|[fromcsv]
+"a\tb\n1\t2"|[fromtsv]
+"a,\"b"|[fromcsv]
+""|[fromcsv]
+1|fromcsv
+[1,"a",null,true]|tocsv,totsv
+[[1]]|tocsv
+{}|tocsv
+{}|totsv
+[1,"a"]|tocbor|fromcbor
+"\u00a1"|fromcbor
+"x"|fromcbor
+1|fromcbor
+[1,2]|tocbor|[fromcbor]
+"\u0001\u0002"|[fromcbor]
+[1,{"a":[true,null,1.5,"x"]}]|tocbor|fromcbor
+"aé"|tobytes|length
+"aé"|tobytes|type
+"ab"|tobytes|tostring
+"ab"|tobytes|.[0]
+"abc"|tobytes|.[1:]|tostring
+"ab"|tobytes == "ab"
+"ab"|tobytes|has(0)
+"ab"|tobytes|@base64
+"a"|tobytes|.+(.)|tostring
+"ab"|tobytes|@text
+"ab"|tobytes|"x\(.)"
+[256]|tobytes
+[-1]|tobytes
+[1.5]|tobytes
+{}|tobytes
+null|tobytes
+[1,[2,"é"]]|tobytes|length
+"ab"|tobytes|toyaml
+{a:["ab"|tobytes]}|toyaml
+"abc"|tobytes|.[-1]
+"abc"|tobytes|.[5]
+"ab"|tobytes|tobytes|type
+{"a":1}|.[("a"|tobytes)]
+"a: 1"|tobytes|fromyaml
+"a,b"|tobytes|[fromcsv]
+"ab"|tobytes|escape_html
+"x"|halt(1)
+halt(300)
+halt(1.7)
+halt("a")
+def isarray: 5; [1]|isarray
+def escape_html: "x"; "<"|escape_html
+def fromyaml: "y"; "a: 1"|fromyaml
+def tobytes: "t"; 1|tobytes
+def ilogb: 7; 8|ilogb
+["ab"|tobytes, "ab", "aa"]|sort|map(type)
+["ab"|tobytes, "ab"]|unique|length
+[("ab"|tobytes), ("c"|tobytes)]|add|tostring
+# differs: jq's builtins raise jq's messages
+[("ab"|tobytes), "c"]|add
+# differs: jq's builtins raise jq's messages
+"ab"|tobytes|ascii_downcase
+# differs: jq's builtins raise jq's messages
+"ab"|tobytes|test("a")
+"ab"|tobytes|ltrimstr("a")|tostring
+"ab"|tobytes|startswith("a")
+"ab"|tobytes|[paths]
+"ab"|tobytes|[..]|length
+# differs: jq formats work on the text of a byte string
+"ab"|tobytes|@sh
+# differs: jq formats work on the text of a byte string
+"ab"|tobytes|@csv
+# differs: jq formats work on the text of a byte string
+["ab"|tobytes]|@csv
+"ab"|tobytes|@html
+"ab"|tobytes|@uri
+# differs: jq's builtins raise jq's messages
+"ab"|tobytes|split("a")
+"ab"|tobytes|.*2|tostring
+# differs: repeating a byte string 0 times gives an empty one, as for text in jq 1.8
+"ab"|tobytes|.*0
+"ab"|tobytes|. < "ac"
+"ab"|tobytes|. > "a"
+"ab"|tobytes|has(1),has(2)
+"ab"|tobytes|getpath([1])
+# differs: object keys are text: a byte-string key becomes its text
+{} | .[("a"|tobytes)] = 1
+# differs: object keys are text: a byte-string key becomes its text
+{} | {("a"|tobytes): 1}
+{"a":1}|has("a"|tobytes)
+"abc"|tobytes|.[:-1]|tostring
+"abc"|tobytes|.[1:]|type
+# differs: jq's builtins raise jq's messages
+"abc"|tobytes|indices("b")
+# differs: contains looks for a byte string inside another string
+"abc"|tobytes|inside("abcd")
+# differs: reverse indexes a byte string by byte, as jq does an array
+"abc"|tobytes|reverse
+["x"|tobytes]|join(",")
+# differs: jq formats work on the text of a byte string
+"abc"|tobytes|@base64d
+"abc"|tobytes|ltrimstr("x")|type
+# differs: a byte string prints as JSON text, not b"..."
+"abc"|tobytes|tojson
+"abc"|tobytes|tocbor|tostring
+"abc"|tobytes|tocbor|fromcbor|tostring
+"abc"|tobytes|tocbor|fromcbor|type
+[1,2]|tobytes|tocbor|fromcbor|.[1]
+"abc"|tobytes|totoml
+# differs: the input is shown as JSON text
+{a:("abc"|tobytes)}|totoml
+# differs: the input is shown as JSON text
+["abc"|tobytes]|tocsv
+# differs: a byte string is written as its text, not b"..."
+"abc"|tobytes|toxml
+"abc"|tobytes|walk(.)|tostring
+"abc"|tobytes|if . then 1 else 2 end
+"abc"|tobytes|. == ("abc"|tobytes)
+"abc"|tobytes|[.] == ["abc"]
+{a:("ab"|tobytes)} == {a:"ab"}
+"abc"|tobytes|contains("abc")
+# differs: a byte string prints as JSON text, not b"..."
+"abc"|tobytes|@json
+"abc"|tobytes|@text|type
+# differs: an error that is a byte string is reported as JSON text
+"abc"|tobytes|error
+try ("abc"|tobytes|error) catch type
+"abc"|tobytes|tostring|length
+# differs: a byte string prints as JSON text, not b"..."
+"abc"|tobytes|tojson|fromjson
+# differs: jq's builtins raise jq's messages
+"abc"|tobytes|.a
+# differs: a byte string is indexed as jq indexes an array
+"abc"|tobytes|.[1.7]
+# differs: a byte string is indexed as jq indexes an array
+"abc"|tobytes|has(-1)
+"abc"|tobytes|env|type
+# differs: a byte string prints as JSON text, not b"..."
+"abc"|tobytes|ltrimstr("a"|tobytes)
+"a\u0000b"|escape_html
+"ünï"|escape_sh
+""|encode_uri
+"%"|decode_uri
+"%%41"|decode_uri
+"YWJjZA=="|decode_base64
+"YWI="|decode_base64
+"YW=="|decode_base64
+"YWJjZGVm"|decode_base64
+"YWJj ZGVm"|decode_base64
+"YWJjZG=="|decode_base64
+[.[]?]|isarray
+{}|key_values
+[[1,2],[3]]|tocsv
+# differs: numbers print as jq prints them
+[1.5,-0,1e100]|tocsv
+["a\"b","c,d","e\nf"]|tocsv,totsv
+["a\tb","c\\d"]|totsv
+"x,y\r\n1,2\r\n"|[fromcsv]
+"a\\tb\tc"|[fromtsv]
+{a:{b:{c:1}},d:[{e:2},{e:3}]}|totoml
+{"a b":1,"c.d":"x"}|totoml
+"[a]\nb.c = 1\n[[d]]\ne = 2"|fromtoml
+"a = 1\na = 2"|fromtoml
+"<?xml version=\"1.0\"?><!DOCTYPE x><x><!--c--><![CDATA[d]]></x>"|[fromxml]
+{t:"a",a:{x:"1"},c:[{t:"b"},"t"]}|toxml
+[{t:"a"},{t:"b"}]|toxml
+"- 1\n- [2, 3]\n- {a: b}"|fromyaml
+"a: &x 1\nb: *x"|fromyaml
+"--- 1\n--- 2\n"|[fromyaml]
+{a:[1,2],b:{c:null},d:"x: y"}|toyaml
+# differs: numbers print as jq prints them
+[1.5, -2, 1e100, "true", "1", null]|toyaml
+{"a":[]} |toyaml
+# differs: numbers print as jq prints them
+[1,-1,1.5,1e100,"é",true,false,null,[],{}]|tocbor|[fromcbor]
+18446744073709551616|tocbor|fromcbor
+"\u00a0"|[fromcbor]
+[255,0]|tobytes|tocbor|fromcbor|length

@@ -239,7 +239,7 @@ fn item(d: &[u8], pos: &mut usize) -> Result<Value, String> {
         let mut v = match head(d, pos)? {
             Head::Pos(n) => integer(&n.to_string(), false),
             Head::Neg(n) => integer(&(n as u128 + 1).to_string(), true),
-            Head::Bytes(len) => Value::string(json::utf8_lossy(string(d, pos, false, len, at)?)),
+            Head::Bytes(len) => Value::bytes(string(d, pos, false, len, at)?),
             Head::Text(len) => Value::string(json::utf8_lossy(string(d, pos, true, len, at)?)),
             Head::Array(Some(0)) => Value::arr(Vec::new()),
             Head::Map(Some(0)) => Value::obj(Map::new()),
@@ -482,6 +482,10 @@ pub fn write(v: &Value, out: &mut Vec<u8>) {
                 Value::Obj(m) => {
                     put_head(5, m.len() as u64, out);
                     stack.push((x, 0));
+                }
+                Value::Bytes(b) => {
+                    put_head(2, b.len() as u64, out);
+                    out.extend_from_slice(b);
                 }
                 _ => match x.as_str() {
                     Some(s) => put_text(s, out),

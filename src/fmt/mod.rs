@@ -156,7 +156,10 @@ pub fn sorted(v: &Value) -> Value {
 pub fn key_of(v: Value) -> Rc<String> {
     match v.rc_string() {
         Some(s) => s,
-        None => Rc::new(json::to_json(&v)),
+        None => match v {
+            Value::Bytes(b) => Rc::new(json::utf8_lossy(b.to_vec())),
+            _ => Rc::new(json::to_json(&v)),
+        },
     }
 }
 

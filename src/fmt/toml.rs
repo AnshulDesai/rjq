@@ -1192,6 +1192,7 @@ fn parse_doc(text: &str) -> Result<Value, String> {
 fn check(v: &Value) -> Result<(), String> {
     match v {
         Value::Null => Err("could not encode null as TOML value".to_string()),
+        Value::Bytes(_) => Err(format!("could not encode {} as TOML value", crate::jaq::show(v))),
         Value::Arr(a) => {
             for x in a.iter() {
                 check(x)?;

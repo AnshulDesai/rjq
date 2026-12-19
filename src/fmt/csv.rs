@@ -220,8 +220,8 @@ pub fn write(v: &Value, tsv: bool, out: &mut Vec<u8>) -> Result<(), String> {
         _ => return Err(format!("expected table row (array), found {}", json::to_json(v))),
     };
     for x in row.iter() {
-        if matches!(x, Value::Arr(_) | Value::Obj(_)) {
-            return Err(format!("expected table field (null, bool, number, or string), found {}", json::to_json(x)));
+        if matches!(x, Value::Arr(_) | Value::Obj(_) | Value::Bytes(_)) {
+            return Err(format!("expected table field (null, bool, number, or string), found {}", crate::jaq::show(x)));
         }
     }
     let mut first = true;

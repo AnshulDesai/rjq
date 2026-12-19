@@ -725,16 +725,16 @@ fn process<W: Write>(machine: &mut Run, input: Value, f: &Flags, style: &Style, 
                 }
                 buf.clear();
                 if f.raw_output && v.kind() == Kind::String {
-                    let s = v.as_str().unwrap_or("");
+                    let s = v.as_bytes().unwrap_or(b"");
                     if f.ascii {
                         if v.write_json(raw_ascii, &mut buf, out).is_err() {
                             return ERROR_SYSTEM;
                         }
-                    } else if f.raw_output0 && s.contains('\0') {
+                    } else if f.raw_output0 && s.contains(&0) {
                         let _ = out.flush();
                         eprintln!("jq: error (at {}): Cannot dump a string containing NUL with --raw-output0 option", machine.input_position());
                         return ERROR_UNKNOWN;
-                    } else if out.write_all(s.as_bytes()).is_err() {
+                    } else if out.write_all(s).is_err() {
                         // Written directly: copying a large string into the buffer would double memory.
                         return ERROR_SYSTEM;
                     }
@@ -770,7 +770,7 @@ fn process<W: Write>(machine: &mut Run, input: Value, f: &Flags, style: &Style, 
                 let _ = out.flush();
                 match msg {
                     Some(v) if v.kind() == Kind::String => {
-                        let _ = std::io::stderr().write_all(v.as_str().unwrap_or("").as_bytes());
+                        let _ = std::io::stderr().write_all(v.as_bytes().unwrap_or(b""));
                     }
                     Some(v) if v.kind() == Kind::Null => {}
                     None => {}

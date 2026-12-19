@@ -1,0 +1,701 @@
+== [1,"a",[],{},null,true,nan] | map(isarray), map(isboolean), map(isnumber), map(isobject), map(isstring)
+[false,false,true,false,false,false,false]
+[false,false,false,false,false,true,false]
+[true,false,false,false,false,false,true]
+[false,false,false,true,false,false,false]
+[false,true,false,false,false,false,false]
+-- exit 0
+== "<a&\"'>"|escape_html
+"&lt;a&amp;&quot;&apos;&gt;"
+-- exit 0
+== "&lt;&amp;&#39;&apos;&quot;&gt;"|unescape_html
+"<&&#39;'\">"
+-- exit 0
+== "&amp;lt;"|unescape_html
+"&lt;"
+-- exit 0
+== 1|escape_html
+-- exit 5
+cannot use 1 as string
+== "it's"|escape_sh
+"it'\\''s"
+-- exit 0
+== "aé b/?~-_."|encode_uri
+"a%C3%A9%20b%2F%3F~-_."
+-- exit 0
+== "a%C3%A9%zz%2%41%"|decode_uri
+"aé%zz%2A%"
+-- exit 0
+== "%ff%41"|decode_uri
+"�A"
+-- exit 0
+== "/w=="|decode_base64
+"�"
+-- exit 0
+== "aé"|encode_base64
+"YcOp"
+-- exit 0
+== "YcOp"|decode_base64
+"aé"
+-- exit 0
+== "YcO"|decode_base64
+-- exit 5
+Invalid padding
+== "!!"|decode_base64
+-- exit 5
+Invalid symbol 33, offset 0.
+== "YQ"|decode_base64
+-- exit 5
+Invalid padding
+== "YR=="|decode_base64
+-- exit 5
+Invalid last symbol 82, offset 1.
+== "Y"|decode_base64
+-- exit 5
+Invalid input length: 1
+== "YQ==YQ=="|decode_base64
+-- exit 5
+Invalid symbol 61, offset 2.
+== "===="|decode_base64
+-- exit 5
+Invalid symbol 61, offset 0.
+== "YQ="|decode_base64
+-- exit 5
+Invalid padding
+== ""|decode_base64
+""
+-- exit 0
+== "YWJjZA==="|decode_base64
+-- exit 5
+Invalid symbol 61, offset 6.
+== "YWJjZA=a"|decode_base64
+-- exit 5
+Invalid symbol 61, offset 6.
+== 1|encode_base64
+-- exit 5
+cannot use 1 as string
+== 2|pow10
+100
+-- exit 0
+== [pow10]
+-- exit 5
+null (null) number required
+== {a:1,b:2}|key_values
+[["a",1],["b",2]]
+-- exit 0
+== [5,6]|key_values
+[[0,5],[1,6]]
+-- exit 0
+== 1|key_values
+-- exit 5
+number (1) has no keys
+== [1|debug_empty]
+[]
+-- exit 0
+["DEBUG:",1]
+== [1|stderr_empty]
+[]
+-- exit 0
+1== try error_empty catch .
+null
+-- exit 0
+== try ({a:1}|error_empty) catch .
+{"a":1}
+-- exit 0
+== [3,1,2]|[min_by_or_empty(.)],[max_by_or_empty(-.)]
+[1]
+[1]
+-- exit 0
+== []|[min_by_or_empty(.)]
+[]
+-- exit 0
+== [path_value(.a,.b)]
+[[["a"],null],[["b"],null]]
+-- exit 0
+== {a:1}|[path_value(..)]
+[[[],{"a":1}],[["a"],1]]
+-- exit 0
+== [1,{"a":2}]|[path_value(.[1:][0].a, .[0])]
+[[[{"start":1,"end":null},0,"a"],2],[[0],1]]
+-- exit 0
+== {a:[1,2,3]}|[path_value(.a[1:])]
+[[["a",{"start":1,"end":null}],[2,3]]]
+-- exit 0
+== 1|path_value(1)
+-- exit 5
+Invalid path expression with result 1
+== "abcab"|matches("a";"g")
+[[{"offset":0,"length":1,"string":"a"}],[{"offset":3,"length":1,"string":"a"}]]
+-- exit 0
+== "abcab"|matches("a";"")
+[[{"offset":0,"length":1,"string":"a"}]]
+-- exit 0
+== "aéb"|matches("(?<x>b)|(c)";"g")
+[[{"offset":2,"length":1,"string":"b"},{"offset":2,"length":1,"string":"b","name":"x"}]]
+-- exit 0
+== "abcab"|split_("b";"g")
+["a","ca",""]
+-- exit 0
+== "abab"|split_("b";"")
+["a","ab"]
+-- exit 0
+== "abcab"|split_matches("(b)";"g")
+["a",[{"offset":1,"length":1,"string":"b"},{"offset":1,"length":1,"string":"b"}],"ca",[{"offset":4,"length":1,"string":"b"},{"offset":4,"length":1,"string":"b"}],""]
+-- exit 0
+== "abab"|split_matches("b";"")
+["a",[{"offset":1,"length":1,"string":"b"}],"ab"]
+-- exit 0
+== "abcab"|[scan_("a(b)";"g")]
+[["b"],["b"]]
+-- exit 0
+== "abcab"|[scan_("a";"g")]
+["a","a"]
+-- exit 0
+== "xyz"|matches("";"g")
+[[{"offset":0,"length":0,"string":""}],[{"offset":1,"length":0,"string":""}],[{"offset":2,"length":0,"string":""}],[{"offset":3,"length":0,"string":""}]]
+-- exit 0
+== "aé"|split_("";"g")
+["","a","é",""]
+-- exit 0
+== 8|ilogb
+3
+-- exit 0
+== 0|ilogb
+-2147483648
+-- exit 0
+== nan|ilogb
+-2147483648
+-- exit 0
+== infinite|ilogb
+2147483647
+-- exit 0
+== 0.1|ilogb
+-4
+-- exit 0
+== 1e-310|ilogb
+-1030
+-- exit 0
+== "a"|ilogb
+-- exit 5
+cannot use "a" as number
+== [{name:"x",string:"1"},{string:"y"}]|capture_of_match
+{"x":"1"}
+-- exit 0
+== "1"|totype(isnumber; error("no"))
+1
+-- exit 0
+== "x"|try totype(isnumber; error("no")) catch .
+"Invalid numeric literal at EOF at line 1, column 1 (while parsing 'x')"
+-- exit 0
+== "a: 1\n---\nb: [2]"|fromyaml
+{"a":1}
+{"b":[2]}
+-- exit 0
+== "a: [1"|[fromyaml]
+-- exit 5
+cannot parse "a: [1" as YAML: while parsing a flow sequence, expected ',' or ']' at byte 5 line 2 column 1
+== "a: 1\n---\nb: [2"|fromyaml
+{"a":1}
+-- exit 5
+cannot parse "a: 1\n---\nb: [2" as YAML: while parsing a flow sequence, expected ',' or ']' at byte 14 line 4 column 1
+== ""|[fromyaml]
+[]
+-- exit 0
+== 1|fromyaml
+-- exit 5
+cannot use 1 as string
+== {a:[1,{b:null}],c:"x y"}|toyaml
+"{a: [1, {b: null}], c: x y}"
+-- exit 0
+== []|toyaml
+"[]"
+-- exit 0
+== "s"|toyaml
+"s"
+-- exit 0
+== {a:1}|toyaml|fromyaml
+{"a":1}
+-- exit 0
+== "a = 1\n[b]\nc = 2"|fromtoml
+{"a":1,"b":{"c":2}}
+-- exit 0
+== "a = "|fromtoml
+-- exit 5
+cannot parse "a = " as TOML: unexpected eof encountered
+== ""|fromtoml
+{}
+-- exit 0
+== {a:1,b:{c:[1,2]}}|totoml
+"a = 1\n\n[b]\nc = [1, 2]\n"
+-- exit 0
+== [1]|totoml
+-- exit 5
+cannot serialise [1] as TOML: TOML root must be an object, found: [1]
+== 1|totoml
+-- exit 5
+cannot serialise 1 as TOML: TOML root must be an object, found: 1
+== {a:null}|totoml
+-- exit 5
+cannot serialise {"a":null} as TOML: could not encode null as TOML value
+== "<a x=\"1\">t<b/></a><c/>"|fromxml
+{"t":"a","a":{"x":"1"},"c":["t",{"t":"b"}]}
+-- exit 5
+cannot parse "<a x=\"1\">t<b/></a><c/>" as XML: unknown token at 1:19
+== "<a>t</a><b"|fromxml
+{"t":"a","c":["t"]}
+-- exit 5
+cannot parse "<a>t</a><b" as XML: unknown token at 1:9
+== ""|[fromxml]
+[]
+-- exit 0
+== {a:{}}|toxml
+-- exit 5
+cannot serialise {"a":{}} as XML: invalid entry in unknown object: {"a": {}}
+== [{t:"a",c:["x"]}]|toxml
+"<a>x</a>"
+-- exit 0
+== 1|toxml
+"1"
+-- exit 0
+== "x"|toxml
+"x"
+-- exit 0
+== "a,b\n1,\"2\"\n"|[fromcsv]
+[["a","b"],[1,"2"]]
+-- exit 0
+== "a\tb\n1\t2"|[fromtsv]
+[["a","b"],[1,2]]
+-- exit 0
+== "a,\"b"|[fromcsv]
+[["a","b"]]
+-- exit 0
+== ""|[fromcsv]
+[]
+-- exit 0
+== 1|fromcsv
+-- exit 5
+cannot use 1 as string
+== [1,"a",null,true]|tocsv,totsv
+"1,\"a\",,true"
+"1\ta\t\ttrue"
+-- exit 0
+== [[1]]|tocsv
+-- exit 5
+cannot serialise [[1]] as CSV: expected table field (null, bool, number, or string), found [1]
+== {}|tocsv
+-- exit 5
+cannot serialise {} as CSV: expected table row (array), found {}
+== {}|totsv
+-- exit 5
+cannot serialise {} as TSV: expected table row (array), found {}
+== [1,"a"]|tocbor|fromcbor
+[1,"a"]
+-- exit 0
+== "\u00a1"|fromcbor
+-- exit 5
+cannot parse "¡" as CBOR: lexing failed at byte 2
+== "x"|fromcbor
+-- exit 5
+cannot parse "x" as CBOR: failed to fill whole buffer
+== 1|fromcbor
+-- exit 5
+cannot use 1 as string
+== [1,2]|tocbor|[fromcbor]
+[[1,2]]
+-- exit 0
+== "\u0001\u0002"|[fromcbor]
+[1,2]
+-- exit 0
+== [1,{"a":[true,null,1.5,"x"]}]|tocbor|fromcbor
+[1,{"a":[true,null,1.5,"x"]}]
+-- exit 0
+== "aé"|tobytes|length
+3
+-- exit 0
+== "aé"|tobytes|type
+"string"
+-- exit 0
+== "ab"|tobytes|tostring
+"ab"
+-- exit 0
+== "ab"|tobytes|.[0]
+97
+-- exit 0
+== "abc"|tobytes|.[1:]|tostring
+"bc"
+-- exit 0
+== "ab"|tobytes == "ab"
+true
+-- exit 0
+== "ab"|tobytes|has(0)
+true
+-- exit 0
+== "ab"|tobytes|@base64
+"YWI="
+-- exit 0
+== "a"|tobytes|.+(.)|tostring
+"aa"
+-- exit 0
+== "ab"|tobytes|@text
+"ab"
+-- exit 0
+== "ab"|tobytes|"x\(.)"
+"xab"
+-- exit 0
+== [256]|tobytes
+-- exit 5
+cannot convert 256 to bytes
+== [-1]|tobytes
+-- exit 5
+cannot convert -1 to bytes
+== [1.5]|tobytes
+-- exit 5
+cannot convert 1.5 to bytes
+== {}|tobytes
+-- exit 5
+cannot convert {} to bytes
+== null|tobytes
+-- exit 5
+cannot convert null to bytes
+== [1,[2,"é"]]|tobytes|length
+4
+-- exit 0
+== "ab"|tobytes|toyaml
+"!!binary YWI="
+-- exit 0
+== {a:["ab"|tobytes]}|toyaml
+"{a: [!!binary YWI=]}"
+-- exit 0
+== "abc"|tobytes|.[-1]
+99
+-- exit 0
+== "abc"|tobytes|.[5]
+null
+-- exit 0
+== "ab"|tobytes|tobytes|type
+"string"
+-- exit 0
+== {"a":1}|.[("a"|tobytes)]
+1
+-- exit 0
+== "a: 1"|tobytes|fromyaml
+-- exit 5
+cannot use b"a: 1" as string
+== "a,b"|tobytes|[fromcsv]
+[["a","b"]]
+-- exit 0
+== "ab"|tobytes|escape_html
+-- exit 5
+cannot use b"ab" as string
+== "x"|halt(1)
+-- exit 1
+== halt(300)
+-- exit 44
+== halt(1.7)
+-- exit 5
+cannot use 1.7 as integer
+== halt("a")
+-- exit 5
+cannot use "a" as integer
+== def isarray: 5; [1]|isarray
+5
+-- exit 0
+== def escape_html: "x"; "<"|escape_html
+"x"
+-- exit 0
+== def fromyaml: "y"; "a: 1"|fromyaml
+"y"
+-- exit 0
+== def tobytes: "t"; 1|tobytes
+"t"
+-- exit 0
+== def ilogb: 7; 8|ilogb
+7
+-- exit 0
+== ["ab"|tobytes, "ab", "aa"]|sort|map(type)
+["string","string","string"]
+-- exit 0
+== ["ab"|tobytes, "ab"]|unique|length
+1
+-- exit 0
+== [("ab"|tobytes), ("c"|tobytes)]|add|tostring
+"abc"
+-- exit 0
+== [("ab"|tobytes), "c"]|add
+-- exit 5
+string ("ab") and string ("c") cannot be added
+== "ab"|tobytes|ascii_downcase
+-- exit 5
+explode input must be a string
+== "ab"|tobytes|test("a")
+-- exit 5
+string ("ab") cannot be matched, as it is not a string
+== "ab"|tobytes|ltrimstr("a")|tostring
+"b"
+-- exit 0
+== "ab"|tobytes|startswith("a")
+true
+-- exit 0
+== "ab"|tobytes|[paths]
+[]
+-- exit 0
+== "ab"|tobytes|[..]|length
+1
+-- exit 0
+== "ab"|tobytes|@sh
+"'ab'"
+-- exit 0
+== "ab"|tobytes|@csv
+-- exit 5
+string ("ab") cannot be csv-formatted, only array
+== ["ab"|tobytes]|@csv
+"\"ab\""
+-- exit 0
+== "ab"|tobytes|@html
+"ab"
+-- exit 0
+== "ab"|tobytes|@uri
+"ab"
+-- exit 0
+== "ab"|tobytes|split("a")
+-- exit 5
+split input and separator must be strings
+== "ab"|tobytes|.*2|tostring
+"abab"
+-- exit 0
+== "ab"|tobytes|.*0
+""
+-- exit 0
+== "ab"|tobytes|. < "ac"
+true
+-- exit 0
+== "ab"|tobytes|. > "a"
+true
+-- exit 0
+== "ab"|tobytes|has(1),has(2)
+true
+false
+-- exit 0
+== "ab"|tobytes|getpath([1])
+98
+-- exit 0
+== {} | .[("a"|tobytes)] = 1
+{"a":1}
+-- exit 0
+== {} | {("a"|tobytes): 1}
+{"a":1}
+-- exit 0
+== {"a":1}|has("a"|tobytes)
+true
+-- exit 0
+== "abc"|tobytes|.[:-1]|tostring
+"ab"
+-- exit 0
+== "abc"|tobytes|.[1:]|type
+"string"
+-- exit 0
+== "abc"|tobytes|indices("b")
+-- exit 5
+_strindices requires string inputs
+== "abc"|tobytes|inside("abcd")
+true
+-- exit 0
+== "abc"|tobytes|reverse
+[99,98,97]
+-- exit 0
+== ["x"|tobytes]|join(",")
+"x"
+-- exit 0
+== "abc"|tobytes|@base64d
+"i�"
+-- exit 0
+== "abc"|tobytes|ltrimstr("x")|type
+"string"
+-- exit 0
+== "abc"|tobytes|tojson
+"\"abc\""
+-- exit 0
+== "abc"|tobytes|tocbor|tostring
+"Cabc"
+-- exit 0
+== "abc"|tobytes|tocbor|fromcbor|tostring
+"abc"
+-- exit 0
+== "abc"|tobytes|tocbor|fromcbor|type
+"string"
+-- exit 0
+== [1,2]|tobytes|tocbor|fromcbor|.[1]
+2
+-- exit 0
+== "abc"|tobytes|totoml
+-- exit 5
+cannot serialise b"abc" as TOML: could not encode b"abc" as TOML value
+== {a:("abc"|tobytes)}|totoml
+-- exit 5
+cannot serialise {"a":"abc"} as TOML: could not encode b"abc" as TOML value
+== ["abc"|tobytes]|tocsv
+-- exit 5
+cannot serialise ["abc"] as CSV: expected table field (null, bool, number, or string), found b"abc"
+== "abc"|tobytes|toxml
+"abc"
+-- exit 0
+== "abc"|tobytes|walk(.)|tostring
+"abc"
+-- exit 0
+== "abc"|tobytes|if . then 1 else 2 end
+1
+-- exit 0
+== "abc"|tobytes|. == ("abc"|tobytes)
+true
+-- exit 0
+== "abc"|tobytes|[.] == ["abc"]
+true
+-- exit 0
+== {a:("ab"|tobytes)} == {a:"ab"}
+true
+-- exit 0
+== "abc"|tobytes|contains("abc")
+true
+-- exit 0
+== "abc"|tobytes|@json
+"\"abc\""
+-- exit 0
+== "abc"|tobytes|@text|type
+"string"
+-- exit 0
+== "abc"|tobytes|error
+-- exit 5
+jq: error (at <unknown>) (not a string): "abc"
+== try ("abc"|tobytes|error) catch type
+"string"
+-- exit 0
+== "abc"|tobytes|tostring|length
+3
+-- exit 0
+== "abc"|tobytes|tojson|fromjson
+"abc"
+-- exit 0
+== "abc"|tobytes|.a
+-- exit 5
+Cannot index string with string "a"
+== "abc"|tobytes|.[1.7]
+98
+-- exit 0
+== "abc"|tobytes|has(-1)
+false
+-- exit 0
+== "abc"|tobytes|env|type
+"object"
+-- exit 0
+== "abc"|tobytes|ltrimstr("a"|tobytes)
+"bc"
+-- exit 0
+== "a\u0000b"|escape_html
+"a\u0000b"
+-- exit 0
+== "ünï"|escape_sh
+"ünï"
+-- exit 0
+== ""|encode_uri
+""
+-- exit 0
+== "%"|decode_uri
+"%"
+-- exit 0
+== "%%41"|decode_uri
+"%A"
+-- exit 0
+== "YWJjZA=="|decode_base64
+"abcd"
+-- exit 0
+== "YWI="|decode_base64
+"ab"
+-- exit 0
+== "YW=="|decode_base64
+-- exit 5
+Invalid last symbol 87, offset 1.
+== "YWJjZGVm"|decode_base64
+"abcdef"
+-- exit 0
+== "YWJj ZGVm"|decode_base64
+-- exit 5
+Invalid symbol 32, offset 4.
+== "YWJjZG=="|decode_base64
+-- exit 5
+Invalid last symbol 71, offset 5.
+== [.[]?]|isarray
+true
+-- exit 0
+== {}|key_values
+[]
+-- exit 0
+== [[1,2],[3]]|tocsv
+-- exit 5
+cannot serialise [[1,2],[3]] as CSV: expected table field (null, bool, number, or string), found [1,2]
+== [1.5,-0,1e100]|tocsv
+"1.5,0,1E+100"
+-- exit 0
+== ["a\"b","c,d","e\nf"]|tocsv,totsv
+"\"a\"\"b\",\"c,d\",\"e\nf\""
+"a\"b\tc,d\te\\nf"
+-- exit 0
+== ["a\tb","c\\d"]|totsv
+"a\\tb\tc\\\\d"
+-- exit 0
+== "x,y\r\n1,2\r\n"|[fromcsv]
+[["x","y"],[1,2]]
+-- exit 0
+== "a\\tb\tc"|[fromtsv]
+[["a\tb","c"]]
+-- exit 0
+== {a:{b:{c:1}},d:[{e:2},{e:3}]}|totoml
+"[a]\n\n[a.b]\nc = 1\n\n[[d]]\ne = 2\n\n[[d]]\ne = 3\n"
+-- exit 0
+== {"a b":1,"c.d":"x"}|totoml
+"\"a b\" = 1\n\"c.d\" = \"x\"\n"
+-- exit 0
+== "[a]\nb.c = 1\n[[d]]\ne = 2"|fromtoml
+{"a":{"b":{"c":1}},"d":[{"e":2}]}
+-- exit 0
+== "a = 1\na = 2"|fromtoml
+-- exit 5
+cannot parse "a = 1\na = 2" as TOML: duplicate key: `a`
+== "<?xml version=\"1.0\"?><!DOCTYPE x><x><!--c--><![CDATA[d]]></x>"|[fromxml]
+[{"xmldecl":{"version":"1.0"}},{"doctype":{"name":"x"}},{"t":"x","c":[{"comment":"c"},{"cdata":"d"}]}]
+-- exit 0
+== {t:"a",a:{x:"1"},c:[{t:"b"},"t"]}|toxml
+"<a x=\"1\"><b/>t</a>"
+-- exit 0
+== [{t:"a"},{t:"b"}]|toxml
+"<a/><b/>"
+-- exit 0
+== "- 1\n- [2, 3]\n- {a: b}"|fromyaml
+[1,[2,3],{"a":"b"}]
+-- exit 0
+== "a: &x 1\nb: *x"|fromyaml
+{"a":1,"b":1}
+-- exit 0
+== "--- 1\n--- 2\n"|[fromyaml]
+[1,2]
+-- exit 0
+== {a:[1,2],b:{c:null},d:"x: y"}|toyaml
+"{a: [1, 2], b: {c: null}, d: \"x: y\"}"
+-- exit 0
+== [1.5, -2, 1e100, "true", "1", null]|toyaml
+"[1.5, -2, 1E+100, \"true\", \"1\", null]"
+-- exit 0
+== {"a":[]} |toyaml
+"{a: []}"
+-- exit 0
+== [1,-1,1.5,1e100,"é",true,false,null,[],{}]|tocbor|[fromcbor]
+[[1,-1,1.5,1e+100,"é",true,false,null,[],{}]]
+-- exit 0
+== 18446744073709551616|tocbor|fromcbor
+18446744073709551616
+-- exit 0
+== "\u00a0"|[fromcbor]
+-- exit 5
+cannot parse " " as CBOR: lexing failed at byte 2
+== [255,0]|tobytes|tocbor|fromcbor|length
+2
+-- exit 0

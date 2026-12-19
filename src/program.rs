@@ -32,12 +32,14 @@ pub struct LibDef {
     pub name: String,
     pub arity: usize,
     pub text: &'static str,
+    /// Whether `builtins` lists it; jaq's extras are left out.
+    pub listed: bool,
 }
 
 /// Splits the builtin library at each line that starts with `def `; nested ones are indented.
 pub fn lib_index() -> Vec<LibDef> {
     let mut out = Vec::new();
-    for src in [builtins::EXTRA_JQ, builtins::BUILTIN_JQ] {
+    for (src, listed) in [(builtins::EXTRA_JQ, true), (builtins::BUILTIN_JQ, true), (crate::jaq::JAQ_JQ, false)] {
         let mut starts = Vec::new();
         let b = src.as_bytes();
         let mut i = 0;
@@ -52,7 +54,7 @@ pub fn lib_index() -> Vec<LibDef> {
             let end = if k + 1 < starts.len() { starts[k + 1] } else { src.len() };
             let text = &src[starts[k]..end];
             let (name, arity) = header(text);
-            out.push(LibDef { name, arity, text });
+            out.push(LibDef { name, arity, text, listed });
             k += 1;
         }
     }
@@ -247,7 +249,7 @@ fn builtin_list(lib: &[LibDef]) -> Value {
     let mut names: Vec<String> = Vec::new();
     for d in lib {
         let n = format!("{}/{}", d.name, d.arity);
-        if !d.name.starts_with('_') && !names.contains(&n) {
+        if d.listed && !d.name.starts_with('_') && !names.contains(&n) {
             names.push(n);
         }
     }
@@ -530,6 +532,7 @@ mod tests {
     fn lib_index_matches_full_parse() {
         let mut src = String::from(builtins::EXTRA_JQ);
         src.push_str(builtins::BUILTIN_JQ);
+        src.push_str(crate::jaq::JAQ_JQ);
         let full = parser::parse_library(&src).ok().expect("builtin.jq parses").defs;
         let lib = lib_index();
         assert_eq!(full.len(), lib.len());

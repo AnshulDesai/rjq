@@ -125,6 +125,16 @@ $ rjq -n --to csv '["a", 1, null, true]'
 $ rjq -i '.version += 1' package.json
 ```
 
+It also has jaq's builtins that jq lacks: `fromyaml`/`toyaml`, `fromtoml`/`totoml`, `fromxml`/`toxml`, `fromcsv`/`tocsv`, `fromtsv`/`totsv`, `fromcbor`/`tocbor`, `tobytes`, `isarray` and the other type tests, `escape_html`, `encode_uri`, `decode_base64`, `key_values`, `path_value`, `halt($code)`, `repl` and more. Byte strings, from `tobytes`, `tocbor`, CBOR byte strings and YAML `!!binary`, have type `"string"`; JSON output shows their text and `-r` or `-j` writes their raw bytes. `builtins` still lists only jq's, and a definition of your own with the same name wins.
+
+```console
+$ rjq -n '"a: [1, 2]" | fromyaml | .a | add'
+3
+
+$ rjq -nj '{"a": 1} | tocbor' | od -An -tx1
+ a1 61 61 01
+```
+
 [COMPAT.md](COMPAT.md#differences-from-jaq-32) lists where these differ from jaq 3.2.
 
 ## Performance

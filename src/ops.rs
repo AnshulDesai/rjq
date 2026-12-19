@@ -115,6 +115,23 @@ pub fn get(t: &Value, k: &Value) -> R {
             Ok(Value::string(str_slice(st, s, e)))
         }
         (Value::Arr(a), Value::Arr(b)) => Ok(indexes(a, b)),
+        (Value::Bytes(b), Value::Num(_) | Value::Lit(_) | Value::Short(..) | Value::Dec(..)) => {
+            let d = k.as_f64().unwrap_or(0.0);
+            let mut idx = if d.is_nan() { -1 } else { to_int(d) };
+            if idx < 0 && !d.is_nan() {
+                idx += b.len() as i64;
+            }
+            if idx < 0 || idx as usize >= b.len() {
+                return Ok(Value::Null);
+            }
+            Ok(Value::Num(b[idx as usize] as f64))
+        }
+        (Value::Bytes(b), Value::Obj(sl)) => {
+            let (s, e) = parse_slice(b.len(), sl)?;
+            Ok(Value::bytes(b[s..e].to_vec()))
+        }
+        (Value::Obj(m), Value::Bytes(b)) => Ok(m.get(&crate::json::utf8_lossy(b.to_vec())).cloned().unwrap_or(Value::Null)),
+        (Value::Null, Value::Bytes(_)) => Ok(Value::Null),
         (Value::Null, Value::Str(_) | Value::Tiny(..)) | (Value::Null, Value::Num(_)) | (Value::Null, Value::Lit(_)) | (Value::Null, Value::Short(..)) | (Value::Null, Value::Dec(..)) | (Value::Null, Value::Obj(_)) => Ok(Value::Null),
         _ => {
             if let Some(s) = k.as_str() {
@@ -182,6 +199,10 @@ pub fn set(t: Value, k: &Value, v: Value) -> R {
             Rc::make_mut(&mut m).set(k, v);
             Ok(Value::Obj(m))
         }
+        Value::Bytes(b) if isnull || matches!(t, Value::Obj(_)) => {
+            let key = Value::string(crate::json::utf8_lossy(b.to_vec()));
+            set(t, &key, v)
+        }
         Value::Num(_) | Value::Lit(_) | Value::Short(..) | Value::Dec(..) if isnull || matches!(t, Value::Arr(_)) => {
             let d = k.as_f64().unwrap_or(0.0);
             if d.is_nan() {
@@ -228,6 +249,11 @@ pub fn has(t: &Value, k: &Value) -> R {
             let i = d as i64;
             Ok(Value::from_bool(i >= 0 && (i as usize) < a.len()))
         }
+        (Value::Bytes(b), Value::Num(_) | Value::Lit(_) | Value::Short(..) | Value::Dec(..)) => {
+            let d = k.as_f64().unwrap_or(-1.0);
+            Ok(Value::from_bool(d >= 0.0 && (d as usize) < b.len()))
+        }
+        (Value::Obj(m), Value::Bytes(b)) => Ok(Value::from_bool(m.contains_key(&crate::json::utf8_lossy(b.to_vec())))),
         _ => Err(err(format!("Cannot check whether {} has a {} key", kind_name(t), kind_name(k)))),
     }
 }
@@ -639,6 +665,7 @@ fn contains_inner(a: &Value, b: &Value) -> bool {
             true
         }
         (Value::Str(_) | Value::Tiny(..), Value::Str(_) | Value::Tiny(..)) => memmem(a.as_str().unwrap_or("").as_bytes(), b.as_str().unwrap_or("").as_bytes()),
+        (Value::Bytes(_), _) | (_, Value::Bytes(_)) => memmem(crate::value::str_bytes(a), crate::value::str_bytes(b)),
         _ => equal(a, b),
     }
 }

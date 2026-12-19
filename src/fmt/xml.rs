@@ -1147,6 +1147,7 @@ fn write_node(v: &Value, out: &mut String) {
                 }
             }
         }
+        Value::Bytes(b) => out.push_str(&crate::json::utf8_lossy(b.to_vec())),
         _ => match v.as_str() {
             Some(s) => out.push_str(s),
             None => out.push_str(&crate::json::to_json(v)),

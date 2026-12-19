@@ -24,6 +24,8 @@ pub enum Value {
     Tiny(u8, [u8; TINY]),
     Arr(Rc<Vec<Value>>),
     Obj(Rc<Map>),
+    /// A byte string, as jaq's `tobytes` and CBOR byte strings make; its type is "string".
+    Bytes(Rc<Vec<u8>>),
 }
 
 const _: () = assert!(std::mem::size_of::<Value>() == 16);
@@ -278,7 +280,7 @@ impl Value {
             Value::False => Kind::False,
             Value::True => Kind::True,
             Value::Num(_) | Value::Lit(_) | Value::Short(..) | Value::Dec(..) => Kind::Number,
-            Value::Str(_) | Value::Tiny(..) => Kind::String,
+            Value::Str(_) | Value::Tiny(..) | Value::Bytes(_) => Kind::String,
             Value::Arr(_) => Kind::Array,
             Value::Obj(_) => Kind::Object,
         }
@@ -312,6 +314,18 @@ impl Value {
             Value::Tiny(n, b) => std::str::from_utf8(&b[..*n as usize]).ok(),
             _ => None,
         }
+    }
+
+    /// The bytes of a byte string.
+    pub fn as_byte_str(&self) -> Option<&[u8]> {
+        match self {
+            Value::Bytes(b) => Some(b.as_slice()),
+            _ => None,
+        }
+    }
+
+    pub fn bytes(b: Vec<u8>) -> Value {
+        Value::Bytes(Rc::new(b))
     }
 
     /// Drops a kept literal, as any arithmetic does.
@@ -379,9 +393,19 @@ pub fn compare(a: &Value, b: &Value) -> Ordering {
         }
         _ => match ka {
             Kind::Number => compare_numbers(a, b),
-            Kind::String => a.as_str().unwrap_or("").as_bytes().cmp(b.as_str().unwrap_or("").as_bytes()),
+            Kind::String => str_bytes(a).cmp(str_bytes(b)),
             _ => Ordering::Equal,
         },
+    }
+}
+
+/// The bytes of a text or byte string; empty for other values.
+pub fn str_bytes(v: &Value) -> &[u8] {
+    match v {
+        Value::Str(s) => s.as_bytes(),
+        Value::Tiny(n, b) => &b[..*n as usize],
+        Value::Bytes(b) => b.as_slice(),
+        _ => &[],
     }
 }
 

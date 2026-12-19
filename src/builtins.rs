@@ -5,7 +5,7 @@ use crate::num;
 use crate::ops::{self, err};
 use crate::regex;
 use crate::time;
-use crate::value::{compare, equal, Kind, Map, Value};
+use crate::value::{compare, equal, str_bytes, Kind, Map, Value};
 use std::cmp::Ordering;
 use std::rc::Rc;
 
@@ -53,6 +53,10 @@ pub struct Ctx {
     pub module_meta: Vec<(String, Value)>,
     /// The output flags without pretty-printing, which jq's `debug` uses.
     pub debug_style: json::Style,
+    /// The output flags, which `repl` prints its results with.
+    pub out_style: json::Style,
+    /// How many `repl`s this run is nested in.
+    pub repl_depth: usize,
     locale: Option<Rc<time::Locale>>,
     /// Recently compiled regexes by pattern and flags; jq compiles one on every call.
     regexes: Vec<(Rc<String>, String, Rc<regex::Regex>)>,
@@ -120,6 +124,8 @@ impl Ctx {
             debug_out: Vec::new(),
             module_meta: Vec::new(),
             debug_style: json::Style::compact(),
+            out_style: json::Style::compact(),
+            repl_depth: 0,
             locale: None,
             regexes: Vec::new(),
             keys: json::KeyCache::new(),
@@ -152,6 +158,13 @@ pub fn env_object() -> Value {
 
 #[derive(Clone, Copy)]
 enum N {
+    FromFmt,
+    ToFmt,
+    TextOp,
+    ToBytes,
+    Ilogb,
+    HaltCode,
+    Repl,
     JoinImpl,
     SubBegin,
     SubStep,
@@ -401,10 +414,36 @@ table! {
     "_rtrimstr", 1 => N::TrimStr(false);
     "_add", 0 => N::AddAll;
     "_tracking", 0 => N::Tracking;
+    "_from", 1 => N::FromFmt;
+    "_to", 1 => N::ToFmt;
+    "_text", 1 => N::TextOp;
+    "tobytes", 0 => N::ToBytes;
+    "ilogb", 0 => N::Ilogb;
+    "halt", 1 => N::HaltCode;
+    "repl", 0 => N::Repl;
 }
 
 /// `_tracking`: whether a path expression is being followed, which the VM answers itself.
-pub const TRACKING: usize = TABLE.len() - 1;
+pub const TRACKING: usize = index_of("_tracking");
+
+// jaq's builtins follow `_tracking`; `builtins` lists only jq's, before them.
+const fn index_of(name: &str) -> usize {
+    let mut i = 0;
+    while i < TABLE.len() {
+        let (a, b) = (TABLE[i].0.as_bytes(), name.as_bytes());
+        if a.len() == b.len() {
+            let mut k = 0;
+            while k < a.len() && a[k] == b[k] {
+                k += 1;
+            }
+            if k == a.len() {
+                return i;
+            }
+        }
+        i += 1;
+    }
+    TABLE.len()
+}
 
 pub const GETPATH: usize = 29;
 
@@ -420,7 +459,7 @@ pub fn lookup(name: &str, arity: usize) -> Option<usize> {
 }
 
 pub fn names() -> Vec<String> {
-    TABLE.iter().filter(|e| !e.0.starts_with('_')).map(|e| format!("{}/{}", e.0, e.1)).collect()
+    TABLE[..TRACKING].iter().filter(|e| !e.0.starts_with('_')).map(|e| format!("{}/{}", e.0, e.1)).collect()
 }
 
 /// A value as jq shows it inside error messages.
@@ -457,7 +496,7 @@ fn join(input: Value, sep: &Value) -> R {
     for item in items {
         let left = if let Value::Null = acc { Value::str("") } else { plus(acc, sep.clone())? };
         let piece = match &item {
-            Value::True | Value::False | Value::Num(_) | Value::Lit(_) | Value::Short(..) | Value::Dec(..) => tostring(&item),
+            Value::True | Value::False | Value::Num(_) | Value::Lit(_) | Value::Short(..) | Value::Dec(..) | Value::Bytes(_) => tostring(&item),
             Value::Null => Value::str(""),
             _ => item,
         };
@@ -513,6 +552,11 @@ pub fn plus(a: Value, b: Value) -> R {
         (a, b) => match (&a, &b) {
             (Value::Num(_) | Value::Lit(_) | Value::Short(..) | Value::Dec(..), Value::Num(_) | Value::Lit(_) | Value::Short(..) | Value::Dec(..)) => Ok(Value::Num(num_of(&a).unwrap_or(0.0) + num_of(&b).unwrap_or(0.0))),
             (Value::Str(_) | Value::Tiny(..), Value::Str(_) | Value::Tiny(..)) => Ok(concat(a, &b)),
+            (Value::Bytes(x), Value::Bytes(y)) => {
+                let mut v = x.as_ref().clone();
+                v.extend_from_slice(y);
+                Ok(Value::bytes(v))
+            }
             (Value::Arr(_), Value::Arr(y)) => {
                 let y = y.clone();
                 if let Value::Arr(mut x) = a {
@@ -608,6 +652,17 @@ fn multiply(a: &Value, b: &Value) -> R {
             Ok(Value::string(s.repeat(n)))
         }
         (Value::Obj(x), Value::Obj(y)) => Ok(Value::obj(merge_recursive(x, y))),
+        (Value::Bytes(s), Value::Num(_) | Value::Lit(_) | Value::Short(..) | Value::Dec(..)) => {
+            let d = num_of(b).unwrap_or(0.0);
+            if d < 0.0 || d.is_nan() {
+                return Ok(Value::Null);
+            }
+            let n = if d > i32::MAX as f64 { i32::MAX as usize } else { d as usize };
+            if s.len().saturating_mul(n) >= (i32::MAX as usize) {
+                return Err(msg("Repeat string result too long"));
+            }
+            Ok(Value::bytes(s.repeat(n)))
+        }
         _ => Err(type_error2(a, b, "cannot be multiplied")),
     }
 }
@@ -773,6 +828,7 @@ pub fn length(v: &Value) -> R {
         Value::Short(s, _, x) => Ok(Value::short(x.abs(), *s)),
         Value::Dec(frac, _, _, m) => Ok(Value::fresh_dec(num::Dec { m: *m, frac: *frac, neg: false })),
         Value::Null => Ok(Value::Num(0.0)),
+        Value::Bytes(b) => Ok(Value::Num(b.len() as f64)),
         _ => Err(type_error(v, "has no length")),
     }
 }
@@ -780,6 +836,7 @@ pub fn length(v: &Value) -> R {
 pub fn tostring(v: &Value) -> Value {
     match v {
         Value::Str(_) | Value::Tiny(..) => v.clone(),
+        Value::Bytes(b) => Value::string(json::utf8_lossy(b.to_vec())),
         _ => Value::string(json::to_json(v)),
     }
 }
@@ -845,8 +902,15 @@ fn format(input: &Value, fmt: &Value) -> R {
                             json::dump_number(x, &mut line);
                         }
                     }
-                    Value::Str(_) | Value::Tiny(..) => {
-                        let s = x.as_str().unwrap_or("");
+                    Value::Str(_) | Value::Tiny(..) | Value::Bytes(_) => {
+                        let text;
+                        let s = match x {
+                            Value::Bytes(b) => {
+                                text = json::utf8_lossy(b.to_vec());
+                                text.as_str()
+                            }
+                            _ => x.as_str().unwrap_or(""),
+                        };
                         if f == "csv" {
                             line.push('"');
                             if s.contains('"') {
@@ -922,8 +986,9 @@ fn format(input: &Value, fmt: &Value) -> R {
                 }
                 first = false;
                 match x {
-                    Value::Str(_) | Value::Tiny(..) => {
-                        let s = x.as_str().unwrap_or("");
+                    Value::Str(_) | Value::Tiny(..) | Value::Bytes(_) => {
+                        let t = tostring(x);
+                        let s = t.as_str().unwrap_or("");
                         line.push('\'');
                         line.push_str(&s.replace('\'', "'\\''"));
                         line.push('\'');
@@ -989,7 +1054,7 @@ fn uri_decode(s: &str) -> Option<String> {
 
 const B64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
-fn base64_encode(data: &[u8]) -> String {
+pub fn base64_encode(data: &[u8]) -> String {
     let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
     let mut i = 0;
     while i < data.len() {
@@ -1401,7 +1466,24 @@ fn ascii_case(input: Value, up: bool) -> R {
 }
 
 // jq's ltrimstr and rtrimstr; rtrimstr("") gives "" because jq slices with `.[:-0]`.
+// A byte string and another string, which jaq's affix builtins take as bytes.
+fn is_bytes_pair(a: &Value, b: &Value) -> bool {
+    (matches!(a, Value::Bytes(_)) || matches!(b, Value::Bytes(_))) && a.kind() == Kind::String && b.kind() == Kind::String
+}
+
 fn trim_str(input: Value, affix: &Value, left: bool) -> R {
+    if is_bytes_pair(&input, affix) {
+        let (s, a) = (str_bytes(&input), str_bytes(affix));
+        let cut = if left { s.starts_with(a) } else { s.ends_with(a) };
+        if !cut {
+            return Ok(input.clone());
+        }
+        let rest = if left { &s[a.len()..] } else { &s[..s.len() - a.len()] };
+        return Ok(match input {
+            Value::Bytes(_) => Value::bytes(rest.to_vec()),
+            _ => Value::string(json::utf8_lossy(rest.to_vec())),
+        });
+    }
     let (s, a) = match (input.as_str(), affix.as_str()) {
         (Some(s), Some(a)) => (s, a),
         _ => return Err(msg(if left { "startswith() requires string inputs" } else { "endswith() requires string inputs" })),
@@ -1539,6 +1621,22 @@ pub fn call(id: usize, ctx: &mut Ctx, input: Value, args: Vec<Value>) -> R {
     let a1 = || args.get(1).cloned().unwrap_or(Value::Null);
     let a2 = || args.get(2).cloned().unwrap_or(Value::Null);
     match TABLE[id].2 {
+        N::FromFmt => crate::jaq::from_format(&input, r0.as_str().unwrap_or("")).map_err(|e| Raise::Error(Value::string(e))),
+        N::ToFmt => crate::jaq::to_format(&input, r0.as_str().unwrap_or("")).map_err(|e| Raise::Error(Value::string(e))),
+        N::TextOp => crate::jaq::text_op(&input, r0.as_str().unwrap_or("")).map_err(|e| Raise::Error(Value::string(e))),
+        N::ToBytes => crate::jaq::to_bytes(&input).map_err(|e| Raise::Error(Value::string(e))),
+        N::Ilogb => match input.as_f64() {
+            Some(x) => Ok(Value::Num(crate::jaq::ilogb(x))),
+            None => Err(msg(&format!("cannot use {} as number", json::to_json(&input)))),
+        },
+        N::HaltCode => match r0.as_f64() {
+            Some(c) if c.fract() == 0.0 => Err(Raise::Halt(c as i32, None)),
+            _ => Err(msg(&format!("cannot use {} as integer", json::to_json(r0)))),
+        },
+        N::Repl => {
+            crate::jaq::repl(&input, ctx);
+            Err(Raise::Empty)
+        }
         N::Plus => plus(a0(), a1()),
         N::JoinImpl => join(input, r0),
         N::SubBegin => sub_begin(ctx, &input, r0, r1),
@@ -1593,10 +1691,12 @@ pub fn call(id: usize, ctx: &mut Ctx, input: Value, args: Vec<Value>) -> R {
         },
         N::StartsWith => match (input.as_str(), a0().as_str()) {
             (Some(a), Some(b)) => Ok(Value::from_bool(a.starts_with(b))),
+            _ if is_bytes_pair(&input, r0) => Ok(Value::from_bool(str_bytes(&input).starts_with(str_bytes(r0)))),
             _ => Err(msg("startswith() requires string inputs")),
         },
         N::EndsWith => match (input.as_str(), a0().as_str()) {
             (Some(a), Some(b)) => Ok(Value::from_bool(a.ends_with(b))),
+            _ if is_bytes_pair(&input, r0) => Ok(Value::from_bool(str_bytes(&input).ends_with(str_bytes(r0)))),
             _ => Err(msg("endswith() requires string inputs")),
         },
         N::Split => match (input.as_str(), a0().as_str()) {

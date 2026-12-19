@@ -652,7 +652,7 @@ impl Vm {
                         continue;
                     }
                     let r = match (&t, &k) {
-                        (Value::Null, _) | (Value::Arr(_), _) | (Value::Str(_), _) | (Value::Tiny(..), _) => ops::get(&t, &k),
+                        (Value::Null, _) | (Value::Arr(_), _) | (Value::Str(_), _) | (Value::Tiny(..), _) | (Value::Bytes(_), _) => ops::get(&t, &k),
                         _ => Err(ops::err(format!("Cannot index {} with object", t.type_name()))),
                     };
                     match r {
@@ -768,6 +768,11 @@ impl Vm {
                     match (obj, k) {
                         (Value::Obj(mut m), k @ (Value::Str(_) | Value::Tiny(..))) => {
                             Rc::make_mut(&mut m).set(&k, v);
+                            push(&mut self.st.stack, Value::Obj(m));
+                            push(&mut self.st.stack, stktop);
+                        }
+                        (Value::Obj(mut m), Value::Bytes(b)) => {
+                            Rc::make_mut(&mut m).set(&Value::string(json::utf8_lossy(b.to_vec())), v);
                             push(&mut self.st.stack, Value::Obj(m));
                             push(&mut self.st.stack, stktop);
                         }
