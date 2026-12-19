@@ -4,12 +4,12 @@ mod dd;
 mod dec_tests;
 mod erf;
 mod gamma;
+mod glibc;
 mod math;
 mod ryu;
 mod ryu_table;
 #[cfg(test)]
 mod tests;
-mod tgamma;
 
 pub use math::*;
 

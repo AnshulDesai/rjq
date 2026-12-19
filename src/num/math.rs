@@ -3,7 +3,8 @@
 
 pub use super::bessel::{j0, j1, jn, y0, y1, yn};
 pub use super::erf::{erf, erfc};
-pub use super::gamma::{lgamma, lgamma_r, tgamma};
+pub use super::gamma::{lgamma, lgamma_r};
+pub use super::glibc::{cbrt, tgamma};
 
 pub(crate) fn hi_word(x: f64) -> u32 {
     (x.to_bits() >> 32) as u32

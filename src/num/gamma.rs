@@ -237,8 +237,3 @@ pub fn lgamma(x: f64) -> f64 {
 pub fn gamma(x: f64) -> f64 {
     lgamma_r(x).0
 }
-
-/// `tgamma`: Gamma(x).
-pub fn tgamma(x: f64) -> f64 {
-    super::tgamma::tgamma(x)
-}

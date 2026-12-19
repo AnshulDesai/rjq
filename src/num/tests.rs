@@ -163,6 +163,17 @@ fn math_matches_glibc() {
         assert_eq!(j0(190.76641627341434), 0.004961516383250135);
         assert_eq!(jn(12.0, 2.6847959027840097e+141), 4.758263896694901e-72);
     }
+    assert_eq!(cbrt(2.0), 1.2599210498948734);
+    assert_eq!(cbrt(5e-324), 1.7031839360032601e-108);
+    assert_eq!(cbrt(-1.975886271780187e+61), -270346435582793580000.0);
+    assert_eq!(tgamma(0.5), 1.772453850905516);
+    assert_eq!(tgamma(-0.5), -3.5449077018110318);
+    assert_eq!(tgamma(7.500042105595344e-09), 133332584.21640281);
+    assert_eq!(tgamma(80.98754798458836), 6.776369925432435e+118);
+    // These go through glibc's extended-precision gamma_product.
+    assert_eq!(tgamma(5.083810291692605), 27.25002810404391);
+    assert_eq!(tgamma(-5.083810291692605), 0.08713165597799497);
+    assert_eq!(tgamma(9.75), 207358.5998902487);
 }
 
 #[test]
