@@ -36,29 +36,50 @@ pub struct LibDef {
     pub listed: bool,
 }
 
-/// Splits the builtin library at each line that starts with `def `; nested ones are indented.
+/// Splits jq's builtin library at each line that starts with `def `; nested ones are indented.
 pub fn lib_index() -> Vec<LibDef> {
     let mut out = Vec::new();
-    for (src, listed) in [(builtins::EXTRA_JQ, true), (builtins::BUILTIN_JQ, true), (crate::jaq::JAQ_JQ, false)] {
-        let mut starts = Vec::new();
-        let b = src.as_bytes();
-        let mut i = 0;
-        while i < b.len() {
-            if (i == 0 || b[i - 1] == b'\n') && src[i..].starts_with("def ") {
-                starts.push(i);
-            }
-            i += 1;
-        }
-        let mut k = 0;
-        while k < starts.len() {
-            let end = if k + 1 < starts.len() { starts[k + 1] } else { src.len() };
-            let text = &src[starts[k]..end];
-            let (name, arity) = header(text);
-            out.push(LibDef { name, arity, text, listed });
-            k += 1;
-        }
-    }
+    index_into(builtins::EXTRA_JQ, true, &mut out);
+    index_into(builtins::BUILTIN_JQ, true, &mut out);
     out
+}
+
+// Whether `name` is one of jaq's builtins defined in jq; only then is that library indexed.
+fn jaq_def(name: &str) -> bool {
+    let src = crate::jaq::JAQ_JQ;
+    if name.is_empty() {
+        return false;
+    }
+    let mut from = 0;
+    while let Some(at) = src[from..].find(name) {
+        let i = from + at;
+        let after = src.as_bytes().get(i + name.len()).copied();
+        if src[..i].ends_with("def ") && (i == 4 || src[..i - 4].ends_with('\n')) && matches!(after, Some(b':') | Some(b'(')) {
+            return true;
+        }
+        from = i + name.len();
+    }
+    false
+}
+
+fn index_into(src: &'static str, listed: bool, out: &mut Vec<LibDef>) {
+    let mut starts = Vec::new();
+    let b = src.as_bytes();
+    let mut i = 0;
+    while i < b.len() {
+        if (i == 0 || b[i - 1] == b'\n') && src[i..].starts_with("def ") {
+            starts.push(i);
+        }
+        i += 1;
+    }
+    let mut k = 0;
+    while k < starts.len() {
+        let end = if k + 1 < starts.len() { starts[k + 1] } else { src.len() };
+        let text = &src[starts[k]..end];
+        let (name, arity) = header(text);
+        out.push(LibDef { name, arity, text, listed });
+        k += 1;
+    }
 }
 
 // `def name(a; $b):` gives ("name", 2); parameters hold no brackets.
@@ -153,7 +174,7 @@ pub fn compile(src: &str, vars: &[(String, Value)], opts: &Options) -> Result<Co
         values.push(v.clone());
     }
     let main = c.begin_main(&names);
-    let lib = lib_index();
+    let mut lib = lib_index();
     let home = home_jq();
     let mut user: Vec<&Ast> = vec![&body];
     for d in module.defs.iter().chain(home.iter().flatten()) {
@@ -172,6 +193,9 @@ pub fn compile(src: &str, vars: &[(String, Value)], opts: &Options) -> Result<Co
     }
     if env {
         values[0] = builtins::env_object();
+    }
+    if wanted.iter().any(|(n, _)| jaq_def(n)) {
+        index_into(crate::jaq::JAQ_JQ, false, &mut lib);
     }
     if wanted.iter().any(|(n, a)| n == "builtins" && *a == 0) {
         c.builtin_list = builtin_list(&lib);
@@ -529,12 +553,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn jaq_defs_found_by_name() {
+        assert!(jaq_def("isboolean") && jaq_def("tocbor") && jaq_def("split_") && jaq_def("decode_base64"));
+        assert!(!jaq_def("split") && !jaq_def("from") && !jaq_def("is") && !jaq_def("_from"));
+    }
+
+    #[test]
     fn lib_index_matches_full_parse() {
         let mut src = String::from(builtins::EXTRA_JQ);
         src.push_str(builtins::BUILTIN_JQ);
         src.push_str(crate::jaq::JAQ_JQ);
         let full = parser::parse_library(&src).ok().expect("builtin.jq parses").defs;
-        let lib = lib_index();
+        let mut lib = lib_index();
+        index_into(crate::jaq::JAQ_JQ, false, &mut lib);
         assert_eq!(full.len(), lib.len());
         for (f, d) in full.iter().zip(lib.iter()) {
             assert_eq!((f.name.as_str(), f.params.len()), (d.name.as_str(), d.arity));

@@ -1049,6 +1049,11 @@ fn color_index(v: &Value) -> usize {
     }
 }
 
+#[inline(never)]
+fn dump_bytes(b: &[u8], ascii: bool, out: &mut String) {
+    dump_string(&utf8_lossy(b.to_vec()), ascii, out);
+}
+
 pub fn dump_string(s: &str, ascii: bool, out: &mut String) {
     out.push('"');
     let bytes = s.as_bytes();
@@ -1183,7 +1188,7 @@ fn dump_core<W: std::io::Write>(v: &Value, style: &Style, out: &mut String, mut 
                 Value::Str(s) => dump_string(s, style.ascii, out),
                 Value::Tiny(..) => dump_string(x.as_str().unwrap_or(""), style.ascii, out),
                 // JSON has no byte strings, so bytes print as the text they decode to.
-                Value::Bytes(b) => dump_string(&utf8_lossy(b.to_vec()), style.ascii, out),
+                Value::Bytes(b) => dump_bytes(b, style.ascii, out),
                 Value::Arr(a) => {
                     if a.is_empty() {
                         out.push_str("[]");

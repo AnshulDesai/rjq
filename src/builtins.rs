@@ -902,15 +902,13 @@ fn format(input: &Value, fmt: &Value) -> R {
                             json::dump_number(x, &mut line);
                         }
                     }
-                    Value::Str(_) | Value::Tiny(..) | Value::Bytes(_) => {
-                        let text;
-                        let s = match x {
-                            Value::Bytes(b) => {
-                                text = json::utf8_lossy(b.to_vec());
-                                text.as_str()
-                            }
-                            _ => x.as_str().unwrap_or(""),
-                        };
+                    // A byte string's field is its text's.
+                    Value::Bytes(_) => {
+                        let one = format(&Value::arr(vec![tostring(x)]), fmt)?;
+                        line.push_str(one.as_str().unwrap_or(""));
+                    }
+                    Value::Str(_) | Value::Tiny(..) => {
+                        let s = x.as_str().unwrap_or("");
                         if f == "csv" {
                             line.push('"');
                             if s.contains('"') {
@@ -986,9 +984,12 @@ fn format(input: &Value, fmt: &Value) -> R {
                 }
                 first = false;
                 match x {
-                    Value::Str(_) | Value::Tiny(..) | Value::Bytes(_) => {
-                        let t = tostring(x);
-                        let s = t.as_str().unwrap_or("");
+                    Value::Bytes(_) => {
+                        let one = format(&tostring(x), fmt)?;
+                        line.push_str(one.as_str().unwrap_or(""));
+                    }
+                    Value::Str(_) | Value::Tiny(..) => {
+                        let s = x.as_str().unwrap_or("");
                         line.push('\'');
                         line.push_str(&s.replace('\'', "'\\''"));
                         line.push('\'');

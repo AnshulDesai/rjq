@@ -136,8 +136,10 @@ impl Value {
 
     /// The bytes of a string or byte string.
     pub fn as_bytes(&self) -> Option<&[u8]> {
-        match self.0.kind() {
-            Kind::String => Some(value::str_bytes(&self.0)),
+        match &self.0 {
+            value::Value::Str(s) => Some(s.as_bytes()),
+            value::Value::Tiny(n, b) => Some(&b[..*n as usize]),
+            value::Value::Bytes(b) => Some(b.as_slice()),
             _ => None,
         }
     }
