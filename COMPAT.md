@@ -11,7 +11,6 @@ rjq matches jq 1.8.1 by default. It differs only where jq is clearly wrong or li
 | Regexes that backtrack exponentially, like `(a+)+$` | fails with `retry-limit-in-match over` | answers in linear time | rjq memoizes the backtracker for patterns without backreferences or lookaround |
 | Regex step limit on other patterns | Oniguruma's retry limit | a step budget that scales with input size | Large inputs no longer fail at a fixed limit |
 | `"l"` (longest) regex flag | not always the longest (`"aaa"\|match("a+?";"l")` gives length 2) | the longest match | Oniguruma quirk |
-| `lgamma`, `lgamma_r` for -28 < x < -2 | up to 3 ulp off | correctly rounded (double-double) | Closer to the exact value in every case tested |
 | `@urid` on non-ASCII text | turns each byte into U+FFFD (`"é" \| @urid` gives `"��"`) | leaves text without `%` escapes as is | Only `%XX` escapes are decoded |
 | `@urid` on text with a NUL character | stops at the NUL (`"a\u0000b" \| @urid` gives `"a"`) | keeps the whole string (`"a\u0000b"`) | jq decodes into a C string |
 | Empty regex matches in non-ASCII text | matches inside a character's bytes (`"日本" \| [match(""; "g").offset]` gives `[0,1,1,1,2,2,2]`) | one match per character boundary (`[0,1,2]`) | Affects `match`, `gsub`, `splits` and the like with empty matches |

@@ -8,13 +8,14 @@ rjq includes material from other projects:
   algorithms (Ryu; FreeBSD msun and musl libm). Each ported file names its
   source and license at the top.
 
-- src/num/glibc.rs (cbrt, tgamma) is ported from the GNU C Library 2.34
-  (https://www.gnu.org/software/libc/), Copyright (C) 1997-2021 Free
-  Software Foundation, Inc., under the GNU Lesser General Public License,
-  version 2.1 or later (https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html).
-  That file stays under the LGPL; the rest of rjq is MIT. The Bessel, erf
-  and lgamma code follows glibc's copies of Sun's fdlibm, which are under
-  Sun's permissive notice.
+- src/num/glibc.rs (cbrt, tgamma, and lgamma for -28 < x < -2) is ported
+  from the GNU C Library 2.34 (https://www.gnu.org/software/libc/),
+  Copyright (C) 1997-2021 Free Software Foundation, Inc., under the GNU
+  Lesser General Public License, version 2.1 or later
+  (https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html). That file stays
+  under the LGPL; the rest of rjq is MIT. The Bessel, erf and other lgamma
+  code follows glibc's copies of Sun's fdlibm, which are under Sun's
+  permissive notice.
 
 - rjq is built with Rattle (https://github.com/anthropics/rattle),
   Copyright 2026 Anthropic PBC, under the Apache License 2.0. Rattle is not

@@ -136,7 +136,7 @@ fn libm_edges() {
     assert_eq!(drem(5.0, 2.0), 1.0);
     assert_eq!(drem(-5.0, 2.0), -1.0);
     assert_eq!(exp10(3.0), 1000.0000000000001);
-    assert_eq!(lgamma_r(-2.5), (-0.056243716497674054, -1.0));
+    assert_eq!(lgamma_r(-2.5), (-0.05624371649767407, -1.0));
     assert_eq!(yn(-1.0, 1.0), 0.7812128213002887);
     assert_eq!(jn(2.9, 1.0), 0.11490348493190049);
     assert!(jn(-2147483648.0, 1.0).is_nan());
@@ -158,10 +158,12 @@ fn math_matches_glibc() {
         (190.76641627341434, 0.7648030617403131, -0.6442641358578349),
         (2.6847959027840097e+141, 0.891000321214605, -0.4540026735554216),
     ];
-    if cases.iter().all(|&(x, s, c)| std::hint::black_box(x).sin_cos() == (s, c)) {
-        assert_eq!(j0(3.795724528600043e+90), 2.0580979310777263e-46);
-        assert_eq!(j0(190.76641627341434), 0.004961516383250135);
-        assert_eq!(jn(12.0, 2.6847959027840097e+141), 4.758263896694901e-72);
+    // black_box keeps LLVM from folding these at compile time with separate sin and cos.
+    let bb = std::hint::black_box;
+    if cases.iter().all(|&(x, s, c)| bb(x).sin_cos() == (s, c)) {
+        assert_eq!(j0(bb(3.795724528600043e+90)), 2.0580979310777263e-46);
+        assert_eq!(j0(bb(190.76641627341434)), 0.004961516383250135);
+        assert_eq!(jn(12.0, bb(2.6847959027840097e+141)), 4.758263896694901e-72);
     }
     assert_eq!(cbrt(2.0), 1.2599210498948734);
     assert_eq!(cbrt(5e-324), 1.7031839360032601e-108);
@@ -174,6 +176,13 @@ fn math_matches_glibc() {
     assert_eq!(tgamma(5.083810291692605), 27.25002810404391);
     assert_eq!(tgamma(-5.083810291692605), 0.08713165597799497);
     assert_eq!(tgamma(9.75), 207358.5998902487);
+    // glibc's lgamma_neg for -28 < x < -2; the -3 and -4 cases need separate sin and cos.
+    assert_eq!(lgamma_r(bb(-2.0729384260685144)), (1.8654117960318615, -1.0));
+    assert_eq!(lgamma_r(bb(-3.0729384260685144)), (0.7427775501592621, 1.0));
+    assert_eq!(lgamma_r(bb(-4.0642260506578616)), (-0.5230992193323882, -1.0));
+    assert_eq!(lgamma_r(bb(-8.1418599066080368)), (-8.923209727625359, -1.0));
+    assert_eq!(lgamma_r(bb(-24.506529653077568)), (-55.26524677122757, -1.0));
+    assert_eq!(lgamma_r(-3.0), (f64::INFINITY, 1.0));
 }
 
 #[test]

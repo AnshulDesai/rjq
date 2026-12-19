@@ -1,6 +1,5 @@
 // NOTICE: lgamma ported from FreeBSD msun e_lgamma_r.c via musl; Copyright (C) 1993 Sun Microsystems, freely redistributable with this notice.
 
-use super::dd;
 use super::math::{hi_word, lo_word};
 use std::f64::consts::PI;
 
@@ -125,19 +124,15 @@ pub fn lgamma_r(x: f64) -> (f64, f64) {
         if ix >= 0x4330_0000 {
             return (x.abs() / 0.0, sign);
         }
+        if x < -2.0 && x > -28.0 {
+            return super::glibc::lgamma_neg(x);
+        }
         let t = sin_pi(x);
         if t == 0.0 {
             return (1.0 / t.abs(), sign);
         }
         if t < 0.0 {
             sign = -1.0;
-        }
-        if x > -28.0 && x < -2.0 {
-            // glibc's lgamma_neg is near correctly rounded here, where the reflection cancels.
-            let w = -x;
-            let f = w - w.floor();
-            let r = dd::LN_PI.sub(dd::ln(dd::abs_sin_pi(f))).sub(dd::ln(dd::Dd::new(w))).sub(dd::lgamma_pos(w));
-            return (r.to_f64(), sign);
         }
         nadj = (PI / (t * x).abs()).ln();
         x = -x;

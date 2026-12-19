@@ -1,5 +1,4 @@
 mod bessel;
-mod dd;
 #[cfg(test)]
 mod dec_tests;
 mod erf;
