@@ -370,7 +370,58 @@ fn refers(a: &Ast, name: &str, arity: usize) -> bool {
     }
 }
 
-fn children(a: &Ast, f: &mut dyn FnMut(&Ast)) {
+/// Whether `a` reads the variable `$name` anywhere, shadowed or not.
+pub fn reads_var(a: &Ast, name: &str) -> bool {
+    let mut todo = vec![a];
+    while let Some(x) = todo.pop() {
+        match x {
+            Ast::Var(n) | Ast::VarTake(n) if n == name => return true,
+            Ast::Call(_, args, _) => {
+                for arg in args {
+                    todo.push(arg);
+                }
+            }
+            Ast::Defs(defs, body) => {
+                for d in defs {
+                    todo.push(&d.body);
+                }
+                todo.push(body);
+            }
+            _ => children(x, &mut |c| todo.push(c)),
+        }
+    }
+    false
+}
+
+/// Every `name/arity` that `a` may call, nested definitions included, shadowed or not.
+pub fn calls(a: &Ast, out: &mut Vec<(String, usize)>) {
+    let mut todo = vec![a];
+    while let Some(x) = todo.pop() {
+        match x {
+            Ast::Call(n, args, _) => {
+                out.push((n.clone(), args.len()));
+                for arg in args {
+                    todo.push(arg);
+                }
+            }
+            Ast::Recurse => out.push(("recurse".to_string(), 0)),
+            Ast::Update(_, l, r) => {
+                out.push(("_modify".to_string(), 2));
+                todo.push(l);
+                todo.push(r);
+            }
+            Ast::Defs(defs, body) => {
+                for d in defs {
+                    todo.push(&d.body);
+                }
+                todo.push(body);
+            }
+            _ => children(x, &mut |c| todo.push(c)),
+        }
+    }
+}
+
+fn children<'a>(a: &'a Ast, f: &mut dyn FnMut(&'a Ast)) {
     match a {
         Ast::Pos(_, x) | Ast::Located(_, _, x) | Ast::Each(x) | Ast::Opt(x) | Ast::Neg(x) => f(x),
         Ast::Str(_, parts) => {
@@ -446,7 +497,7 @@ fn children(a: &Ast, f: &mut dyn FnMut(&Ast)) {
     }
 }
 
-fn pattern_exprs(pats: &[Pattern], f: &mut dyn FnMut(&Ast)) {
+fn pattern_exprs<'a>(pats: &'a [Pattern], f: &mut dyn FnMut(&'a Ast)) {
     for p in pats {
         match p {
             Pattern::Var(_) => {}

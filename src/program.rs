@@ -1,6 +1,6 @@
 //! Turns program text, builtins and modules into a runnable program.
 
-use crate::ast::{FuncDef, Module};
+use crate::ast::{Ast, FuncDef, Module};
 use crate::builtins;
 use crate::compile::{Compiler, Program};
 use crate::json;
@@ -27,15 +27,88 @@ pub struct Compiled {
     pub module_meta: Vec<(String, Value)>,
 }
 
-fn lib_defs() -> Result<Vec<FuncDef>, String> {
-    let mut src = String::from(builtins::EXTRA_JQ);
-    src.push_str(builtins::BUILTIN_JQ);
-    match parser::parse_library(&src) {
+/// One top-level definition of the builtin library, as source text not yet parsed.
+pub struct LibDef {
+    pub name: String,
+    pub arity: usize,
+    pub text: &'static str,
+}
+
+/// Splits the builtin library at each line that starts with `def `; nested ones are indented.
+pub fn lib_index() -> Vec<LibDef> {
+    let mut out = Vec::new();
+    for src in [builtins::EXTRA_JQ, builtins::BUILTIN_JQ] {
+        let mut starts = Vec::new();
+        let b = src.as_bytes();
+        let mut i = 0;
+        while i < b.len() {
+            if (i == 0 || b[i - 1] == b'\n') && src[i..].starts_with("def ") {
+                starts.push(i);
+            }
+            i += 1;
+        }
+        let mut k = 0;
+        while k < starts.len() {
+            let end = if k + 1 < starts.len() { starts[k + 1] } else { src.len() };
+            let text = &src[starts[k]..end];
+            let (name, arity) = header(text);
+            out.push(LibDef { name, arity, text });
+            k += 1;
+        }
+    }
+    out
+}
+
+// `def name(a; $b):` gives ("name", 2); parameters hold no brackets.
+fn header(text: &str) -> (String, usize) {
+    let rest = &text[4..];
+    let rb = rest.as_bytes();
+    let mut n = 0;
+    while n < rb.len() && (rb[n].is_ascii_alphanumeric() || rb[n] == b'_') {
+        n += 1;
+    }
+    let after = rest[n..].trim_start();
+    let arity = if after.starts_with('(') {
+        match after.find(')') {
+            Some(close) => after[..close].matches(';').count() + 1,
+            None => 0,
+        }
+    } else {
+        0
+    };
+    (rest[..n].to_string(), arity)
+}
+
+fn parse_lib_def(d: &LibDef) -> Result<Vec<FuncDef>, String> {
+    match parser::parse_library(d.text) {
         Ok(m) => Ok(m.defs),
-        Err(e) => Err(format!("builtin.jq: {} at byte {}", e.msg, e.pos)),
+        Err(e) => Err(format!("builtin.jq: {} in {}", e.msg, d.name)),
     }
 }
 
+/// The builtin definitions that `wanted` reaches, parsed, in library order.
+fn needed(lib: &[LibDef], mut wanted: Vec<(String, usize)>) -> Result<Vec<FuncDef>, String> {
+    let mut parsed: Vec<Option<Vec<FuncDef>>> = Vec::new();
+    for _ in lib {
+        parsed.push(None);
+    }
+    while let Some((name, arity)) = wanted.pop() {
+        for (i, d) in lib.iter().enumerate() {
+            if parsed[i].is_none() && d.name == name && d.arity == arity {
+                let defs = parse_lib_def(d)?;
+                for f in &defs {
+                    crate::names::calls(&f.body, &mut wanted);
+                }
+                parsed[i] = Some(defs);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for p in parsed.into_iter().flatten() {
+        out.extend(p);
+    }
+    Ok(out)
+}
 /// Compiles `src` with the given global variables (names and values).
 pub fn compile(src: &str, vars: &[(String, Value)], opts: &Options) -> Result<Compiled, Vec<CompileError>> {
     let syntax = crate::syntax::check(src);
@@ -56,7 +129,7 @@ pub fn compile(src: &str, vars: &[(String, Value)], opts: &Options) -> Result<Co
     };
     let mut c = Compiler::new();
     let mut names: Vec<String> = vec!["ENV".to_string(), "__prog_args".to_string()];
-    let mut values: Vec<Value> = vec![builtins::env_object(), Value::arr(Vec::new())];
+    let mut values: Vec<Value> = vec![Value::Null, Value::arr(Vec::new())];
     for (n, v) in vars {
         names.push(n.clone());
         values.push(v.clone());
@@ -72,16 +145,39 @@ pub fn compile(src: &str, vars: &[(String, Value)], opts: &Options) -> Result<Co
         values.push(v.clone());
     }
     let main = c.begin_main(&names);
-    let defs = match lib_defs() {
+    let lib = lib_index();
+    let home = home_jq();
+    let mut user: Vec<&Ast> = vec![&body];
+    for d in module.defs.iter().chain(home.iter().flatten()) {
+        user.push(&d.body);
+    }
+    for (_, m) in &loaded {
+        for d in &m.defs {
+            user.push(&d.body);
+        }
+    }
+    let mut wanted = Vec::new();
+    let mut env = false;
+    for a in &user {
+        crate::names::calls(a, &mut wanted);
+        env = env || crate::names::reads_var(a, "ENV");
+    }
+    if env {
+        values[0] = builtins::env_object();
+    }
+    if wanted.iter().any(|(n, a)| n == "builtins" && *a == 0) {
+        c.builtin_list = builtin_list(&lib);
+    }
+    // Only builtins the program can reach get parsed and compiled; the rest would be dead code.
+    let defs = match needed(&lib, wanted) {
         Ok(d) => d,
         Err(e) => return Err(vec![CompileError { msg: e, pos: None, len: 0 }]),
     };
-    c.builtin_list = builtin_list(&defs);
     if let Err(e) = c.add_defs(&defs) {
         return Err(vec![CompileError { msg: e, pos: None, len: 0 }]);
     }
     c.mark_user_start();
-    if let Some(home) = home_jq() {
+    if let Some(home) = home {
         if let Err(e) = c.add_defs(&home) {
             return Err(vec![CompileError { msg: e, pos: None, len: 0 }]);
         }
@@ -141,10 +237,10 @@ fn located(c: &Compiler, msg: String) -> CompileError {
 }
 
 /// `builtins`: every builtin as "name/arity", hiding internal `_` names.
-fn builtin_list(defs: &[FuncDef]) -> Value {
+fn builtin_list(lib: &[LibDef]) -> Value {
     let mut names: Vec<String> = Vec::new();
-    for d in defs {
-        let n = format!("{}/{}", d.name, d.params.len());
+    for d in lib {
+        let n = format!("{}/{}", d.name, d.arity);
         if !d.name.starts_with('_') && !names.contains(&n) {
             names.push(n);
         }
@@ -418,4 +514,24 @@ fn locate(src: &str, pos: usize) -> (usize, usize, String) {
         end += 1;
     }
     (line, pos - start + 1, String::from_utf8_lossy(&b[start..end]).into_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lib_index_matches_full_parse() {
+        let mut src = String::from(builtins::EXTRA_JQ);
+        src.push_str(builtins::BUILTIN_JQ);
+        let full = parser::parse_library(&src).ok().expect("builtin.jq parses").defs;
+        let lib = lib_index();
+        assert_eq!(full.len(), lib.len());
+        for (f, d) in full.iter().zip(lib.iter()) {
+            assert_eq!((f.name.as_str(), f.params.len()), (d.name.as_str(), d.arity));
+            let one = parse_lib_def(d).ok().expect("chunk parses");
+            assert_eq!(one.len(), 1);
+            assert_eq!(one[0].name, f.name);
+        }
+    }
 }

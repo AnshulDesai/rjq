@@ -43,7 +43,8 @@ pub struct Ctx {
     pub search_list: Vec<String>,
     pub prog_origin: Value,
     pub jq_origin: Value,
-    pub env: Value,
+    /// `env`, read from the process on first use.
+    pub env: Option<Value>,
     pub debug_out: Vec<String>,
     pub module_meta: Vec<(String, Value)>,
     /// The output flags without pretty-printing, which jq's `debug` uses.
@@ -61,7 +62,7 @@ impl Ctx {
             search_list: Vec::new(),
             prog_origin: Value::Null,
             jq_origin: Value::Null,
-            env: env_object(),
+            env: None,
             debug_out: Vec::new(),
             module_meta: Vec::new(),
             debug_style: json::Style::compact(),
@@ -1516,7 +1517,12 @@ pub fn call(id: usize, ctx: &mut Ctx, input: Value, args: Vec<Value>) -> R {
         N::MaxByImpl => minmax(&input, &a0(), false),
         N::Error => Err(Raise::Error(input)),
         N::Format => format(&input, &a0()),
-        N::Env => Ok(ctx.env.clone()),
+        N::Env => {
+            if ctx.env.is_none() {
+                ctx.env = Some(env_object());
+            }
+            Ok(ctx.env.clone().unwrap_or(Value::Null))
+        }
         N::Halt => Err(Raise::Halt(0, None)),
         N::HaltError => match a0().as_f64() {
             Some(code) => Err(Raise::Halt(code as i32, Some(input))),
