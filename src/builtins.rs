@@ -1424,6 +1424,32 @@ fn time_err(e: String) -> Raise {
     Raise::Error(Value::string(e))
 }
 
+/// Whether `call2` handles this builtin.
+pub fn is_binop(id: usize) -> bool {
+    matches!(
+        TABLE[id].2,
+        N::Plus | N::Minus | N::Multiply | N::Divide | N::Mod | N::Equal | N::NotEqual | N::Less | N::LessEq | N::Greater | N::GreaterEq
+    )
+}
+
+/// A two-argument operator, without building an argument list. Only for `is_binop` ids.
+pub fn call2(id: usize, a: Value, b: Value) -> R {
+    match TABLE[id].2 {
+        N::Plus => plus(a, b),
+        N::Minus => minus(&a, &b),
+        N::Multiply => multiply(&a, &b),
+        N::Divide => divide(&a, &b),
+        N::Mod => modulo(&a, &b),
+        N::Equal => Ok(Value::from_bool(equal(&a, &b))),
+        N::NotEqual => Ok(Value::from_bool(!equal(&a, &b))),
+        N::Less => Ok(Value::from_bool(compare(&a, &b) == Ordering::Less)),
+        N::LessEq => Ok(Value::from_bool(compare(&a, &b) != Ordering::Greater)),
+        N::Greater => Ok(Value::from_bool(compare(&a, &b) == Ordering::Greater)),
+        N::GreaterEq => Ok(Value::from_bool(compare(&a, &b) != Ordering::Less)),
+        _ => Ok(Value::Null),
+    }
+}
+
 pub fn call(id: usize, ctx: &mut Ctx, input: Value, args: Vec<Value>) -> R {
     if let N::Plus = TABLE[id].2 {
         // Dropping the input first leaves `. + x` holding the only reference, so it appends in place.

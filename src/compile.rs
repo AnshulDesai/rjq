@@ -27,6 +27,12 @@ pub enum Insn {
     /// Stores a `?//` variable, and clears it again when backtracked past.
     StoreVN(usize),
     LoadV(usize, usize),
+    /// A subexpression that only loads a variable: puts it under the top.
+    UnderV(usize, usize),
+    /// A subexpression that only loads a constant: puts it under the top.
+    UnderK(Value),
+    /// A two-argument operator such as `+`: see `builtins::call2`.
+    Binop(usize),
     LoadVN(usize, usize),
     Append(usize),
     Insert,
@@ -350,8 +356,26 @@ impl Compiler {
     }
 
     fn subexp(&mut self, a: &Ast) -> CResult<()> {
-        self.emit(Insn::SubexpBegin);
+        let at = self.emit(Insn::SubexpBegin);
         self.compile(a)?;
+        // Short forms for `.`, a variable and a constant; nothing jumps into them.
+        let c = self.code();
+        if c.len() == at + 1 {
+            c[at] = Insn::Dup;
+            return Ok(());
+        }
+        if c.len() == at + 2 {
+            let short = match &c[at + 1] {
+                Insn::LoadV(l, s) => Some(Insn::UnderV(*l, *s)),
+                Insn::LoadK(k) => Some(Insn::UnderK(k.clone())),
+                _ => None,
+            };
+            if let Some(i) = short {
+                c.truncate(at);
+                c.push(i);
+                return Ok(());
+            }
+        }
         self.emit(Insn::SubexpEnd);
         Ok(())
     }
@@ -366,7 +390,11 @@ impl Compiler {
             i -= 1;
             self.subexp(args[i])?;
         }
-        self.emit(Insn::Native(id, args.len()));
+        if args.len() == 2 && builtins::is_binop(id) {
+            self.emit(Insn::Binop(id));
+        } else {
+            self.emit(Insn::Native(id, args.len()));
+        }
         Ok(())
     }
 

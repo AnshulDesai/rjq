@@ -9,16 +9,52 @@ use crate::value::{equal, Map, Value};
 use std::cell::RefCell;
 use std::rc::Rc;
 
-struct SNode {
-    v: Value,
-    next: Option<Rc<SNode>>,
+/// Values a fork froze: shared with saved states, so only read or cloned from.
+struct Chunk {
+    vals: Vec<Value>,
+    below: Option<Rc<Chunk>>,
+    below_len: usize,
 }
 
-/// The value stack: a shared list, with the top kept out of it so replacing the top is free.
-#[derive(Clone, Default)]
+/// The value stack: a local vector on top of frozen chunks. `len` is how much of `shared` is in use.
+#[derive(Default)]
 struct Stack {
-    top: Option<Value>,
-    rest: Option<Rc<SNode>>,
+    local: Vec<Value>,
+    shared: Option<Rc<Chunk>>,
+    len: usize,
+}
+
+impl Drop for Chunk {
+    // Frees a long chain without recursion.
+    fn drop(&mut self) {
+        let mut b = self.below.take();
+        while let Some(c) = b {
+            match Rc::try_unwrap(c) {
+                Ok(mut ch) => b = ch.below.take(),
+                Err(_) => break,
+            }
+        }
+    }
+}
+
+impl Stack {
+    /// Moves the local values into a shared chunk, so a saved state can point at them.
+    fn freeze(&mut self) {
+        if self.local.is_empty() {
+            return;
+        }
+        let vals = std::mem::take(&mut self.local);
+        let n = vals.len();
+        let c = Chunk { vals, below: self.shared.take(), below_len: self.len };
+        self.shared = Some(Rc::new(c));
+        self.len = n;
+    }
+
+    /// A copy for a saved state; the local values are frozen first.
+    fn share(&mut self) -> Stack {
+        self.freeze();
+        Stack { local: Vec::new(), shared: self.shared.clone(), len: self.len }
+    }
 }
 
 pub struct Frame {
@@ -60,7 +96,6 @@ struct PSave {
     next: Option<Rc<PSave>>,
 }
 
-#[derive(Clone)]
 struct State {
     func: usize,
     pc: usize,
@@ -70,6 +105,22 @@ struct State {
     track: Option<Track>,
     subexp: u32,
     saved: Option<Rc<PSave>>,
+}
+
+impl State {
+    /// A copy to resume later; freezes the stack so both share it.
+    fn snapshot(&mut self) -> State {
+        State {
+            func: self.func,
+            pc: self.pc,
+            stack: self.stack.share(),
+            frame: self.frame.clone(),
+            calls: self.calls.clone(),
+            track: self.track.clone(),
+            subexp: self.subexp,
+            saved: self.saved.clone(),
+        }
+    }
 }
 
 enum Kind {
@@ -169,38 +220,59 @@ pub struct Vm {
 
 #[inline(always)]
 fn push(s: &mut Stack, v: Value) {
-    if let Some(old) = s.top.take() {
-        let next = s.rest.take();
-        s.rest = Some(Rc::new(SNode { v: old, next }));
-    }
-    s.top = Some(v);
+    s.local.push(v);
 }
 
 #[inline(always)]
 fn pop(s: &mut Stack) -> Value {
-    if let Some(v) = s.top.take() {
-        return v;
+    match s.local.pop() {
+        Some(v) => v,
+        None => pop_shared(s),
     }
-    match s.rest.take() {
-        Some(node) => match Rc::try_unwrap(node) {
-            Ok(n) => {
-                s.rest = n.next;
-                n.v
-            }
-            Err(rc) => {
-                s.rest = rc.next.clone();
-                rc.v.clone()
-            }
-        },
-        None => Value::Null,
+}
+
+/// Pops from the frozen part: takes the chunk back if nothing else holds it, else clones.
+fn pop_shared(s: &mut Stack) -> Value {
+    loop {
+        let mut c = match s.shared.take() {
+            Some(c) => c,
+            None => return Value::Null,
+        };
+        if s.len == 0 {
+            s.len = c.below_len;
+            s.shared = c.below.clone();
+            continue;
+        }
+        if let Some(ch) = Rc::get_mut(&mut c) {
+            let mut vals = std::mem::take(&mut ch.vals);
+            vals.truncate(s.len);
+            s.len = ch.below_len;
+            s.shared = ch.below.take();
+            let v = vals.pop().unwrap_or(Value::Null);
+            s.local = vals;
+            return v;
+        }
+        s.len -= 1;
+        let v = c.vals[s.len].clone();
+        s.shared = Some(c);
+        return v;
     }
 }
 
 fn top_ref(s: &Stack) -> Option<&Value> {
-    match &s.top {
-        Some(v) => Some(v),
-        None => s.rest.as_ref().map(|n| &n.v),
+    if let Some(v) = s.local.last() {
+        return Some(v);
     }
+    let mut c = s.shared.as_ref();
+    let mut len = s.len;
+    while let Some(ch) = c {
+        if len > 0 {
+            return Some(&ch.vals[len - 1]);
+        }
+        len = ch.below_len;
+        c = ch.below.as_ref();
+    }
+    None
 }
 
 fn top(s: &Stack) -> Value {
@@ -367,6 +439,18 @@ fn go_odd(vars: &mut Vec<Value>, slot: usize) {
     vars[slot + M_DELS] = Value::Null;
 }
 
+fn frame_ref(f: &Rc<Frame>, level: usize) -> &Rc<Frame> {
+    let mut cur = f;
+    let mut i = 0;
+    while i < level {
+        if let Some(p) = &cur.parent {
+            cur = p;
+        }
+        i += 1;
+    }
+    cur
+}
+
 fn frame_at(f: &Rc<Frame>, level: usize) -> Rc<Frame> {
     let mut cur = f.clone();
     let mut i = 0;
@@ -429,8 +513,18 @@ impl Vm {
         }
     }
 
+    /// Resumes a saved state, keeping the local stack's buffer.
+    fn restore(&mut self, st: State) {
+        let mut buf = std::mem::take(&mut self.st.stack.local);
+        buf.clear();
+        self.st = st;
+        if self.st.stack.local.is_empty() {
+            self.st.stack.local = buf;
+        }
+    }
+
     fn save(&mut self, kind: Kind, pc: usize) {
-        let mut st = self.st.clone();
+        let mut st = self.st.snapshot();
         st.pc = pc;
         self.cps.push(Cp { kind, st });
     }
@@ -443,6 +537,7 @@ impl Vm {
         let mut raising: Option<Value> = None;
         let mut backtracking = self.resume;
         self.resume = false;
+        let prog = self.prog.clone();
         loop {
             if let Some(e) = raising.take() {
                 match self.unwind(e) {
@@ -466,7 +561,6 @@ impl Vm {
                 }
                 continue;
             }
-            let prog = self.prog.clone();
             let insn = &prog.funcs[self.st.func].code[self.st.pc];
             self.st.pc += 1;
             match insn {
@@ -586,7 +680,7 @@ impl Vm {
                     self.save(Kind::Fork, *t);
                 }
                 Insn::ForkNull(t) => {
-                    let mut st = self.st.clone();
+                    let mut st = self.st.snapshot();
                     st.pc = *t;
                     pop(&mut st.stack);
                     push(&mut st.stack, Value::Null);
@@ -612,14 +706,33 @@ impl Vm {
                 }
                 Insn::LoadV(level, slot) => {
                     pop(&mut self.st.stack);
-                    let f = frame_at(&self.st.frame, *level);
-                    let v = f.vars.borrow()[*slot].clone();
+                    let v = frame_ref(&self.st.frame, *level).vars.borrow()[*slot].clone();
                     push(&mut self.st.stack, v);
+                }
+                Insn::UnderV(level, slot) => {
+                    let t = pop(&mut self.st.stack);
+                    let v = frame_ref(&self.st.frame, *level).vars.borrow()[*slot].clone();
+                    push(&mut self.st.stack, v);
+                    push(&mut self.st.stack, t);
+                }
+                Insn::UnderK(k) => {
+                    let t = pop(&mut self.st.stack);
+                    push(&mut self.st.stack, k.clone());
+                    push(&mut self.st.stack, t);
+                }
+                Insn::Binop(id) => {
+                    drop(pop(&mut self.st.stack));
+                    let a = pop(&mut self.st.stack);
+                    let b = pop(&mut self.st.stack);
+                    match builtins::call2(*id, a, b) {
+                        Ok(v) => push(&mut self.st.stack, v),
+                        Err(Raise::Error(e)) => raising = Some(e),
+                        Err(_) => backtracking = true,
+                    }
                 }
                 Insn::LoadVN(level, slot) => {
                     pop(&mut self.st.stack);
-                    let f = frame_at(&self.st.frame, *level);
-                    let v = std::mem::replace(&mut f.vars.borrow_mut()[*slot], Value::Null);
+                    let v = std::mem::replace(&mut frame_ref(&self.st.frame, *level).vars.borrow_mut()[*slot], Value::Null);
                     push(&mut self.st.stack, v);
                 }
                 Insn::Append(slot) => {
@@ -724,13 +837,13 @@ impl Vm {
                     for a in args.iter() {
                         closures.push(match a {
                             Arg::Lambda(f) => Closure { func: *f, env: self.st.frame.clone() },
-                            Arg::Param(l, i) => frame_at(&self.st.frame, *l).args[*i].clone(),
+                            Arg::Param(l, i) => frame_ref(&self.st.frame, *l).args[*i].clone(),
                         });
                     }
                     self.enter(*func, env, closures);
                 }
                 Insn::CallParam(level, idx) => {
-                    let c = frame_at(&self.st.frame, *level).args[*idx].clone();
+                    let c = frame_ref(&self.st.frame, *level).args[*idx].clone();
                     self.enter(c.func, c.env, Vec::new());
                 }
                 Insn::Ret => match self.st.calls.take() {
@@ -979,14 +1092,14 @@ impl Vm {
                     let id = self.st.frame.vars.borrow()[slot + M_LABEL].clone();
                     let mut m = Map::new();
                     m.insert(Rc::new("__jq".to_string()), id);
-                    self.st = cp.st;
+                    self.restore(cp.st);
                     pop(&mut self.st.stack);
                     push(&mut self.st.stack, Value::obj(m));
                     return true;
                 }
                 // jq's DESTRUCTURE_ALT catches errors that passed a TRY_END too.
                 Kind::Alt => {
-                    self.st = cp.st;
+                    self.restore(cp.st);
                     return true;
                 }
                 Kind::NullVar(f, s) => f.vars.borrow_mut()[s] = Value::Null,
@@ -1058,7 +1171,7 @@ impl Vm {
             _ => return false,
         };
         if idx + 1 < len {
-            let mut st = self.st.clone();
+            let mut st = self.st.snapshot();
             st.pc = pc;
             self.cps.push(Cp { kind: Kind::Each(c, idx + 1), st });
         }
@@ -1076,7 +1189,7 @@ impl Vm {
             };
             match cp.kind {
                 Kind::Fork => {
-                    self.st = cp.st;
+                    self.restore(cp.st);
                     return Ok(true);
                 }
                 Kind::Try | Kind::TryExit | Kind::Alt => continue,
@@ -1085,14 +1198,14 @@ impl Vm {
                     continue;
                 }
                 Kind::Each(c, idx) => {
-                    self.st = cp.st;
+                    self.restore(cp.st);
                     let pc = self.st.pc;
                     if self.each_step(c, idx, pc) {
                         return Ok(true);
                     }
                 }
                 Kind::Walk(mut w, paths) => {
-                    self.st = cp.st;
+                    self.restore(cp.st);
                     if let Some(out) = walk_step(&mut w, paths) {
                         if !w.stack.is_empty() {
                             let pc = self.st.pc;
@@ -1103,7 +1216,7 @@ impl Vm {
                     }
                 }
                 Kind::Range(cur, end) => {
-                    self.st = cp.st;
+                    self.restore(cp.st);
                     if cur < end {
                         let pc = self.st.pc;
                         self.save(Kind::Range(cur + 1.0, end), pc);
@@ -1130,14 +1243,14 @@ impl Vm {
                         exits -= 1;
                         continue;
                     }
-                    self.st = cp.st;
+                    self.restore(cp.st);
                     pop(&mut self.st.stack);
                     push(&mut self.st.stack, e);
                     return Ok(());
                 }
                 // jq's DESTRUCTURE_ALT catches errors that passed a TRY_END too.
                 Kind::Alt => {
-                    self.st = cp.st;
+                    self.restore(cp.st);
                     return Ok(());
                 }
                 Kind::NullVar(f, slot) => {
