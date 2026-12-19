@@ -1,0 +1,31 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod Payload
+
+from RattleGenerated.Prelude use ◌+◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Lemmas.Unsafe.Elements use drop_next, has_some
+from Rattle.rjq_number.crate.needs use number_len-returns-clause-cve_2024_53427-goal, starts-returns-then-lower-word-goal
+from Rattle.rjq_number.crate.proofs.Payload use number_payload
+from native.List use drop, drop-drop, drop_of_length-le
+from std.Logic use inl, inr
+
+pub ruleset default_tactic = (auto, drop_next, drop-drop, drop_of_length-le)
+
+pub starts-returns-then-lower-word {𝓁} : starts-returns-then-lower-word-goal {𝓁}
+starts-returns-then-lower-word known =
+  let inv = known.loop-k.invariant in
+  elim known.after-if-len-k-2.branch [
+    inl way ↦
+      let w = has_some known.args.word.now known.loop-k.k (grind_qf) in
+      let none = drop_of_length-le known.args.xs.now {i = known.args.i + known.loop-k.k} (omega) in
+      grind (drop_next known.args.word.now known.loop-k.k w.1, none)
+  | inr way ↦
+      grind (drop_next known.args.xs.now (known.args.i + known.loop-k.k) way.element-xs.is,
+        drop_next known.args.word.now known.loop-k.k way.element-word.is)
+  ]
+
+pub number_len-returns-clause-cve_2024_53427 {𝓁} : number_len-returns-clause-cve_2024_53427-goal {𝓁}
+number_len-returns-clause-cve_2024_53427 known =
+  rw known.signed.ensures.value (number_payload known.args.strict (drop known.args.at known.args.text.now))

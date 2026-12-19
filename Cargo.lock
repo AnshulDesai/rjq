@@ -9,6 +9,7 @@ dependencies = [
  "rjq_base64",
  "rjq_codepoint",
  "rjq_formats",
+ "rjq_number",
  "rjq_slice",
  "rjq_text",
  "rjq_uri",
@@ -25,6 +26,10 @@ version = "0.2.0"
 
 [[package]]
 name = "rjq_formats"
+version = "0.2.0"
+
+[[package]]
+name = "rjq_number"
 version = "0.2.0"
 
 [[package]]

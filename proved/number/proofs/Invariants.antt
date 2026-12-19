@@ -1,0 +1,22 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌≤◌
+from Rattle.rjq_number.crate.given use run-given, starts-given
+from Rattle.rjq_number.specs use run as run_of, starts as starts_with
+from native.List use drop, length
+from std.Path use ◌≡◌
+
+abbrev pub run {𝓁} : run-given {𝓁, _}
+run = record {
+  loop-j = λ now. (now.i ≤ now.j) × (now.j ≤ length now.xs.now)
+      × (now.j - now.i + run_of now.lo now.hi (drop now.j now.xs.now) ≡ run_of now.lo now.hi (drop now.i now.xs.now));
+  loop-j-measure = λ now. length now.xs - now.j;
+}
+
+abbrev pub starts {𝓁} : starts-given {𝓁, _}
+starts = record {
+  loop-k = λ now. (now.k ≤ length now.word.now) × (now.i ≤ length now.xs.now) × (now.k ≤ length now.xs.now - now.i)
+      × (starts_with now.word.now (drop now.i now.xs.now) ≡ starts_with (drop now.k now.word.now) (drop (now.i + now.k) now.xs.now));
+  loop-k-measure = λ now. length now.word - now.k;
+}

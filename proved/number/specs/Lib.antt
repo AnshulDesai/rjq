@@ -1,0 +1,119 @@
+-- The vocabulary of rjq's proved contracts on number tokens. A list is bytes.
+
+from Prim.Native.Nat use ℕ, suc, ◌+◌
+from native.Bool use eqb, leb, ltb
+from native.List use drop
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌∷◌
+
+-- How many bytes in lo..=hi start xs.
+abbrev pub run : ℕ → ℕ → List ℕ → ℕ
+run lo hi [] = 0
+run lo hi (c ∷ cs) = cond (leb lo c && leb c hi) (suc (run lo hi cs)) 0
+
+abbrev pub digits : List ℕ → ℕ
+digits xs = run 48 57 xs
+
+-- A sign or a point counts only with n bytes after it.
+abbrev pub and_one : ℕ → ℕ
+and_one n = cond (eqb n 0) 0 (suc n)
+
+-- RFC 8259 §6. number = [ minus ] int [ frac ] [ exp ], read as far as it goes.
+
+-- int = zero / ( digit1-9 *DIGIT ), so a 0 is a whole int.
+abbrev pub rfc_int : List ℕ → ℕ
+rfc_int [] = 0
+rfc_int (c ∷ cs) = cond (eqb c 48) 1 (digits (c ∷ cs))
+
+-- frac = decimal-point 1*DIGIT. With `bare`, a point with no digits counts too.
+abbrev pub frac : Bool → List ℕ → ℕ
+frac bare [] = 0
+frac bare (c ∷ cs) = cond (eqb c 46) (cond (bare || ltb 0 (digits cs)) (suc (digits cs)) 0) 0
+
+-- exp = e [ minus / plus ] 1*DIGIT
+abbrev pub exp_digits : List ℕ → ℕ
+exp_digits [] = 0
+exp_digits (c ∷ cs) = cond (eqb c 43 || eqb c 45) (and_one (digits cs)) (digits (c ∷ cs))
+
+abbrev pub exp : List ℕ → ℕ
+exp [] = 0
+exp (c ∷ cs) = cond (eqb c 101 || eqb c 69) (and_one (exp_digits cs)) 0
+
+abbrev pub rfc_mantissa_from : ℕ → List ℕ → ℕ
+rfc_mantissa_from i xs = cond (eqb i 0) 0 (i + frac false (drop i xs))
+
+-- int [ frac ]
+abbrev pub rfc_mantissa : List ℕ → ℕ
+rfc_mantissa xs = rfc_mantissa_from (rfc_int xs) xs
+
+-- Beyond RFC 8259, each of these is what jq 1.8.1 (decNumber) reads unless rjq has --strict.
+
+-- jq_leading_zeros: `01`, `00`. jq_bare_point: `1.`, `.5`, but not `.` alone.
+abbrev pub jq_mantissa_from : ℕ → List ℕ → ℕ
+jq_mantissa_from i xs = i + frac (ltb 0 i) (drop i xs)
+
+abbrev pub jq_mantissa : List ℕ → ℕ
+jq_mantissa xs = jq_mantissa_from (digits xs) xs
+
+abbrev pub decimal_from : ℕ → List ℕ → ℕ
+decimal_from m xs = cond (eqb m 0) 0 (m + exp (drop m xs))
+
+abbrev pub decimal : Bool → List ℕ → ℕ
+decimal strict xs = decimal_from (cond strict (rfc_mantissa xs) (jq_mantissa xs)) xs
+
+abbrev pub lower : ℕ → ℕ
+lower c = cond (leb 65 c && leb c 90) (c + 32) c
+
+-- Whether xs starts with the lower-case word, ignoring ASCII case.
+abbrev pub starts : List ℕ → List ℕ → Bool
+starts [] xs = true
+starts (w ∷ ws) [] = false
+starts (w ∷ ws) (c ∷ cs) = eqb (lower c) w && starts ws cs
+
+-- jq_infinity: `infinity` or `inf`, in any case, also with --strict.
+abbrev pub infinity : List ℕ → ℕ
+infinity xs = cond (starts [ 105, 110, 102, 105, 110, 105, 116, 121 ] xs) 8
+    (cond (starts [ 105, 110, 102 ] xs) 3 0)
+
+-- jq_nan: `nan` or signaling `snan`, in any case, also with --strict. Its payload may be zeros only,
+-- as jq's CVE-2024-53427 fix requires: jq 1.7.1 read `NaN1234` as a number.
+abbrev pub nan_from : ℕ → List ℕ → ℕ
+nan_from k xs = cond (starts [ 110, 97, 110 ] (drop k xs)) (k + 3 + run 48 48 (drop (k + 3) xs)) 0
+
+abbrev pub nan : List ℕ → ℕ
+nan [] = 0
+nan (c ∷ cs) = nan_from (cond (eqb (lower c) 115) 1 0) (c ∷ cs)
+
+abbrev pub special : List ℕ → ℕ
+special xs = cond (eqb (infinity xs) 0) (nan xs) (infinity xs)
+
+abbrev pub unsigned : Bool → List ℕ → ℕ
+unsigned strict [] = 0
+unsigned strict (c ∷ cs) =
+    cond ((leb 48 c && leb c 57) || eqb c 46) (decimal strict (c ∷ cs)) (special (c ∷ cs))
+
+-- jq_plus: a leading `+`.
+abbrev pub number : Bool → List ℕ → ℕ
+number strict [] = 0
+number strict (c ∷ cs) =
+    cond (eqb c 45 || (not strict && eqb c 43)) (and_one (unsigned strict cs)) (unsigned strict (c ∷ cs))
+
+-- How many bytes from `at` on are the longest number there, 0 if none.
+abbrev pub number_prefix : Bool → List ℕ → ℕ → ℕ
+number_prefix strict text at = number strict (drop at text)
+
+-- CVE-2024-53427: whether xs, past any sign and `s`, is `nan` with a nonzero digit after it, as `NaN1234`.
+abbrev pub any_in : ℕ → ℕ → List ℕ → Bool
+any_in lo hi [] = false
+any_in lo hi (c ∷ cs) = (leb lo c && leb c hi) || any_in lo hi cs
+
+abbrev pub nan_payload_from : ℕ → List ℕ → Bool
+nan_payload_from k xs = starts [ 110, 97, 110 ] (drop k xs) && any_in 49 57 (drop (k + 3) xs)
+
+abbrev pub nan_payload_unsigned : List ℕ → Bool
+nan_payload_unsigned [] = false
+nan_payload_unsigned (c ∷ cs) = nan_payload_from (cond (eqb (lower c) 115) 1 0) (c ∷ cs)
+
+abbrev pub nan_payload : List ℕ → Bool
+nan_payload [] = false
+nan_payload (c ∷ cs) = cond (eqb c 45 || eqb c 43) (nan_payload_unsigned cs) (nan_payload_unsigned (c ∷ cs))

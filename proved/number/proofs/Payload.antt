@@ -1,0 +1,82 @@
+-- What rjq reads as a number never holds a NaN with a nonzero payload.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌
+from Rattle.rjq_number.specs use
+    and_one, any_in, decimal, infinity, lower, nan, nan_from, nan_payload, nan_payload_from,
+    nan_payload_unsigned, number, run, special, starts, unsigned
+from native.Bool use eqb, leb
+from native.List use drop, drop-nil, drop-take, take
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use refl, sym, ◌∙◌, ◌≡◌
+
+-- A run of zeros holds no nonzero digit.
+pub zeros_only : (zs : List ℕ) → any_in 49 57 (take (run 48 48 zs) zs) ≡ false
+zeros_only [] = refl
+zeros_only (c ∷ cs) = grind (zeros_only cs)
+
+-- A NaN's payload as `nan_from` reads it is zeros only.
+pub nan_prefix : (k : ℕ) (ys : List ℕ) → nan_payload_from k (take (nan_from k ys) ys) ≡ false
+nan_prefix k ys = go (starts [ 110, 97, 110 ] (drop k ys)) refl
+  where
+    go : (b : Bool) → starts [ 110, 97, 110 ] (drop k ys) ≡ b
+        → nan_payload_from k (take (nan_from k ys) ys) ≡ false
+    go false e = grind (e, drop-nil k)
+    go true e =
+        let z = run 48 48 (drop (k + 3) ys) in
+        grind (e, drop-take (k + 3) (k + 3 + z) ys, zeros_only (drop (k + 3) ys))
+
+-- A token that starts with neither n nor s is no NaN.
+pub no_nan_start : (c : ℕ) (cs : List ℕ) (u : ℕ) → eqb (lower c) 110 ≡ false → eqb (lower c) 115 ≡ false
+    → nan_payload_unsigned (take u (c ∷ cs)) ≡ false
+no_nan_start c cs zero _ _ = refl
+no_nan_start c cs (suc u) n s = grind (n, s)
+
+-- Past `nan_from`'s own prefix, `nan_payload_unsigned` is `nan_payload_from`.
+pub through_nan : (c : ℕ) (cs : List ℕ)
+    → nan_payload_unsigned (take (nan_from (cond (eqb (lower c) 115) 1 0) (c ∷ cs)) (c ∷ cs)) ≡ false
+through_nan c cs = go (nan_from (cond (eqb (lower c) 115) 1 0) (c ∷ cs)) refl
+  where
+    go : (n : ℕ) → nan_from (cond (eqb (lower c) 115) 1 0) (c ∷ cs) ≡ n
+        → nan_payload_unsigned (take (nan_from (cond (eqb (lower c) 115) 1 0) (c ∷ cs)) (c ∷ cs)) ≡ false
+    go zero e = grind (e)
+    go (suc n) e = grind (e, nan_prefix (cond (eqb (lower c) 115) 1 0) (c ∷ cs))
+
+-- A token that starts with n or s is read as a NaN if at all.
+pub letter_unsigned : (strict : Bool) (c : ℕ) (cs : List ℕ)
+    → (eqb (lower c) 110 ≡ true) ⊎ (eqb (lower c) 115 ≡ true)
+    → unsigned strict (c ∷ cs) ≡ nan_from (cond (eqb (lower c) 115) 1 0) (c ∷ cs)
+letter_unsigned strict c cs letter = grind (letter)
+
+pub unsigned_payload : (strict : Bool) (ys : List ℕ) → nan_payload_unsigned (take (unsigned strict ys) ys) ≡ false
+unsigned_payload strict [] = refl
+unsigned_payload strict (c ∷ cs) = go (eqb (lower c) 110) (eqb (lower c) 115) refl refl
+  where
+    go : (n s : Bool) → eqb (lower c) 110 ≡ n → eqb (lower c) 115 ≡ s
+        → nan_payload_unsigned (take (unsigned strict (c ∷ cs)) (c ∷ cs)) ≡ false
+    go false false n s = no_nan_start c cs (unsigned strict (c ∷ cs)) n s
+    go true _ n _ = grind (letter_unsigned strict c cs (inl n), through_nan c cs)
+    go false true _ s = grind (letter_unsigned strict c cs (inr s), through_nan c cs)
+
+-- With --strict, a `+` starts no number.
+pub plus_strict : (cs : List ℕ) → unsigned true (43 ∷ cs) ≡ 0
+plus_strict cs = grind
+
+signed_payload : (strict : Bool) (c : ℕ) (cs : List ℕ) → (eqb c 45 || (not strict && eqb c 43)) ≡ true
+    → (u : ℕ) → unsigned strict cs ≡ u → nan_payload (take (number strict (c ∷ cs)) (c ∷ cs)) ≡ false
+signed_payload strict c cs e zero f = grind (e, f)
+signed_payload strict c cs e (suc u) f = grind (e, f, unsigned_payload strict cs)
+
+bare_payload : (strict : Bool) (c : ℕ) (cs : List ℕ) → (eqb c 45 || (not strict && eqb c 43)) ≡ false
+    → (u : ℕ) → unsigned strict (c ∷ cs) ≡ u → nan_payload (take (number strict (c ∷ cs)) (c ∷ cs)) ≡ false
+bare_payload strict c cs e zero f = grind (e, f)
+bare_payload strict c cs e (suc u) f = grind (e, f, unsigned_payload strict (c ∷ cs), plus_strict cs)
+
+pub number_payload : (strict : Bool) (xs : List ℕ) → nan_payload (take (number strict xs) xs) ≡ false
+number_payload strict [] = refl
+number_payload strict (c ∷ cs) = go (eqb c 45 || (not strict && eqb c 43)) refl
+  where
+    go : (b : Bool) → (eqb c 45 || (not strict && eqb c 43)) ≡ b → nan_payload (take (number strict (c ∷ cs)) (c ∷ cs)) ≡ false
+    go true e = signed_payload strict c cs e (unsigned strict cs) refl
+    go false e = bare_payload strict c cs e (unsigned strict (c ∷ cs)) refl

@@ -502,38 +502,33 @@ enum Parsed {
     Num(Decimal),
 }
 
-fn ascii_eq_ignore_case(a: &[u8], b: &str) -> bool {
-    a.len() == b.len() && a.eq_ignore_ascii_case(b.as_bytes())
-}
-
 /// decNumberFromString's grammar; `strict` narrows it to JSON's number syntax plus NaN and Infinity.
 fn parse_decimal(text: &[u8], strict: bool) -> Option<Parsed> {
-    let mut i = 0;
-    let mut neg = false;
-    if i < text.len() && (text[i] == b'-' || (!strict && text[i] == b'+')) {
-        neg = text[i] == b'-';
-        i += 1;
-    }
-    let body = &text[i..];
-    if body.is_empty() {
+    // The proved recognizer decides what is a number, so what follows only converts.
+    if text.is_empty() || rjq_number::number_len(text, 0, strict) != text.len() {
         return None;
     }
-    if !body[0].is_ascii_digit() && body[0] != b'.' {
-        return parse_special(body, neg);
+    let mut i = 0;
+    let neg = text[0] == b'-';
+    if neg || text[0] == b'+' {
+        i = 1;
     }
-    let mut digits: Vec<u8> = Vec::new();
+    let lead_byte = if i < text.len() { text[i] } else { b'0' };
+    if !lead_byte.is_ascii_digit() && lead_byte != b'.' {
+        // A recognized token that starts with a letter is an infinity or a NaN.
+        if lead_byte | 0x20 == b'i' {
+            return Some(Parsed::Num(Decimal { neg, inf: true, digits: vec![b'0'], exp: 0 }));
+        }
+        return Some(Parsed::Nan);
+    }
+    let mut digits: Vec<u8> = Vec::with_capacity(text.len());
     let mut frac_digits: i64 = 0;
     let mut seen_dot = false;
-    let mut int_digits = 0usize;
     while i < text.len() {
         let c = text[i];
         if c.is_ascii_digit() {
             digits.push(c);
-            if seen_dot {
-                frac_digits += 1;
-            } else {
-                int_digits += 1;
-            }
+            frac_digits += seen_dot as i64;
         } else if c == b'.' && !seen_dot {
             seen_dot = true;
         } else {
@@ -541,30 +536,13 @@ fn parse_decimal(text: &[u8], strict: bool) -> Option<Parsed> {
         }
         i += 1;
     }
-    if digits.is_empty() {
-        return None;
-    }
-    if strict {
-        if int_digits == 0 || (seen_dot && frac_digits == 0) {
-            return None;
-        }
-        if int_digits > 1 && digits[0] == b'0' {
-            return None;
-        }
-    }
     let mut exp: i64 = 0;
     if i < text.len() {
-        if text[i] != b'e' && text[i] != b'E' {
-            return None;
-        }
         i += 1;
         let mut nege = false;
         if i < text.len() && (text[i] == b'-' || text[i] == b'+') {
             nege = text[i] == b'-';
             i += 1;
-        }
-        if i >= text.len() {
-            return None;
         }
         while i + 1 < text.len() && text[i] == b'0' {
             i += 1;
@@ -572,9 +550,6 @@ fn parse_decimal(text: &[u8], strict: bool) -> Option<Parsed> {
         let first = i;
         let mut expa: i64 = 0;
         while i < text.len() {
-            if !text[i].is_ascii_digit() {
-                return None;
-            }
             if i - first < 11 {
                 expa = expa * 10 + (text[i] - b'0') as i64;
             }
@@ -595,26 +570,6 @@ fn parse_decimal(text: &[u8], strict: bool) -> Option<Parsed> {
     let mut d = Decimal { neg, inf: false, digits, exp };
     finalize(&mut d);
     Some(Parsed::Num(d))
-}
-
-fn parse_special(body: &[u8], neg: bool) -> Option<Parsed> {
-    if ascii_eq_ignore_case(body, "infinity") || ascii_eq_ignore_case(body, "inf") {
-        return Some(Parsed::Num(Decimal { neg, inf: true, digits: vec![b'0'], exp: 0 }));
-    }
-    let mut rest = body;
-    if !rest.is_empty() && (rest[0] == b's' || rest[0] == b'S') {
-        rest = &rest[1..];
-    }
-    if rest.len() < 3 || !ascii_eq_ignore_case(&rest[..3], "nan") {
-        return None;
-    }
-    // A payload is rejected unless it is all zeros, like jq's CVE-2024-53427 fix.
-    for &c in &rest[3..] {
-        if c != b'0' {
-            return None;
-        }
-    }
-    Some(Parsed::Nan)
 }
 
 fn is_zero(digits: &[u8]) -> bool {
