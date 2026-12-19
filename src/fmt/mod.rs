@@ -176,6 +176,8 @@ pub struct FileInputs {
     // The current file whole; formats read lazily parse from `pos`.
     data: Vec<u8>,
     pos: usize,
+    // Newlines counted so far in the current file, and up to which byte.
+    counted: std::cell::Cell<(usize, usize)>,
     // Values of a format parsed all at once, and how many are taken.
     queue: Vec<Value>,
     taken: usize,
@@ -203,6 +205,7 @@ impl FileInputs {
             reader: None,
             data: Vec::new(),
             pos: 0,
+            counted: std::cell::Cell::new((0, 0)),
             queue: Vec::new(),
             taken: 0,
             pending: None,
@@ -238,6 +241,7 @@ impl FileInputs {
             self.text = None;
             self.reader = None;
             self.pos = 0;
+            self.counted.set((0, 0));
             self.queue = Vec::new();
             self.taken = 0;
             self.pending = None;
@@ -383,7 +387,12 @@ impl FileInputs {
     fn line_now(&self) -> usize {
         if self.lazy() {
             let d = self.bytes();
-            json::count_newlines(&d[..self.pos.min(d.len())])
+            let end = self.pos.min(d.len());
+            let (from, lines) = self.counted.get();
+            let from = from.min(end);
+            let lines = lines + json::count_newlines(&d[from..end]);
+            self.counted.set((end, lines));
+            lines
         } else {
             self.lines
         }
