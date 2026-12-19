@@ -17,6 +17,8 @@ rjq matches jq 1.8.1 by default. It differs only where jq is clearly wrong or li
 | Empty regex matches in non-ASCII text | matches inside a character's bytes (`"日本" \| [match(""; "g").offset]` gives `[0,1,1,1,2,2,2]`) | one match per character boundary (`[0,1,2]`) | Affects `match`, `gsub`, `splits` and the like with empty matches |
 | Results and errors sent to the same file (`> out 2>&1`) | errors can come before earlier results, because stdout is buffered | in the order they happen | Each stream on its own is identical |
 | NUL bytes in JSON input | accepted inside a number and cut there (`1\u0000.5` reads as `1`); without a trailing newline the rest of the line is dropped | a parse error | jq reads input as C strings |
+| `fromjson` error text for a string with a NUL | the quoted input stops at the NUL (`"\u0000" \| fromjson` says `while parsing ''`) | shows the whole string (`while parsing '\u0000'`) | jq prints the message from a C string |
+| `strftime`/`mktime` on times far outside the 32-bit year range (`[1e1000,1e1000] \| strftime(...)`) | wraps around to a nonsense date (`-2147481749--2147483648-00...`) | the error `invalid gmtime representation` | jq converts to `int` without a range check |
 
 ## Extensions over jq
 
