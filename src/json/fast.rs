@@ -400,12 +400,24 @@ impl Parser {
     // Consumes buf[pos..i], keeping jq's line and column counts.
     fn advance(&mut self, i: usize) {
         let span = &self.buf[self.pos..i];
-        match super::last_newline(span) {
+        let nl = match super::last_newline(span) {
             Some(k) => {
-                self.line += span.iter().filter(|c| **c == b'\n').count() as i64;
+                let nl = super::count_newlines(span);
+                self.line += nl as i64;
                 self.column = (span.len() - k - 1) as i64;
+                if self.counted == self.pos {
+                    self.counted_line_start = Some(self.base + (self.pos + k) as u64 + 1);
+                }
+                nl
             }
-            None => self.column += span.len() as i64,
+            None => {
+                self.column += span.len() as i64;
+                0
+            }
+        };
+        if self.counted == self.pos {
+            self.counted = i;
+            self.counted_nl += nl as u64;
         }
         self.pos = i;
     }
@@ -418,7 +430,7 @@ impl Parser {
         }
         let last = self.pos - 1;
         let before = &self.buf[..=last];
-        let nl = self.base_nl + before.iter().filter(|c| **c == b'\n').count() as u64 - file_nl;
+        let nl = self.base_nl + super::count_newlines(before) as u64 - file_nl;
         if self.buf[last] == b'\n' {
             return nl;
         }
@@ -446,7 +458,7 @@ impl Parser {
 
     /// Absolute offset where fed data ends, and the newlines in it.
     pub fn fed(&self) -> (u64, u64) {
-        (self.base + self.buf.len() as u64, self.base_nl + self.buf.iter().filter(|c| **c == b'\n').count() as u64)
+        (self.base + self.buf.len() as u64, self.base_nl + super::count_newlines(&self.buf) as u64)
     }
 }
 

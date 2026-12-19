@@ -71,6 +71,10 @@ pub struct Parser {
     base: u64,
     base_nl: u64,
     base_line_start: u64,
+    /// Newlines already counted in buf[..counted], and the offset after the last one, so feed needn't count them again.
+    counted: usize,
+    counted_nl: u64,
+    counted_line_start: Option<u64>,
 }
 
 const BOM: [u8; 3] = [0xEF, 0xBB, 0xBF];
@@ -111,17 +115,29 @@ impl Parser {
             base: 0,
             base_nl: 0,
             base_line_start: 0,
+            counted: 0,
+            counted_nl: 0,
+            counted_line_start: None,
         }
     }
 
     /// Adds input. `last` marks the end of all input.
     pub fn feed(&mut self, data: &[u8], last: bool) {
         if self.pos > 0 {
-            let gone = &self.buf[..self.pos];
-            self.base_nl += gone.iter().filter(|c| **c == b'\n').count() as u64;
-            if let Some(i) = last_newline(gone) {
-                self.base_line_start = self.base + i as u64 + 1;
+            let from = self.counted.min(self.pos);
+            let gone = &self.buf[from..self.pos];
+            self.base_nl += self.counted_nl + count_newlines(gone) as u64;
+            match last_newline(gone) {
+                Some(i) => self.base_line_start = self.base + (from + i) as u64 + 1,
+                None => {
+                    if let Some(at) = self.counted_line_start {
+                        self.base_line_start = at;
+                    }
+                }
             }
+            self.counted = 0;
+            self.counted_nl = 0;
+            self.counted_line_start = None;
             self.base += self.pos as u64;
             self.buf.drain(0..self.pos);
             self.pos = 0;
@@ -726,6 +742,28 @@ pub fn first_newline(b: &[u8]) -> Option<usize> {
         Some(k) => Some(at + k),
         None => None,
     }
+}
+
+/// How many newlines `b` holds, counted 32 bytes at a time.
+pub fn count_newlines(b: &[u8]) -> usize {
+    let mut total = 0;
+    // Byte counters overflow after 255 blocks, so each run of blocks is summed on its own.
+    for run in b.chunks(32 * 255) {
+        let mut acc = [0u8; 32];
+        let mut blocks = run.chunks_exact(32);
+        for c in &mut blocks {
+            for k in 0..32 {
+                acc[k] += (c[k] == b'\n') as u8;
+            }
+        }
+        for a in acc {
+            total += a as usize;
+        }
+        for c in blocks.remainder() {
+            total += (*c == b'\n') as usize;
+        }
+    }
+    total
 }
 
 /// Where the last newline in `b` is, checking eight bytes at a time.

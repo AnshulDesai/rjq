@@ -38,20 +38,14 @@ impl Reader {
     }
 }
 
-// Where the last whole fgets chunk in `b` ends: chunks end after a newline or 4095 bytes.
+// Where the last whole fgets chunk in `b` ends: chunks end after a newline or 4095 bytes. The chunk
+// holding the last newline ends right after it, and only full 4095-byte chunks can follow.
 fn chunk_boundary(b: &[u8]) -> usize {
-    let mut pos = 0;
-    let mut end = 0;
-    while pos < b.len() {
-        let lim = (pos + CHUNK).min(b.len());
-        match crate::json::first_newline(&b[pos..lim]) {
-            Some(k) => pos += k + 1,
-            None if lim - pos == CHUNK => pos = lim,
-            None => break,
-        }
-        end = pos;
-    }
-    end
+    let start = match crate::json::last_newline(b) {
+        Some(k) => k + 1,
+        None => 0,
+    };
+    start + (b.len() - start) / CHUNK * CHUNK
 }
 
 // jq reads with fgets into 4096 bytes: through a newline or 4095 bytes. A --stream-errors parse
@@ -164,8 +158,9 @@ impl Inputs {
         true
     }
 
-    /// The next run of whole fgets chunks from the current file, or `None` at the end of all input.
-    fn read_block(&mut self) -> Option<Vec<u8>> {
+    /// Reads until `pending` starts with a run of whole fgets chunks from the current file, and gives
+    /// where that run ends; `None` at the end of all input.
+    fn read_block(&mut self) -> Option<usize> {
         loop {
             if self.cur.is_none() && !self.open_next() {
                 return None;
@@ -179,14 +174,13 @@ impl Inputs {
                     // End of file ends a chunk; the next file starts a new one.
                     self.cur = None;
                     if !self.pending.is_empty() {
-                        return Some(std::mem::take(&mut self.pending));
+                        return Some(self.pending.len());
                     }
                 }
                 Ok(_) => {
                     let end = chunk_boundary(&self.pending);
                     if end > 0 {
-                        let rest = self.pending.split_off(end);
-                        return Some(std::mem::replace(&mut self.pending, rest));
+                        return Some(end);
                     }
                 }
                 Err(e) => {
@@ -194,7 +188,7 @@ impl Inputs {
                     self.failures += 1;
                     self.cur = None;
                     if !self.pending.is_empty() {
-                        return Some(std::mem::take(&mut self.pending));
+                        return Some(self.pending.len());
                     }
                 }
             }
@@ -331,9 +325,32 @@ impl Inputs {
         None
     }
 
+    // Feeds the parser pending[..end] and keeps the rest for the next block.
+    fn feed_pending(&mut self, end: usize) {
+        if let Some(p) = self.parser.as_mut() {
+            if self.new_file {
+                self.new_file = false;
+                let (at, nl) = p.fed();
+                self.files_at.push((at, nl, self.filename.clone().unwrap_or_default()));
+            }
+            p.feed(&self.pending[..end], false);
+        }
+        self.pending.drain(..end);
+    }
+
     // Feeds the parser the next block or line, or its end.
     fn pull(&mut self) {
-        let more = if self.block { self.read_block() } else { self.read_more() };
+        let more = if self.block {
+            match self.read_block() {
+                Some(end) => {
+                    self.feed_pending(end);
+                    return;
+                }
+                None => None,
+            }
+        } else {
+            self.read_more()
+        };
         match more {
             Some(b) => {
                 if let Some(p) = self.parser.as_mut() {
