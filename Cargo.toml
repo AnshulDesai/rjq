@@ -10,6 +10,7 @@ members = ["proved/*"]
 
 # Kernels with proved contracts; each is std-only and lives in this repository.
 [dependencies]
+rjq_base32 = { path = "proved/base32" }
 rjq_base64 = { path = "proved/base64" }
 rjq_codepoint = { path = "proved/codepoint" }
 rjq_formats = { path = "proved/formats" }

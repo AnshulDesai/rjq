@@ -1,0 +1,32 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ
+from Rattle.rjq_base32.crate.given use decode-given, encode-given, quintets-given, unpack-given
+use Rattle.rjq_base32.specs as specs
+from native.List use length
+from std.List use List, ◌++◌
+from std.Path use ◌≡◌
+
+abbrev pub encode {𝓁} : encode-given {𝓁, _}
+encode = record {
+  loop-rest = λ now. specs.encode now.data.now ≡ now.out ++ specs.encode now.rest.now;
+  loop-rest-measure = λ now. length now.rest;
+}
+
+abbrev pub quintets {𝓁} : quintets-given {𝓁, _}
+quintets = record {
+  loop-c = λ now. specs.quintets now.data.now ≡ specs.prepend now.out (specs.quintets now.c-iterator);
+}
+
+abbrev pub unpack {𝓁} : unpack-given {𝓁, _}
+unpack = record {
+  loop-rest = λ now. now.args.out.old ++ specs.unpack now.qs.now ≡ now.out.old ++ specs.unpack now.rest.now;
+  loop-rest-measure = λ now. length now.rest;
+}
+
+abbrev pub decode {𝓁} : decode-given {𝓁, _}
+decode = record {
+  loop-rest = λ now. specs.decode now.data.now ≡ specs.prepend now.out (specs.decode now.rest.now);
+  loop-rest-measure = λ now. length now.rest;
+}

@@ -1,0 +1,299 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
+from Rattle.rjq_base32.crate.needs use
+    push_symbols-returns-goal, push_last1-returns-goal, push_last2-returns-goal, push_last3-returns-goal, push_last4-returns-goal, push_split-returns-goal, push_last4q-returns-goal, push_last5q-returns-goal, push_last6q-returns-goal, push_last7q-returns-goal, quintets-loop-c-preserved-goal, quintets-returns-goal, decode-loop-rest-preserved-goal, symbols8-returns-goal,
+    encode-returns-goal, encode-loop-rest-preserved-goal, unpack-returns-goal, unpack-loop-rest-preserved-goal
+from native.List use replicate
+from Prim.Native.Nat use ℕ, ◌≤◌, ◌%◌, ◌<◌, ◌^◌, ◌/◌
+from native.List use drop_of_length-le, length, length-eq-zero_iff, drop, take
+from std.List use List, [], ◌∷◌, ◌++◌, append-nil, append_assoc
+from std.Path use ◌≡◌, ap, refl, sym, ◌∙◌
+from std.Logic use inl, inr
+use Rattle.rjq_base32.specs as specs
+from std.Option use Option, none, some
+from RattleGenerated.Prelude use true
+from std.Bool use Bool
+
+pub push_symbols-returns {𝓁} : push_symbols-returns-goal {𝓁}
+push_symbols-returns known = simp (known.push_symbol-8.ensures.value, known.push_symbol-7.ensures.value,
+    known.push_symbol-6.ensures.value, known.push_symbol-5.ensures.value, known.push_symbol-4.ensures.value,
+    known.push_symbol-3.ensures.value, known.push_symbol-2.ensures.value, known.push_symbol.ensures.value, append_assoc)
+
+pub push_last1-returns {𝓁} : push_last1-returns-goal {𝓁}
+unfolding replicate
+push_last1-returns known = simp (known.push-6.ensures.value, known.push-5.ensures.value, known.push-4.ensures.value, known.push-3.ensures.value, known.push-2.ensures.value, known.push.ensures.value, known.push_symbol-2.ensures.value, known.push_symbol.ensures.value, known.group-n.ensures.value, append_assoc)
+
+pub push_last2-returns {𝓁} : push_last2-returns-goal {𝓁}
+unfolding replicate
+push_last2-returns known = simp (known.push-4.ensures.value, known.push-3.ensures.value, known.push-2.ensures.value, known.push.ensures.value, known.push_symbol-4.ensures.value, known.push_symbol-3.ensures.value, known.push_symbol-2.ensures.value, known.push_symbol.ensures.value, known.group-n.ensures.value, append_assoc)
+
+pub push_last3-returns {𝓁} : push_last3-returns-goal {𝓁}
+unfolding replicate
+push_last3-returns known = simp (known.push-3.ensures.value, known.push-2.ensures.value, known.push.ensures.value, known.push_symbol-5.ensures.value, known.push_symbol-4.ensures.value, known.push_symbol-3.ensures.value, known.push_symbol-2.ensures.value, known.push_symbol.ensures.value, known.group-n.ensures.value, append_assoc)
+
+pub push_last4-returns {𝓁} : push_last4-returns-goal {𝓁}
+unfolding replicate
+push_last4-returns known = simp (known.push.ensures.value, known.push_symbol-7.ensures.value, known.push_symbol-6.ensures.value, known.push_symbol-5.ensures.value, known.push_symbol-4.ensures.value, known.push_symbol-3.ensures.value, known.push_symbol-2.ensures.value, known.push_symbol.ensures.value, known.group-n.ensures.value, append_assoc)
+
+pub push_split-returns {𝓁} : push_split-returns-goal {𝓁}
+push_split-returns known = simp (known.push_byte-5.ensures.value, known.push_byte-4.ensures.value, known.push_byte-3.ensures.value, known.push_byte-2.ensures.value, known.push_byte.ensures.value, append_assoc)
+
+pub push_last4q-returns {𝓁} : push_last4q-returns-goal {𝓁}
+push_last4q-returns known = simp (known.push_byte-2.ensures.value, known.push_byte.ensures.value, known.join-n.ensures.value, append_assoc)
+
+pub push_last5q-returns {𝓁} : push_last5q-returns-goal {𝓁}
+push_last5q-returns known = simp (known.push_byte-3.ensures.value, known.push_byte-2.ensures.value, known.push_byte.ensures.value, known.join-n.ensures.value, append_assoc)
+
+pub push_last6q-returns {𝓁} : push_last6q-returns-goal {𝓁}
+push_last6q-returns known = simp (known.push_byte-3.ensures.value, known.push_byte-2.ensures.value, known.push_byte.ensures.value, known.join-n.ensures.value, append_assoc)
+
+pub push_last7q-returns {𝓁} : push_last7q-returns-goal {𝓁}
+push_last7q-returns known = simp (known.push_byte-4.ensures.value, known.push_byte-3.ensures.value, known.push_byte-2.ensures.value, known.push_byte.ensures.value, known.join-n.ensures.value, append_assoc)
+
+
+-- Fewer than 2 values make no byte.
+unpack_short : (l : List ℕ) → length l ≤ 1 → specs.unpack l ≡ []
+unpack_short [] h = refl
+unpack_short (x ∷ []) h = refl
+unpack_short (x ∷ y ∷ r) h = absurd omega
+
+pub encode-returns {𝓁} : encode-returns-goal {𝓁}
+encode-returns known = elim known.after-if-len-eq1.branch [
+    inl way ↦ simp (way.out-is, way.push_last1.ensures.value, known.loop-rest.invariant, way.element-rest.starts ∙ ap (λ (t : List ℕ). way.element-rest.value ∷ t) (drop_of_length-le known.loop-rest.rest.now {i = 1} omega))
+  | inr (inl way) ↦ simp (way.out-is, way.push_last2.ensures.value, known.loop-rest.invariant, way.element-rest.starts ∙ ap (λ (t : List ℕ). way.element-rest.value ∷ t) (way.element-rest-2.starts ∙ ap (λ (t : List ℕ). way.element-rest-2.value ∷ t) (drop_of_length-le known.loop-rest.rest.now {i = 2} omega)))
+  | inr (inr (inl way)) ↦ simp (way.out-is, way.push_last3.ensures.value, known.loop-rest.invariant, way.element-rest.starts ∙ ap (λ (t : List ℕ). way.element-rest.value ∷ t) (way.element-rest-2.starts ∙ ap (λ (t : List ℕ). way.element-rest-2.value ∷ t) (way.element-rest-3.starts ∙ ap (λ (t : List ℕ). way.element-rest-3.value ∷ t) (drop_of_length-le known.loop-rest.rest.now {i = 3} omega))))
+  | inr (inr (inr (inl way))) ↦ simp (way.out-is, way.push_last4.ensures.value, known.loop-rest.invariant, way.element-rest.starts ∙ ap (λ (t : List ℕ). way.element-rest.value ∷ t) (way.element-rest-2.starts ∙ ap (λ (t : List ℕ). way.element-rest-2.value ∷ t) (way.element-rest-3.starts ∙ ap (λ (t : List ℕ). way.element-rest-3.value ∷ t) (way.element-rest-4.starts ∙ ap (λ (t : List ℕ). way.element-rest-4.value ∷ t) (drop_of_length-le known.loop-rest.rest.now {i = 4} omega)))))
+  | inr (inr (inr (inr way))) ↦ simp (way.out-is, known.loop-rest.invariant, (length-eq-zero_iff known.loop-rest.rest.now).0 omega, append-nil)
+  ]
+
+pub encode-loop-rest-preserved {𝓁} : encode-loop-rest-preserved-goal {𝓁}
+encode-loop-rest-preserved known = simp (known.loop-rest.invariant, known.element-rest.starts ∙ ap (λ (t : List ℕ). known.element-rest.value ∷ t) (known.element-rest-2.starts ∙ ap (λ (t : List ℕ). known.element-rest-2.value ∷ t) (known.element-rest-3.starts ∙ ap (λ (t : List ℕ). known.element-rest-3.value ∷ t) (known.element-rest-4.starts ∙ ap (λ (t : List ℕ). known.element-rest-4.value ∷ t) (known.element-rest-5.starts ∙ ap (λ (t : List ℕ). known.element-rest-5.value ∷ t) (known.middle-tail.ensures.rest))))), known.push_symbols.ensures.value, known.group.ensures.value, append_assoc)
+
+pub unpack-returns {𝓁} : unpack-returns-goal {𝓁}
+unpack-returns known = elim known.after-if-len-eq2.branch [
+    inl way ↦ simp (way.push_last2q.ensures.value, known.loop-rest.invariant, way.element-rest.starts ∙ ap (λ (t : List ℕ). way.element-rest.value ∷ t) (way.element-rest-2.starts ∙ ap (λ (t : List ℕ). way.element-rest-2.value ∷ t) (drop_of_length-le known.loop-rest.rest.now {i = 2} omega)))
+  | inr (inl way) ↦ simp (way.push_last3q.ensures.value, known.loop-rest.invariant, way.element-rest.starts ∙ ap (λ (t : List ℕ). way.element-rest.value ∷ t) (way.element-rest-2.starts ∙ ap (λ (t : List ℕ). way.element-rest-2.value ∷ t) (way.element-rest-3.starts ∙ ap (λ (t : List ℕ). way.element-rest-3.value ∷ t) (drop_of_length-le known.loop-rest.rest.now {i = 3} omega))))
+  | inr (inr (inl way)) ↦ simp (way.push_last4q.ensures.value, known.loop-rest.invariant, way.element-rest.starts ∙ ap (λ (t : List ℕ). way.element-rest.value ∷ t) (way.element-rest-2.starts ∙ ap (λ (t : List ℕ). way.element-rest-2.value ∷ t) (way.element-rest-3.starts ∙ ap (λ (t : List ℕ). way.element-rest-3.value ∷ t) (way.element-rest-4.starts ∙ ap (λ (t : List ℕ). way.element-rest-4.value ∷ t) (drop_of_length-le known.loop-rest.rest.now {i = 4} omega)))))
+  | inr (inr (inr (inl way))) ↦ simp (way.push_last5q.ensures.value, known.loop-rest.invariant, way.element-rest.starts ∙ ap (λ (t : List ℕ). way.element-rest.value ∷ t) (way.element-rest-2.starts ∙ ap (λ (t : List ℕ). way.element-rest-2.value ∷ t) (way.element-rest-3.starts ∙ ap (λ (t : List ℕ). way.element-rest-3.value ∷ t) (way.element-rest-4.starts ∙ ap (λ (t : List ℕ). way.element-rest-4.value ∷ t) (way.element-rest-5.starts ∙ ap (λ (t : List ℕ). way.element-rest-5.value ∷ t) (drop_of_length-le known.loop-rest.rest.now {i = 5} omega))))))
+  | inr (inr (inr (inr (inl way)))) ↦ simp (way.push_last6q.ensures.value, known.loop-rest.invariant, way.element-rest.starts ∙ ap (λ (t : List ℕ). way.element-rest.value ∷ t) (way.element-rest-2.starts ∙ ap (λ (t : List ℕ). way.element-rest-2.value ∷ t) (way.element-rest-3.starts ∙ ap (λ (t : List ℕ). way.element-rest-3.value ∷ t) (way.element-rest-4.starts ∙ ap (λ (t : List ℕ). way.element-rest-4.value ∷ t) (way.element-rest-5.starts ∙ ap (λ (t : List ℕ). way.element-rest-5.value ∷ t) (way.element-rest-6.starts ∙ ap (λ (t : List ℕ). way.element-rest-6.value ∷ t) (drop_of_length-le known.loop-rest.rest.now {i = 6} omega)))))))
+  | inr (inr (inr (inr (inr (inl way))))) ↦ simp (way.push_last7q.ensures.value, known.loop-rest.invariant, way.element-rest.starts ∙ ap (λ (t : List ℕ). way.element-rest.value ∷ t) (way.element-rest-2.starts ∙ ap (λ (t : List ℕ). way.element-rest-2.value ∷ t) (way.element-rest-3.starts ∙ ap (λ (t : List ℕ). way.element-rest-3.value ∷ t) (way.element-rest-4.starts ∙ ap (λ (t : List ℕ). way.element-rest-4.value ∷ t) (way.element-rest-5.starts ∙ ap (λ (t : List ℕ). way.element-rest-5.value ∷ t) (way.element-rest-6.starts ∙ ap (λ (t : List ℕ). way.element-rest-6.value ∷ t) (way.element-rest-7.starts ∙ ap (λ (t : List ℕ). way.element-rest-7.value ∷ t) (drop_of_length-le known.loop-rest.rest.now {i = 7} omega))))))))
+  | inr (inr (inr (inr (inr (inr way))))) ↦ simp (way.end-out, known.loop-rest.invariant, unpack_short known.loop-rest.rest.now omega, append-nil)
+  ]
+
+pub unpack-loop-rest-preserved {𝓁} : unpack-loop-rest-preserved-goal {𝓁}
+unpack-loop-rest-preserved known = simp (known.loop-rest.invariant, known.element-rest.starts ∙ ap (λ (t : List ℕ). known.element-rest.value ∷ t) (known.element-rest-2.starts ∙ ap (λ (t : List ℕ). known.element-rest-2.value ∷ t) (known.element-rest-3.starts ∙ ap (λ (t : List ℕ). known.element-rest-3.value ∷ t) (known.element-rest-4.starts ∙ ap (λ (t : List ℕ). known.element-rest-4.value ∷ t) (known.element-rest-5.starts ∙ ap (λ (t : List ℕ). known.element-rest-5.value ∷ t) (known.element-rest-6.starts ∙ ap (λ (t : List ℕ). known.element-rest-6.value ∷ t) (known.element-rest-7.starts ∙ ap (λ (t : List ℕ). known.element-rest-7.value ∷ t) (known.element-rest-8.starts ∙ ap (λ (t : List ℕ). known.element-rest-8.value ∷ t) (known.middle-tail.ensures.rest)))))))), known.push_split.ensures.value, known.join.ensures.value, append_assoc)
+
+
+-- A value read in the loop moves from the rest to what is kept.
+after_cons : (out : List ℕ) (v : ℕ) (q : Option (List ℕ)) → specs.prepend out (specs.then_cons (some v) q) ≡ specs.prepend (out ++ [ v ]) q
+after_cons out v none = refl
+after_cons out v (some qs) = ap some (sym (append_assoc out [ v ] qs))
+
+quintets_step : (c v : ℕ) (r : List ℕ) → ¬ (c ≡ 61) → specs.value c ≡ some v
+    → specs.quintets (c ∷ r) ≡ specs.then_cons (some v) (specs.quintets r)
+quintets_step c v r ne ev = grind_qf
+
+pub quintets-loop-c-preserved {𝓁} : quintets-loop-c-preserved-goal {𝓁}
+quintets-loop-c-preserved known =
+    known.loop-c.invariant
+    ∙ ap (λ (it : List ℕ). specs.prepend known.loop-c.out (specs.quintets it)) (rw (known.in-Some.is) at known.next.ensures.value).lower
+    ∙ ap (specs.prepend known.loop-c.out) (quintets_step known.in-Some.field-0.now known.in_ok-value.field-0 known.borrow-next.new
+        known.if-c-eq61.is (sym known.value.ensures.value ∙ known.in_ok-value.is))
+    ∙ after_cons known.loop-c.out known.in_ok-value.field-0 (specs.quintets known.borrow-next.new)
+    ∙ ap (λ (o : List ℕ). specs.prepend o (specs.quintets known.borrow-next.new)) (sym known.push.ensures.value)
+
+pub quintets-returns {𝓁} : quintets-returns-goal {𝓁}
+quintets-returns known = elim known.after-loop-c.branch [
+    inl way ↦ sym (known.loop-c.invariant
+      ∙ ap (λ (it : List ℕ). specs.prepend known.loop-c.out (specs.quintets it))
+          ((rw (way.in-Some.is) at known.next.ensures.value).lower ∙ ap (λ (x : ℕ). x ∷ known.borrow-next.new) way.if-c-eq61.is)
+      ∙ ap some (append-nil known.loop-c.out))
+  | inr way ↦ sym (known.loop-c.invariant
+      ∙ ap (λ (it : List ℕ). specs.prepend known.loop-c.out (specs.quintets it)) (rw (way.in-None.is) at known.next.ensures.value).lower.0
+      ∙ ap some (append-nil known.loop-c.out))
+  ]
+
+prepend_prepend : (a b : List ℕ) (q : Option (List ℕ)) → specs.prepend a (specs.prepend b q) ≡ specs.prepend (a ++ b) q
+prepend_prepend a b none = refl
+prepend_prepend a b (some x) = ap some (sym (append_assoc a b x))
+
+pub decode-loop-rest-preserved {𝓁} : decode-loop-rest-preserved-goal {𝓁}
+decode-loop-rest-preserved known =
+    known.loop-rest.invariant
+    ∙ ap (λ (l : List ℕ). specs.prepend known.loop-rest.out (specs.decode l))
+        (known.element-rest.starts ∙ ap (λ (t : List ℕ). known.element-rest.value ∷ t) (known.element-rest-2.starts ∙ ap (λ (t : List ℕ). known.element-rest-2.value ∷ t) (known.element-rest-3.starts ∙ ap (λ (t : List ℕ). known.element-rest-3.value ∷ t) (known.element-rest-4.starts ∙ ap (λ (t : List ℕ). known.element-rest-4.value ∷ t) (known.element-rest-5.starts ∙ ap (λ (t : List ℕ). known.element-rest-5.value ∷ t) (known.element-rest-6.starts ∙ ap (λ (t : List ℕ). known.element-rest-6.value ∷ t) (known.element-rest-7.starts ∙ ap (λ (t : List ℕ). known.element-rest-7.value ∷ t) (known.element-rest-8.starts ∙ ap (λ (t : List ℕ). known.element-rest-8.value ∷ t) (known.middle-tail.ensures.rest)))))))))
+    ∙ ap (specs.prepend known.loop-rest.out)
+        (known.symbols8-n.ensures.value known.middle-tail.result.now known.in-Some.field-0 known.in-Some.is)
+    ∙ prepend_prepend known.loop-rest.out (specs.split known.in-Some.field-0) (specs.decode known.middle-tail.result.now)
+    ∙ ap (λ (o : List ℕ). specs.prepend o (specs.decode known.middle-tail.result.now)) (sym known.push_split.ensures.value)
+
+-- Eight values read in front of the rest give the 5 bytes they join to, in front of what the rest decodes to.
+unpack_8 : (q0 q1 q2 q3 q4 q5 q6 q7 : ℕ) (x : Option (List ℕ))
+    → specs.unpack_some (specs.then_cons (some q0) (specs.then_cons (some q1) (specs.then_cons (some q2) (specs.then_cons (some q3)
+        (specs.then_cons (some q4) (specs.then_cons (some q5) (specs.then_cons (some q6) (specs.then_cons (some q7) x))))))))
+      ≡ specs.prepend (specs.split (specs.join q0 q1 q2 q3 q4 q5 q6 q7)) (specs.unpack_some x)
+unpack_8 q0 q1 q2 q3 q4 q5 q6 q7 none = refl
+unpack_8 q0 q1 q2 q3 q4 q5 q6 q7 (some qs) = refl
+
+valid_ne : (c : ℕ) → specs.valid c ≡ true → ¬ (c ≡ 61)
+valid_ne c h = grind_qf
+
+-- A symbol that the fast path checked and read is the next value of the slow one.
+quintets_valid : (c q : ℕ) (b : Bool) (r : List ℕ) → b ≡ specs.valid c → b ≡ true → (specs.valid c ≡ true → specs.value c ≡ some q)
+    → specs.quintets (c ∷ r) ≡ specs.then_cons (some q) (specs.quintets r)
+quintets_valid c q b r vb bt e = quintets_step c q r (valid_ne c (sym vb ∙ bt)) (e (sym vb ∙ bt))
+
+pub symbols8-returns {𝓁} : symbols8-returns-goal {𝓁}
+symbols8-returns known = λ r n h. elim known.if-valid-valid.branch [
+    inl way ↦
+      let all = way.if-valid-valid.is in
+      let t0 : known.valid.result ≡ true = grind_qf in
+      let t1 : known.valid-2.result ≡ true = grind_qf in
+      let t2 : known.valid-3.result ≡ true = grind_qf in
+      let t3 : known.valid-4.result ≡ true = grind_qf in
+      let t4 : known.valid-5.result ≡ true = grind_qf in
+      let t5 : known.valid-6.result ≡ true = grind_qf in
+      let t6 : known.valid-7.result ≡ true = grind_qf in
+      let t7 : known.valid-8.result ≡ true = grind_qf in
+      let q0 = way.quintet.result in
+      let q1 = way.quintet-then-valid-valid.result in
+      let q2 = way.quintet-then-valid-valid-2.result in
+      let q3 = way.quintet-then-valid-valid-3.result in
+      let q4 = way.quintet-then-valid-valid-4.result in
+      let q5 = way.quintet-then-valid-valid-5.result in
+      let q6 = way.quintet-then-valid-valid-6.result in
+      let q7 = way.quintet-then-valid-valid-7.result in
+      let joined : way.join.result ≡ n = grind_qf (way.value-is, h) in
+      ap specs.unpack_some
+        (quintets_valid known.args.c0 q0 known.valid.result (known.args.c1 ∷ known.args.c2 ∷ known.args.c3 ∷ known.args.c4 ∷ known.args.c5 ∷ known.args.c6 ∷ known.args.c7 ∷ r) known.valid.ensures.value t0 way.quintet.ensures.value
+        ∙ ap (specs.then_cons (some q0)) (quintets_valid known.args.c1 q1 known.valid-2.result (known.args.c2 ∷ known.args.c3 ∷ known.args.c4 ∷ known.args.c5 ∷ known.args.c6 ∷ known.args.c7 ∷ r) known.valid-2.ensures.value t1 way.quintet-then-valid-valid.ensures.value
+        ∙ ap (specs.then_cons (some q1)) (quintets_valid known.args.c2 q2 known.valid-3.result (known.args.c3 ∷ known.args.c4 ∷ known.args.c5 ∷ known.args.c6 ∷ known.args.c7 ∷ r) known.valid-3.ensures.value t2 way.quintet-then-valid-valid-2.ensures.value
+        ∙ ap (specs.then_cons (some q2)) (quintets_valid known.args.c3 q3 known.valid-4.result (known.args.c4 ∷ known.args.c5 ∷ known.args.c6 ∷ known.args.c7 ∷ r) known.valid-4.ensures.value t3 way.quintet-then-valid-valid-3.ensures.value
+        ∙ ap (specs.then_cons (some q3)) (quintets_valid known.args.c4 q4 known.valid-5.result (known.args.c5 ∷ known.args.c6 ∷ known.args.c7 ∷ r) known.valid-5.ensures.value t4 way.quintet-then-valid-valid-4.ensures.value
+        ∙ ap (specs.then_cons (some q4)) (quintets_valid known.args.c5 q5 known.valid-6.result (known.args.c6 ∷ known.args.c7 ∷ r) known.valid-6.ensures.value t5 way.quintet-then-valid-valid-5.ensures.value
+        ∙ ap (specs.then_cons (some q5)) (quintets_valid known.args.c6 q6 known.valid-7.result (known.args.c7 ∷ r) known.valid-7.ensures.value t6 way.quintet-then-valid-valid-6.ensures.value
+        ∙ ap (specs.then_cons (some q6)) (quintets_valid known.args.c7 q7 known.valid-8.result r known.valid-8.ensures.value t7 way.quintet-then-valid-valid-7.ensures.value))))))))
+      ∙ unpack_8 q0 q1 q2 q3 q4 q5 q6 q7 (specs.quintets r)
+      ∙ ap (λ (m : ℕ). specs.prepend (specs.split m) (specs.decode r)) (sym way.join.ensures.value ∙ joined)
+  | inr way ↦ grind_qf (way.value-is, h)
+  ]
+
+
+value_symbol : (v : ℕ) → specs.value (specs.symbol v) ≡ some (v % 32)
+value_symbol v = grind_qf
+
+symbol_ne : (v : ℕ) → ¬ (specs.symbol v ≡ 61)
+symbol_ne v = grind_qf
+
+quintets_symbol : (v : ℕ) (r : List ℕ) → specs.quintets (specs.symbol v ∷ r) ≡ specs.then_cons (some (v % 32)) (specs.quintets r)
+quintets_symbol v r = quintets_step (specs.symbol v) (v % 32) r (symbol_ne v) (value_symbol v)
+
+join_digits : (n : ℕ) → n < 2 ^ 40
+    → specs.join (n / 2 ^ 35 % 32) (n / 2 ^ 30 % 32) (n / 2 ^ 25 % 32) (n / 2 ^ 20 % 32) (n / 2 ^ 15 % 32) (n / 2 ^ 10 % 32) (n / 2 ^ 5 % 32) (n % 32) ≡ n
+join_digits n h = omega
+
+split_group : (a b c d e : ℕ) → a < 256 → b < 256 → c < 256 → d < 256 → e < 256 → specs.split (specs.group a b c d e) ≡ [ a, b, c, d, e ]
+split_group a b c d e ha hb hc hd he = grind
+
+-- The 8 symbols of a number read back as its 8 digits, and those make its 5 bytes.
+decode_symbols : (n : ℕ) (t : List ℕ) → specs.decode (specs.symbols n ++ t)
+    ≡ specs.prepend (specs.split (specs.join ((n / 2 ^ 35) % 32) ((n / 2 ^ 30) % 32) ((n / 2 ^ 25) % 32) ((n / 2 ^ 20) % 32) ((n / 2 ^ 15) % 32) ((n / 2 ^ 10) % 32) ((n / 2 ^ 5) % 32) (n % 32))) (specs.decode t)
+decode_symbols n t =
+    ap specs.unpack_some
+    (  quintets_symbol (n / 2 ^ 35) (specs.symbol (n / 2 ^ 30) ∷ specs.symbol (n / 2 ^ 25) ∷ specs.symbol (n / 2 ^ 20) ∷ specs.symbol (n / 2 ^ 15) ∷ specs.symbol (n / 2 ^ 10) ∷ specs.symbol (n / 2 ^ 5) ∷ specs.symbol n ∷ t)
+      ∙ ap (specs.then_cons (some ((n / 2 ^ 35) % 32))) (quintets_symbol (n / 2 ^ 30) (specs.symbol (n / 2 ^ 25) ∷ specs.symbol (n / 2 ^ 20) ∷ specs.symbol (n / 2 ^ 15) ∷ specs.symbol (n / 2 ^ 10) ∷ specs.symbol (n / 2 ^ 5) ∷ specs.symbol n ∷ t)
+      ∙ ap (specs.then_cons (some ((n / 2 ^ 30) % 32))) (quintets_symbol (n / 2 ^ 25) (specs.symbol (n / 2 ^ 20) ∷ specs.symbol (n / 2 ^ 15) ∷ specs.symbol (n / 2 ^ 10) ∷ specs.symbol (n / 2 ^ 5) ∷ specs.symbol n ∷ t)
+      ∙ ap (specs.then_cons (some ((n / 2 ^ 25) % 32))) (quintets_symbol (n / 2 ^ 20) (specs.symbol (n / 2 ^ 15) ∷ specs.symbol (n / 2 ^ 10) ∷ specs.symbol (n / 2 ^ 5) ∷ specs.symbol n ∷ t)
+      ∙ ap (specs.then_cons (some ((n / 2 ^ 20) % 32))) (quintets_symbol (n / 2 ^ 15) (specs.symbol (n / 2 ^ 10) ∷ specs.symbol (n / 2 ^ 5) ∷ specs.symbol n ∷ t)
+      ∙ ap (specs.then_cons (some ((n / 2 ^ 15) % 32))) (quintets_symbol (n / 2 ^ 10) (specs.symbol (n / 2 ^ 5) ∷ specs.symbol n ∷ t)
+      ∙ ap (specs.then_cons (some ((n / 2 ^ 10) % 32))) (quintets_symbol (n / 2 ^ 5) (specs.symbol n ∷ t)
+      ∙ ap (specs.then_cons (some ((n / 2 ^ 5) % 32))) (quintets_symbol n t))))))))
+    ∙ unpack_8 ((n / 2 ^ 35) % 32) ((n / 2 ^ 30) % 32) ((n / 2 ^ 25) % 32) ((n / 2 ^ 20) % 32) ((n / 2 ^ 15) % 32) ((n / 2 ^ 10) % 32) ((n / 2 ^ 5) % 32) (n % 32) (specs.quintets t)
+
+decode_2 : (x0 x1 : ℕ) (t : List ℕ) → specs.decode (specs.symbol x0 ∷ specs.symbol x1 ∷ 61 ∷ t) ≡ some (specs.unpack [ x0 % 32, x1 % 32 ])
+decode_2 x0 x1 t =
+    ap specs.unpack_some
+    (  quintets_symbol x0 (specs.symbol x1 ∷ 61 ∷ t)
+      ∙ ap (specs.then_cons (some (x0 % 32))) (quintets_symbol x1 (61 ∷ t)))
+
+decode_4 : (x0 x1 x2 x3 : ℕ) (t : List ℕ) → specs.decode (specs.symbol x0 ∷ specs.symbol x1 ∷ specs.symbol x2 ∷ specs.symbol x3 ∷ 61 ∷ t) ≡ some (specs.unpack [ x0 % 32, x1 % 32, x2 % 32, x3 % 32 ])
+decode_4 x0 x1 x2 x3 t =
+    ap specs.unpack_some
+    (  quintets_symbol x0 (specs.symbol x1 ∷ specs.symbol x2 ∷ specs.symbol x3 ∷ 61 ∷ t)
+      ∙ ap (specs.then_cons (some (x0 % 32))) (quintets_symbol x1 (specs.symbol x2 ∷ specs.symbol x3 ∷ 61 ∷ t)
+      ∙ ap (specs.then_cons (some (x1 % 32))) (quintets_symbol x2 (specs.symbol x3 ∷ 61 ∷ t)
+      ∙ ap (specs.then_cons (some (x2 % 32))) (quintets_symbol x3 (61 ∷ t)))))
+
+decode_5 : (x0 x1 x2 x3 x4 : ℕ) (t : List ℕ) → specs.decode (specs.symbol x0 ∷ specs.symbol x1 ∷ specs.symbol x2 ∷ specs.symbol x3 ∷ specs.symbol x4 ∷ 61 ∷ t) ≡ some (specs.unpack [ x0 % 32, x1 % 32, x2 % 32, x3 % 32, x4 % 32 ])
+decode_5 x0 x1 x2 x3 x4 t =
+    ap specs.unpack_some
+    (  quintets_symbol x0 (specs.symbol x1 ∷ specs.symbol x2 ∷ specs.symbol x3 ∷ specs.symbol x4 ∷ 61 ∷ t)
+      ∙ ap (specs.then_cons (some (x0 % 32))) (quintets_symbol x1 (specs.symbol x2 ∷ specs.symbol x3 ∷ specs.symbol x4 ∷ 61 ∷ t)
+      ∙ ap (specs.then_cons (some (x1 % 32))) (quintets_symbol x2 (specs.symbol x3 ∷ specs.symbol x4 ∷ 61 ∷ t)
+      ∙ ap (specs.then_cons (some (x2 % 32))) (quintets_symbol x3 (specs.symbol x4 ∷ 61 ∷ t)
+      ∙ ap (specs.then_cons (some (x3 % 32))) (quintets_symbol x4 (61 ∷ t))))))
+
+decode_7 : (x0 x1 x2 x3 x4 x5 x6 : ℕ) (t : List ℕ) → specs.decode (specs.symbol x0 ∷ specs.symbol x1 ∷ specs.symbol x2 ∷ specs.symbol x3 ∷ specs.symbol x4 ∷ specs.symbol x5 ∷ specs.symbol x6 ∷ 61 ∷ t) ≡ some (specs.unpack [ x0 % 32, x1 % 32, x2 % 32, x3 % 32, x4 % 32, x5 % 32, x6 % 32 ])
+decode_7 x0 x1 x2 x3 x4 x5 x6 t =
+    ap specs.unpack_some
+    (  quintets_symbol x0 (specs.symbol x1 ∷ specs.symbol x2 ∷ specs.symbol x3 ∷ specs.symbol x4 ∷ specs.symbol x5 ∷ specs.symbol x6 ∷ 61 ∷ t)
+      ∙ ap (specs.then_cons (some (x0 % 32))) (quintets_symbol x1 (specs.symbol x2 ∷ specs.symbol x3 ∷ specs.symbol x4 ∷ specs.symbol x5 ∷ specs.symbol x6 ∷ 61 ∷ t)
+      ∙ ap (specs.then_cons (some (x1 % 32))) (quintets_symbol x2 (specs.symbol x3 ∷ specs.symbol x4 ∷ specs.symbol x5 ∷ specs.symbol x6 ∷ 61 ∷ t)
+      ∙ ap (specs.then_cons (some (x2 % 32))) (quintets_symbol x3 (specs.symbol x4 ∷ specs.symbol x5 ∷ specs.symbol x6 ∷ 61 ∷ t)
+      ∙ ap (specs.then_cons (some (x3 % 32))) (quintets_symbol x4 (specs.symbol x5 ∷ specs.symbol x6 ∷ 61 ∷ t)
+      ∙ ap (specs.then_cons (some (x4 % 32))) (quintets_symbol x5 (specs.symbol x6 ∷ 61 ∷ t)
+      ∙ ap (specs.then_cons (some (x5 % 32))) (quintets_symbol x6 (61 ∷ t))))))))
+
+join_7 : (n : ℕ) → n < 2 ^ 40 → n % 32 ≡ 0
+    → specs.join (n / 2 ^ 35 % 32) (n / 2 ^ 30 % 32) (n / 2 ^ 25 % 32) (n / 2 ^ 20 % 32) (n / 2 ^ 15 % 32) (n / 2 ^ 10 % 32) (n / 2 ^ 5 % 32) 0 ≡ n
+join_7 n h z = omega
+
+-- The digits that a last 1 to 4 bytes leave give those bytes back.
+bytes_1 : (a : ℕ) → a < 256 → specs.unpack [ specs.group a 0 0 0 0 / 2 ^ 35 % 32, specs.group a 0 0 0 0 / 2 ^ 30 % 32 ] ≡ [ a ]
+bytes_1 a ha = grind
+
+bytes_2 : (a b : ℕ) → a < 256 → b < 256 → specs.unpack [ specs.group a b 0 0 0 / 2 ^ 35 % 32, specs.group a b 0 0 0 / 2 ^ 30 % 32,
+    specs.group a b 0 0 0 / 2 ^ 25 % 32, specs.group a b 0 0 0 / 2 ^ 20 % 32 ] ≡ [ a, b ]
+bytes_2 a b ha hb = grind
+
+bytes_3 : (a b c : ℕ) → a < 256 → b < 256 → c < 256 → specs.unpack [ specs.group a b c 0 0 / 2 ^ 35 % 32, specs.group a b c 0 0 / 2 ^ 30 % 32,
+    specs.group a b c 0 0 / 2 ^ 25 % 32, specs.group a b c 0 0 / 2 ^ 20 % 32, specs.group a b c 0 0 / 2 ^ 15 % 32 ] ≡ [ a, b, c ]
+bytes_3 a b c ha hb hc = grind
+
+bytes_4 : (a b c d : ℕ) → a < 256 → b < 256 → c < 256 → d < 256 → specs.unpack [ specs.group a b c d 0 / 2 ^ 35 % 32, specs.group a b c d 0 / 2 ^ 30 % 32,
+    specs.group a b c d 0 / 2 ^ 25 % 32, specs.group a b c d 0 / 2 ^ 20 % 32, specs.group a b c d 0 / 2 ^ 15 % 32,
+    specs.group a b c d 0 / 2 ^ 10 % 32, specs.group a b c d 0 / 2 ^ 5 % 32 ] ≡ [ a, b, c, d ]
+bytes_4 a b c d ha hb hc hd =
+    ap (λ (m : ℕ). take 4 (specs.split m)) (join_7 (specs.group a b c d 0) omega omega)
+    ∙ ap (take 4) (split_group a b c d 0 ha hb hc hd omega)
+
+-- `@base32d` undoes `@base32`: the base32 of any bytes decodes to those bytes.
+pub round_trip : (bytes : List ℕ) → specs.AreBytes bytes → specs.decode (specs.encode bytes) ≡ some bytes
+unfolding replicate
+round_trip [] h = refl
+round_trip (a ∷ []) h =
+    let g = specs.group a 0 0 0 0 in
+    decode_2 (g / 2 ^ 35) (g / 2 ^ 30) (replicate 5 61) ∙ ap some (bytes_1 a h.0)
+round_trip (a ∷ b ∷ []) h =
+    let g = specs.group a b 0 0 0 in
+    decode_4 (g / 2 ^ 35) (g / 2 ^ 30) (g / 2 ^ 25) (g / 2 ^ 20) (replicate 3 61) ∙ ap some (bytes_2 a b h.0 h.1.0)
+round_trip (a ∷ b ∷ c ∷ []) h =
+    let g = specs.group a b c 0 0 in
+    decode_5 (g / 2 ^ 35) (g / 2 ^ 30) (g / 2 ^ 25) (g / 2 ^ 20) (g / 2 ^ 15) (replicate 2 61) ∙ ap some (bytes_3 a b c h.0 h.1.0 h.1.1.0)
+round_trip (a ∷ b ∷ c ∷ d ∷ []) h =
+    let g = specs.group a b c d 0 in
+    decode_7 (g / 2 ^ 35) (g / 2 ^ 30) (g / 2 ^ 25) (g / 2 ^ 20) (g / 2 ^ 15) (g / 2 ^ 10) (g / 2 ^ 5) (replicate 0 61)
+    ∙ ap some (bytes_4 a b c d h.0 h.1.0 h.1.1.0 h.1.1.1.0)
+round_trip (a ∷ b ∷ c ∷ d ∷ e ∷ rest) h =
+    let ha = h.0 in
+    let hb = h.1.0 in
+    let hc = h.1.1.0 in
+    let hd = h.1.1.1.0 in
+    let he = h.1.1.1.1.0 in
+    let g = specs.group a b c d e in
+    decode_symbols g (specs.encode rest)
+    ∙ ap (λ (m : ℕ). specs.prepend (specs.split m) (specs.decode (specs.encode rest))) (join_digits g omega)
+    ∙ ap (λ (f : List ℕ). specs.prepend f (specs.decode (specs.encode rest))) (split_group a b c d e ha hb hc hd he)
+    ∙ ap (specs.prepend [ a, b, c, d, e ]) (round_trip rest h.1.1.1.1.1)

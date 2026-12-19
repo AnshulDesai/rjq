@@ -1,0 +1,91 @@
+-- The vocabulary of rjq's proved base32 contracts: RFC 4648 section 6, and rjq's lenient decoder.
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌
+from native.Bool use eqb, leb, ltb
+from native.List use replicate, take
+from std.Bool use Bool, cond, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+
+-- The symbol for the low 5 bits of v: A to Z for 0 to 25, then 2 to 7.
+abbrev pub symbol : ℕ → ℕ
+symbol v = cond (ltb (v % 32) 26) (v % 32 + 65) (v % 32 + 24)
+
+-- Five bytes as one 40-bit number, the first byte highest.
+abbrev pub group : ℕ → ℕ → ℕ → ℕ → ℕ → ℕ
+group a b c d e = a * 2 ^ 32 + b * 2 ^ 24 + c * 2 ^ 16 + d * 2 ^ 8 + e
+
+-- The 8 symbols of a 40-bit number, 5 bits each, highest first.
+abbrev pub symbols : ℕ → List ℕ
+symbols n = [ symbol (n / 2 ^ 35), symbol (n / 2 ^ 30), symbol (n / 2 ^ 25), symbol (n / 2 ^ 20),
+    symbol (n / 2 ^ 15), symbol (n / 2 ^ 10), symbol (n / 2 ^ 5), symbol n ]
+
+-- `=`, k times.
+abbrev pub pad : ℕ → List ℕ
+pad k = replicate k 61
+
+-- Each 5 bytes are 8 symbols. A last 1 to 4 bytes get zero bits up to 2, 4, 5 or 7 whole symbols, then `=` up to 8.
+abbrev pub encode : List ℕ → List ℕ
+encode [] = []
+encode (a ∷ []) = take 2 (symbols (group a 0 0 0 0)) ++ pad 6
+encode (a ∷ b ∷ []) = take 4 (symbols (group a b 0 0 0)) ++ pad 4
+encode (a ∷ b ∷ c ∷ []) = take 5 (symbols (group a b c 0 0)) ++ pad 3
+encode (a ∷ b ∷ c ∷ d ∷ []) = take 7 (symbols (group a b c d 0)) ++ pad 1
+encode (a ∷ b ∷ c ∷ d ∷ e ∷ rest) = symbols (group a b c d e) ++ encode rest
+
+-- The 5-bit value of a symbol, if it is in the alphabet.
+abbrev pub value : ℕ → Option ℕ
+value c = cond (leb 65 c && leb c 90) (some (c - 65)) (cond (leb 50 c && leb c 55) (some (c - 24)) none)
+
+-- Whether c is in the alphabet.
+abbrev pub valid : ℕ → Bool
+valid c = (leb 65 c && leb c 90) || (leb 50 c && leb c 55)
+
+abbrev pub then_cons : Option ℕ → Option (List ℕ) → Option (List ℕ)
+then_cons none _ = none
+then_cons (some v) none = none
+then_cons (some v) (some vs) = some (v ∷ vs)
+
+-- rjq reads symbols up to the first `=` and ignores what follows it; any other byte outside the alphabet fails.
+abbrev pub quintets : List ℕ → Option (List ℕ)
+quintets [] = some []
+quintets (c ∷ rest) = cond (eqb c 61) (some []) (then_cons (value c) (quintets rest))
+
+-- Eight 5-bit values as one 40-bit number, the first highest.
+abbrev pub join : ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ → ℕ
+join q0 q1 q2 q3 q4 q5 q6 q7 =
+    q0 * 2 ^ 35 + q1 * 2 ^ 30 + q2 * 2 ^ 25 + q3 * 2 ^ 20 + q4 * 2 ^ 15 + q5 * 2 ^ 10 + q6 * 2 ^ 5 + q7
+
+-- The 5 bytes of a 40-bit number, highest first.
+abbrev pub split : ℕ → List ℕ
+split n = [ n / 2 ^ 32 % 256, n / 2 ^ 24 % 256, n / 2 ^ 16 % 256, n / 2 ^ 8 % 256, n % 256 ]
+
+-- Each 8 values are 5 bytes. A last 1 to 7 get zero bits, and give the 0, 1, 1, 2, 3, 3 or 4 whole bytes among them.
+abbrev pub unpack : List ℕ → List ℕ
+unpack [] = []
+unpack (q0 ∷ []) = []
+unpack (q0 ∷ q1 ∷ []) = take 1 (split (join q0 q1 0 0 0 0 0 0))
+unpack (q0 ∷ q1 ∷ q2 ∷ []) = take 1 (split (join q0 q1 q2 0 0 0 0 0))
+unpack (q0 ∷ q1 ∷ q2 ∷ q3 ∷ []) = take 2 (split (join q0 q1 q2 q3 0 0 0 0))
+unpack (q0 ∷ q1 ∷ q2 ∷ q3 ∷ q4 ∷ []) = take 3 (split (join q0 q1 q2 q3 q4 0 0 0))
+unpack (q0 ∷ q1 ∷ q2 ∷ q3 ∷ q4 ∷ q5 ∷ []) = take 3 (split (join q0 q1 q2 q3 q4 q5 0 0))
+unpack (q0 ∷ q1 ∷ q2 ∷ q3 ∷ q4 ∷ q5 ∷ q6 ∷ []) = take 4 (split (join q0 q1 q2 q3 q4 q5 q6 0))
+unpack (q0 ∷ q1 ∷ q2 ∷ q3 ∷ q4 ∷ q5 ∷ q6 ∷ q7 ∷ rest) = split (join q0 q1 q2 q3 q4 q5 q6 q7) ++ unpack rest
+
+abbrev pub unpack_some : Option (List ℕ) → Option (List ℕ)
+unpack_some none = none
+unpack_some (some qs) = some (unpack qs)
+
+-- `back`, if any, after `front`.
+abbrev pub prepend : List ℕ → Option (List ℕ) → Option (List ℕ)
+prepend front none = none
+prepend front (some back) = some (front ++ back)
+
+-- What rjq's `@base32d` makes of its input's bytes; jq 1.8.1 has no `@base32d`.
+abbrev pub decode : List ℕ → Option (List ℕ)
+decode input = unpack_some (quintets input)
+
+-- Each item is a byte.
+abbrev pub AreBytes : List ℕ → Type 0
+AreBytes [] = Unit {0}
+AreBytes (b ∷ rest) = (b < 256) × AreBytes rest

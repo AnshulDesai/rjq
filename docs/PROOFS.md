@@ -19,6 +19,7 @@ Some kernels go further. Each is a crate under `proved/` in plain Rattle, with `
 | Kernel | Contract | Spec |
 |---|---|---|
 | `implode` codepoints | `result ≡ specs.implode_char cp`: a Unicode scalar value is kept, anything else becomes U+FFFD | [`proved/codepoint`](../proved/codepoint/specs/Lib.antt) |
+| `@base32` / `@base32d` | `encode` and `decode` match an RFC 4648 §6 spec (decode stops at the first `=`, fails on any byte outside the alphabet); lemma `round_trip`: `decode (encode bytes) ≡ some bytes` | [`proved/base32`](../proved/base32/specs/Lib.antt) |
 | `@base64` / `@base64d` | `encode` and `decode` match an RFC 4648 spec with jq's decode rules (stop at the first `=`, a lone last symbol fails); `decode (encode data) ≡ Ok data` for any bytes | [`proved/base64`](../proved/base64/specs/Base64.antt) |
 | JSON string output | `escape` writes exactly jq's escapes (short forms, lowercase `\u00xx` for controls and DEL, `\uXXXX` and surrogate pairs under `-a`); proved `read_back`: reading the output as a JSON string gives the original text | [`proved/strings`](../proved/strings/specs/Escape.antt), [reader spec](../proved/strings/specs/Unescape.antt) |
 | JSON numbers | `number_len` accepts exactly RFC 8259 numbers plus jq 1.8.1's named extras (leading zeros, `1.`, `.5`, `+`, `inf`, `nan` with only a zero payload); proved clause `cve_2024_53427`: an accepted token never holds a NaN payload like `NaN1234` | [`proved/number`](../proved/number/specs/Lib.antt), [CVE proof](../proved/number/proofs/Payload.antt) |

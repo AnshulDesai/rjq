@@ -993,74 +993,17 @@ fn format(input: &Value, fmt: &Value) -> R {
         }
         "base32" => {
             let s = tostring(input);
-            Ok(Value::string(base32_encode(s.as_str().unwrap_or("").as_bytes())))
+            Ok(Value::string(rjq_base32::encode(s.as_str().unwrap_or("").as_bytes())))
         }
         "base32d" => {
             let s = tostring(input);
-            match base32_decode(s.as_str().unwrap_or("").as_bytes()) {
+            match rjq_base32::decode(s.as_str().unwrap_or("").as_bytes()) {
                 Some(bytes) => Ok(Value::string(json::utf8_lossy(bytes))),
                 None => Err(type_error(&s, "is not valid base32 data")),
             }
         }
         _ => Err(msg(&format!("{} is not a valid format", f))),
     }
-}
-
-const B32: &[u8; 32] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
-
-fn base32_encode(data: &[u8]) -> String {
-    let mut out = String::new();
-    let mut i = 0;
-    while i < data.len() {
-        let n = (data.len() - i).min(5);
-        let mut code: u64 = 0;
-        for j in 0..5 {
-            code <<= 8;
-            if j < n {
-                code |= data[i + j] as u64;
-            }
-        }
-        let chars = match n {
-            1 => 2,
-            2 => 4,
-            3 => 5,
-            4 => 7,
-            _ => 8,
-        };
-        for j in 0..8 {
-            if j < chars {
-                out.push(B32[((code >> (35 - j * 5)) & 31) as usize] as char);
-            } else {
-                out.push('=');
-            }
-        }
-        i += 5;
-    }
-    out
-}
-
-fn base32_decode(data: &[u8]) -> Option<Vec<u8>> {
-    let mut out = Vec::new();
-    let mut buf: u64 = 0;
-    let mut bits = 0;
-    for &c in data {
-        if c == b'=' {
-            break;
-        }
-        let v = match c {
-            b'A'..=b'Z' => c - b'A',
-            b'2'..=b'7' => c - b'2' + 26,
-            _ => return None,
-        } as u64;
-        buf = (buf << 5) | v;
-        bits += 5;
-        if bits >= 8 {
-            bits -= 8;
-            out.push((buf >> bits) as u8);
-            buf &= (1 << bits) - 1;
-        }
-    }
-    Some(out)
 }
 
 fn cached_regex(ctx: &mut Ctx, pat: &str, fl: &str) -> Result<Rc<regex::Regex>, String> {
