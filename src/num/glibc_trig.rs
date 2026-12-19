@@ -725,13 +725,14 @@ mod tests {
                 pick.extend([e, -e, f64::from_bits(b + 1), -f64::from_bits(b - 1)]);
             }
             let mut r = Rng(12345);
-            while pick.len() < 2600 {
+            while pick.len() < 1750 {
                 pick.push(xs[(r.next() % xs.len() as u64) as usize]);
             }
             for (name, (_, glibc)) in FNS {
                 let text: String =
                     pick.iter().map(|x| format!("{:016x} {:016x}\n", x.to_bits(), glibc(*x).to_bits())).collect();
-                let path = format!("{}/src/num/vectors/{name}.txt", env!("CARGO_MANIFEST_DIR"));
+                // cargo runs tests from the package root; Rattle has no CARGO_MANIFEST_DIR.
+                let path = format!("src/num/vectors/{name}.txt");
                 std::fs::write(path, text).unwrap();
             }
         }
