@@ -361,6 +361,12 @@ impl CompileError {
     }
 }
 
+impl std::fmt::Debug for CompileError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0.msg)
+    }
+}
+
 /// A compiled jq program.
 pub struct Program {
     compiled: program::Compiled,

@@ -9,7 +9,7 @@ bazel_dep(name = "rjq")
 git_override(
     module_name = "rjq",
     remote = "https://github.com/AnshulDesai/rjq",
-    commit = "<a commit on master>",
+    commit = "<a commit on main>",
 )
 
 # rjq needs Rattle, which is not in the Bazel Central Registry, so your module supplies it.

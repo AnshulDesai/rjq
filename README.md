@@ -56,10 +56,26 @@ The intended release build uses Rattle through Bazel. rjq expects Rattle's repos
 ```sh
 git clone https://github.com/anthropics/rattle ../rattle
 (cd ../rattle/rattle && ./bootstrap.sh)   # builds the Rattle compiler, takes hours
-bazel build //:rjq
+bazel build //:rjq_cli   # the CLI; //:rjq is the library
 ```
 
 [`BUILD.bazel`](BUILD.bazel) and [`MODULE.bazel`](MODULE.bazel) hold the setup. This build has not succeeded yet.
+
+### Using rjq as a Rattle library
+
+rjq is also a library crate, `@rjq//:rjq`, for Rattle programs that need jq inside them: compile a jq program once, run it on JSON values, and get jq's exact output and error messages.
+
+```rust
+use rjq::{Options, Program, Style, Value};
+
+let program = Program::compile(".items[] | select(.price > 10) | .name", &Options::new()).expect("valid jq");
+let input = Value::parse(r#"{"items":[{"name":"a","price":12},{"name":"b","price":3}]}"#).unwrap();
+for out in program.run(input) {
+    println!("{}", out.unwrap().to_json(&Style::compact())); // "a"
+}
+```
+
+[`docs/rattle.md`](docs/rattle.md) shows the `MODULE.bazel` and `BUILD.bazel` lines and the full API.
 
 ## Usage
 
