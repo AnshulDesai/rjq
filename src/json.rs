@@ -744,24 +744,11 @@ pub fn first_newline(b: &[u8]) -> Option<usize> {
     }
 }
 
-/// How many newlines `b` holds, counted 32 bytes at a time.
+/// How many newlines `b` holds. Counting into a byte per run of 255 lets LLVM use byte lanes.
 pub fn count_newlines(b: &[u8]) -> usize {
     let mut total = 0;
-    // Byte counters overflow after 255 blocks, so each run of blocks is summed on its own.
-    for run in b.chunks(32 * 255) {
-        let mut acc = [0u8; 32];
-        let mut blocks = run.chunks_exact(32);
-        for c in &mut blocks {
-            for k in 0..32 {
-                acc[k] += (c[k] == b'\n') as u8;
-            }
-        }
-        for a in acc {
-            total += a as usize;
-        }
-        for c in blocks.remainder() {
-            total += (*c == b'\n') as usize;
-        }
+    for run in b.chunks(255) {
+        total += run.iter().fold(0u8, |n, c| n + (*c == b'\n') as u8) as usize;
     }
     total
 }
