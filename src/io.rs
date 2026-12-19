@@ -610,8 +610,8 @@ fn push_lossy(out: &mut String, b: &[u8]) {
             end = i - 1;
         }
     }
-    match std::str::from_utf8(&b[n..end]) {
-        Ok(t) => {
+    match crate::json::as_text(&b[n..end]) {
+        Some(t) => {
             for _ in 0..n {
                 out.push('\u{FFFD}');
             }
@@ -620,7 +620,7 @@ fn push_lossy(out: &mut String, b: &[u8]) {
                 out.push('\u{FFFD}');
             }
         }
-        Err(_) => out.push_str(&crate::json::replace_bad(b)),
+        None => out.push_str(&crate::json::replace_bad(b)),
     }
 }
 
@@ -681,28 +681,25 @@ fn cut_text(s: &str) -> String {
 // a chunk end becomes U+FFFD along with the rest of the chunk, newline included.
 #[cold]
 fn slurp_text(b: Vec<u8>, long: bool) -> String {
-    let b = match String::from_utf8(b) {
+    let b = match crate::json::into_text(b) {
         Ok(s) if !long || !splits_char(s.as_bytes()) => return s,
         Ok(s) => return cut_text(&s),
-        Err(e) => e.into_bytes(),
+        Err(b) => b,
     };
     let mut out = String::with_capacity(b.len() + b.len() / 2);
     let mut p = 0;
     while p < b.len() {
         if !long {
             // Lines are chunks, so text before the line with the next bad byte goes in whole.
-            match std::str::from_utf8(&b[p..]) {
-                Ok(t) => {
-                    out.push_str(t);
-                    break;
-                }
-                Err(e) => {
-                    let s = p + chunk_boundary(&b[p..p + e.valid_up_to()]);
-                    if let Ok(t) = std::str::from_utf8(&b[p..s]) {
-                        out.push_str(t);
-                    }
-                    p = s;
-                }
+            let rest = &b[p..];
+            let valid = crate::json::valid_prefix(rest);
+            let s = if valid == rest.len() { valid } else { chunk_boundary(&rest[..valid]) };
+            if let Some(t) = crate::json::as_text(&rest[..s]) {
+                out.push_str(t);
+            }
+            p += s;
+            if p == b.len() {
+                break;
             }
         }
         let end = chunk_end(&b, p);

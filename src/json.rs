@@ -1051,7 +1051,7 @@ fn put_utf8(out: &mut [u8], o: usize, cp: u32) -> usize {
     }
 }
 
-pub use rjq_utf8::{replace_bad, utf8_lossy};
+pub use rjq_utf8::{as_text, into_text, replace_bad, utf8_lossy, valid_prefix};
 
 /// Parses exactly one JSON value, as jq's `fromjson` and `--argjson` do.
 pub fn parse_one(text: &str) -> Result<Value, String> {

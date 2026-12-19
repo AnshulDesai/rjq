@@ -311,7 +311,7 @@ impl Value {
         match self {
             Value::Str(s) => Some(s.as_str()),
             // Built only from &str, so the bytes are UTF-8.
-            Value::Tiny(n, b) => std::str::from_utf8(&b[..*n as usize]).ok(),
+            Value::Tiny(n, b) => crate::json::as_text(&b[..*n as usize]),
             _ => None,
         }
     }

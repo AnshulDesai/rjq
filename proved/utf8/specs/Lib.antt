@@ -5,7 +5,9 @@ from native.Bool use eqb, leb, ltb
 from native.List use length
 from std.Bool use Bool, cond, not, ◌&&◌, ◌||◌
 from std.List use List, [], ◌++◌, ◌∷◌
-pub from Rattle.core.specs.Text.Utf8 use IsUtf8, encode
+pub from Rattle.core.specs.Text.Utf8 use IsUtf8, byte_at, encode
+-- The longest start that is UTF-8, which std's `Utf8Error::valid_up_to` gives.
+pub from Rattle.core.specs.Text.Utf8Error use IsLongestValid
 
 -- jq 1.8.1's jvp_utf8_next: one U+FFFD per bad byte, per overlong, surrogate, too-large or cut-short sequence,
 -- and for a start byte with too few bytes after it, which takes all the rest. Unlike Rust, E0 80 80 is one.
@@ -58,3 +60,4 @@ starts_nothing c d = eqb (wants c) 0 || not (eqb (d / 64) 2)
 -- What a byte that is ASCII or starts nothing becomes.
 abbrev pub unit : ℕ → List ℕ
 unit c = cond (ltb c 0x80) [ c ] replacement
+

@@ -277,9 +277,9 @@ impl FileInputs {
                 continue;
             }
             if matches!(self.fmt, Format::Csv | Format::Tsv) {
-                match String::from_utf8(std::mem::take(&mut self.data)) {
+                match json::into_text(std::mem::take(&mut self.data)) {
                     Ok(s) => self.text = Some(s),
-                    Err(e) => self.data = e.into_bytes(),
+                    Err(b) => self.data = b,
                 }
             }
             if !self.lazy() && !stream {
@@ -290,9 +290,9 @@ impl FileInputs {
                     self.yaml = Some(yaml::docs(text));
                     return Ok(true);
                 }
-                let text = match std::str::from_utf8(&data) {
-                    Ok(t) => t,
-                    Err(e) => return Err(e.to_string()),
+                let text = match json::as_text(&data) {
+                    Some(t) => t,
+                    None => return Err(std::str::from_utf8(&data).err().map(|e| e.to_string()).unwrap_or_default()),
                 };
                 match self.fmt {
                     Format::Toml => self.queue = toml::parse(text)?,

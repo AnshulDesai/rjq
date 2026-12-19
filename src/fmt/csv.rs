@@ -108,10 +108,7 @@ fn escape(d: &[u8], i: &mut usize, out: &mut Vec<u8>) -> Option<u8> {
 }
 
 fn text(bytes: Vec<u8>) -> Value {
-    match String::from_utf8(bytes) {
-        Ok(s) => Value::string(s),
-        Err(e) => Value::string(json::utf8_lossy(e.into_bytes())),
-    }
+    Value::string(json::utf8_lossy(bytes))
 }
 
 fn value(f: Field) -> Value {
@@ -255,9 +252,9 @@ fn text_at(d: &[u8], t: Option<&str>, s: usize, e: usize) -> Value {
     if let Some(x) = t.and_then(|t| t.get(s..e)) {
         return Value::str(x);
     }
-    match std::str::from_utf8(&d[s..e]) {
-        Ok(x) => Value::str(x),
-        Err(_) => Value::string(json::utf8_lossy(d[s..e].to_vec())),
+    match json::as_text(&d[s..e]) {
+        Some(x) => Value::str(x),
+        None => Value::string(json::replace_bad(&d[s..e])),
     }
 }
 

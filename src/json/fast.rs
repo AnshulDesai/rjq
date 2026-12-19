@@ -1,7 +1,7 @@
 //! Fast path: whole values parsed straight from the buffer, resumed when cut off by its end.
 //! Anything the jq-exact scanner might report differently goes back to it from the value's start.
 
-use super::{decode_string, replace_bad, utf8_lossy, Parser, MAX_DEPTH};
+use super::{as_text, decode_string, replace_bad, utf8_lossy, Parser, MAX_DEPTH};
 use crate::num;
 use crate::value::{Map, Value};
 use std::rc::Rc;
@@ -104,7 +104,7 @@ impl KeyCache {
                 return Some(k.clone());
             }
         }
-        let k = Rc::new(std::str::from_utf8(b).ok()?.to_string());
+        let k = Rc::new(as_text(b)?.to_string());
         self.slots[slot] = Some(k.clone());
         Some(k)
     }
@@ -471,9 +471,9 @@ impl Parser {
         if flags & ESC != 0 {
             return decode_string(body).ok();
         }
-        Some(match std::str::from_utf8(body) {
-            Ok(t) => t.to_string(),
-            Err(_) => replace_bad(body),
+        Some(match as_text(body) {
+            Some(t) => t.to_string(),
+            None => replace_bad(body),
         })
     }
 
@@ -687,9 +687,9 @@ impl Parser {
         let text = if esc {
             decode_string(&b[s..j]).ok()?
         } else {
-            match std::str::from_utf8(&b[s..j]) {
-                Ok(t) => t.to_string(),
-                Err(_) => replace_bad(&b[s..j]),
+            match as_text(&b[s..j]) {
+                Some(t) => t.to_string(),
+                None => replace_bad(&b[s..j]),
             }
         };
         Some((text, j + 1))

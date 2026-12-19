@@ -1,0 +1,467 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Prefix ⦃this_target : ThisTarget⦄ where
+
+-- `ROWS` takes the steps of `specs.str.passes`, so a state after some bytes says which ends make them UTF-8.
+from Prim.Native.Nat use bit_and, suc, zero, ℕ, ◌*◌, ◌%◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Text.Str use test_ascii, test_in, test_out
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_take
+from Rattle.core.specs.Text.Str use IsAscii, following, highest_after, is_utf8, lowest_after, passes
+from Rattle.core.specs.Text.Utf8 use IsUtf8, byte_at
+from Rattle.core.specs.Text.Utf8Error use IsLongestValid
+from Rattle.rjq_utf8.crate.contracts use ROWS-value
+from Rattle.rjq_utf8.crate.invariants use IsState, Marked, Reached, accepts, missing, previous
+from Rattle.rjq_utf8.crate.needs use
+  as_text-from_utf8_unchecked-requires-goal, as_text-returns-goal, into_text-from_utf8_unchecked-requires-goal,
+  into_text-returns-goal, rescan-bytes-init-goal, rescan-bytes-preserved-goal, rescan-returns-goal,
+  skip_ascii-pairs-preserved-goal, skip_ascii-returns-clause-ascii-goal, valid_prefix-block-init-goal,
+  valid_prefix-block-preserved-goal, valid_prefix-rescan-requires-clause-valid-goal, valid_prefix-tail-init-goal,
+  valid_prefix-tail-preserved-goal, valid_prefix-rescan-else-shifted-eq6-requires-clause-valid-goal,
+  valid_prefix-returns-goal
+from Rattle.rjq_utf8.crate.proofs.Units use pick
+from native.Bits use bit_and-two-pow-sub-one
+from native.Bool use eqb, leb, ltb, of_all_below
+from native.List use
+  drop, get_elem?, get_elem?-eq-get_or, get_or, get_or-drop, length, length-drop, take, take-add, take-length, take-suc
+from std.Bool use Bool, and_assoc, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Option use some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- The table, which passes a test by computing
+
+abbrev allows : (state byte : ℕ) → Bool
+allows state byte =
+    not (eqb state 0)
+    && cond (eqb (missing state) 0) (ltb byte 0x80 || (leb 0xc2 byte && leb byte 0xf4))
+      (leb (lowest_after (previous state)) byte && leb byte (highest_after (previous state)))
+
+abbrev left_after : (state byte : ℕ) → ℕ
+left_after state byte = cond (eqb (missing state) 0) (following byte) (missing state - 1)
+
+abbrev agree : (is_allowed : Bool) (next a a' b b' c c' : ℕ) → Bool
+agree is_allowed next a a' b b' c c' =
+    eqb (next % 6) 0
+    && leb next 48
+    && cond is_allowed (not (eqb next 0) && eqb a a' && eqb b b' && eqb c c') (eqb next 0)
+
+abbrev is_step : (state byte next : ℕ) → Bool
+is_step state byte next =
+    agree (allows state byte) next (missing next) (left_after state byte) (lowest_after (previous next))
+      (lowest_after byte) (highest_after (previous next)) (highest_after byte)
+
+abbrev field : (row state : ℕ) → ℕ
+field row state = bit_and (row / 2 ^ state) 63
+
+abbrev is_row : (byte row count : ℕ) → Bool
+is_row _ _ zero = true
+is_row byte row (suc count) = is_step (count * 6) byte (field row (count * 6)) && is_row byte row count
+
+both : (a b : Bool) → (a && b) ≡ true → (a ≡ true) × (b ≡ true)
+both _ _ h = grind_qf
+
+step_in : (byte row count n : ℕ)
+    → is_row byte row count ≡ true
+    → n < count
+    → is_step (n * 6) byte (field row (n * 6)) ≡ true
+step_in _ _ zero _ _ below = absurd (omega only below)
+step_in byte row (suc count) n h below =
+    let parts = both _ _ h in
+    let ways : (count ≡ n) ⊎ n < count = omega only below in
+    elim ways [
+      | inl same ↦ subst (λ k. is_step (k * 6) byte (field row (k * 6)) ≡ true) same parts.0
+      | inr lower ↦ step_in byte row count n parts.1 lower
+    ]
+
+looked_up {𝓁} : (state byte row : ℕ)
+    → IsState state
+    → byte < 256
+    → get_elem? (ROWS-value {𝓁}) byte ≡ some row
+    → is_step state byte (field row state) ≡ true
+looked_up state byte row is_state small found =
+    let all = of_all_below 256 (λ k. is_row k (pick (get_elem? (ROWS-value {𝓁}) k)) 9) refl byte small in
+    let here : is_row byte row 9 ≡ true = subst (λ o. is_row byte (pick o) 9 ≡ true) found all in
+    let whole : state / 6 * 6 ≡ state = omega only is_state in
+    subst (λ s. is_step s byte (field row s) ≡ true) whole (step_in byte row 9 (state / 6) here (omega only is_state))
+
+-- ---- One byte
+
+same_range : (more : List ℕ) (count one other : ℕ)
+    → lowest_after one ≡ lowest_after other
+    → highest_after one ≡ highest_after other
+    → passes more count one ≡ passes more count other
+same_range [] _ _ _ _ _ = refl
+same_range (_ ∷ _) _ _ _ low high = cc only (low, high)
+
+agree_out : (is_allowed : Bool) (next a a' b b' c c' : ℕ)
+    → agree is_allowed next a a' b b' c c' ≡ true
+    → IsState next × (is_allowed ≡ not (eqb next 0)) × ((next ≡ 0) ⊎ ((a ≡ a') × (b ≡ b') × (c ≡ c')))
+agree_out _ _ _ _ _ _ _ _ h = grind_qf only h
+
+stepped : (state byte next : ℕ)
+    → is_step state byte next ≡ true
+    → IsState next × ((more : List ℕ) → accepts state (byte ∷ more) ≡ accepts next more)
+stepped state byte next h =
+    let it =
+      agree_out (allows state byte) next (missing next) (left_after state byte)
+        (lowest_after (previous next)) (lowest_after byte) (highest_after (previous next))
+        (highest_after byte) h in
+    (it.0,
+      λ more.
+        let later = passes more (left_after state byte) byte in
+        sym (and_assoc (not (eqb state 0)) _ later)
+        ∙ ap (λ is_allowed. is_allowed && later) it.1
+        ∙ elim it.2 [
+          | inl stopped ↦ rw stopped
+          | inr same ↦
+              ap (λ rest. not (eqb next 0) && rest) (
+                ap (λ count. passes more count byte) (sym same.0)
+                ∙ sym (same_range more (missing next) (previous next) byte same.1 same.2))
+        ])
+
+one_more : (bytes : List ℕ) (index state next : ℕ)
+    → index < length bytes
+    → Reached bytes index state
+    → IsState next
+    → ((more : List ℕ) → accepts state (byte_at bytes index ∷ more) ≡ accepts next more)
+    → Reached bytes (suc index) next
+one_more bytes index _ _ inside before is_state step = (inside, is_state,
+    λ more.
+      let byte = byte_at bytes index in
+      ap (λ front. is_utf8 (front ++ more)) (take-suc bytes index 0xff inside)
+      ∙ ap is_utf8 (append_assoc (take index bytes) [ byte ] more)
+      ∙ before.2 (byte ∷ more)
+      ∙ step more)
+
+-- A step of the code: byte `v` at `index` and its row move the state to `next`.
+advance {𝓁} : (bytes : List ℕ) (index state v row next : ℕ)
+    → Reached bytes index state
+    → index < length bytes
+    → v ≡ byte_at bytes index
+    → v < 256
+    → get_elem? (ROWS-value {𝓁}) v ≡ some row
+    → next ≡ field row state
+    → Reached bytes (index + 1) next
+advance bytes index state v row next before inside is_byte small found is_next =
+    let step : is_step state (byte_at bytes index) next ≡ true =
+      rw (is_next, ← is_byte) (looked_up {𝓁} state v row before.1 small found) in
+    let after = stepped state (byte_at bytes index) next step in
+    subst (λ i. Reached bytes i next) omega (one_more bytes index state next inside before after.0 after.1)
+
+past_ascii : (count : ℕ) (bytes : List ℕ) (index : ℕ)
+    → index + count ≤ length bytes
+    → ((i : ℕ) → index ≤ i → i < index + count → byte_at bytes i < 0x80)
+    → Reached bytes index 6
+    → Reached bytes (index + count) 6
+past_ascii zero bytes index _ _ before = subst (λ i. Reached bytes i 6) omega before
+past_ascii (suc count) bytes index fits each before =
+    let next =
+      one_more bytes index 6 6 (omega only fits) before before.1
+        λ more. test_ascii (byte_at bytes index) more (each index omega omega) in
+    let moved : suc index + count ≡ index + suc count = omega in
+    subst (λ i. Reached bytes i 6) moved (
+      past_ascii count bytes (suc index) (omega only fits)
+        (λ i low high. each i (omega only low) (omega only high)) next)
+
+-- ---- What a state says of the bytes so far
+
+afresh : (bytes : List ℕ) (previous : ℕ) → passes bytes 0 previous ≡ is_utf8 bytes
+afresh [] _ = refl
+afresh (_ ∷ _) _ = refl
+
+abbrev next_count : (count byte : ℕ) → ℕ
+next_count count byte = cond (eqb count 0) (following byte) (count - 1)
+
+glued : (front back : List ℕ) (count previous : ℕ)
+    → passes front count previous ≡ true
+    → passes (front ++ back) count previous ≡ is_utf8 back
+glued [] back _ previous h = grind only (h, afresh back previous)
+glued (byte ∷ front) back count _ h =
+    grind only (h, glued front back (next_count count byte) byte (grind only h))
+
+begun : (bytes : List ℕ) (index : ℕ) → index ≤ length bytes → is_utf8 (take index bytes) ≡ true → Reached bytes index 6
+begun bytes index fits h = (fits, (refl, omega), λ more. glued (take index bytes) more 0 0 h)
+
+ends_well : (state : ℕ) → IsState state → accepts state [] ≡ eqb state 6
+ends_well state is_state =
+    let all = of_all_below 49 (λ s. not (eqb (s % 6) 0) || cond (eqb s 6) (accepts s []) (not (accepts s []))) refl state
+      (omega only is_state) in
+    grind only (all, is_state)
+
+at_valid : (bytes : List ℕ) (index state : ℕ) → Reached bytes index state → is_utf8 (take index bytes) ≡ eqb state 6
+at_valid bytes index state it =
+    ap is_utf8 (sym (append-nil (take index bytes))) ∙ it.2 [] ∙ ends_well state it.1
+
+dead : (bytes : List ℕ) (index longer : ℕ) → Reached bytes index 0 → index ≤ longer → is_utf8 (take longer bytes) ≡ false
+dead bytes index longer it low =
+    let split : take longer bytes ≡ take index bytes ++ take (longer - index) (drop index bytes) =
+      ap (λ n. take n bytes) (omega only low) ∙ take-add index (longer - index) bytes in
+    ap is_utf8 split ∙ it.2 (take (longer - index) (drop index bytes))
+
+not_utf8 : (bytes : List ℕ) → is_utf8 bytes ≡ false → ¬ (IsUtf8 bytes)
+not_utf8 bytes h u = absurd (grind only (h, test_in u))
+
+low_bits : (n : ℕ) → n ≤ 48 → bit_and n 63 ≡ n
+low_bits n small = bit_and-two-pow-sub-one 6 n ∙ omega only small
+
+-- Byte `j` of the `n` bytes from `index`.
+window : (bytes : List ℕ) (index n j : ℕ) → j < n → index + n ≤ length bytes
+    → get_elem? (take n (drop index bytes)) j ≡ some (byte_at bytes (index + j))
+window bytes index n j low fits =
+    at_take (drop index bytes) n j low
+    ∙ get_elem?-eq-get_or (drop index bytes) 0xff {n = j} (grind only (length-drop index bytes, low, fits))
+    ∙ ap some (get_or-drop index bytes j 0xff)
+
+skipped : (bytes : List ℕ) (from r : ℕ)
+    → Reached bytes from 6
+    → from ≤ r
+    → r ≤ length bytes
+    → ((i : ℕ) → from ≤ i → i < r → byte_at bytes i < 0x80)
+    → Reached bytes r 6 × Marked bytes r
+skipped bytes from r before low fits each =
+    let after = past_ascii (r - from) bytes from (omega only (fits, low)) (λ i l h. each i l (omega only (h, low))) before in
+    let at : Reached bytes r 6 = subst (λ i. Reached bytes i 6) (omega only low) after in
+    (at, (fits, at_valid bytes r 6 at))
+
+-- The `n` bytes from `index`, which are ASCII.
+chunk_ascii : (bytes chunk : List ℕ) (index n : ℕ)
+    → 0 < n
+    → n ≤ length (drop index bytes)
+    → chunk ≡ take n (drop index bytes)
+    → length chunk ≡ n
+    → IsAscii chunk
+    → index + n ≤ length bytes × ((i : ℕ) → index ≤ i → i < index + n → byte_at bytes i < 0x80)
+chunk_ascii bytes chunk index n positive long is size all =
+    let fits : index + n ≤ length bytes = grind only (length-drop index bytes, long, positive) in
+    (fits, λ i low high.
+      let at = window bytes index n (i - index) (omega only (low, high)) fits in
+      let same : index + (i - index) ≡ i = omega only low in
+      all (i - index) (byte_at bytes i) (omega only (size, low, high))
+        (cc only (is, at, same)))
+
+-- ---- The goals
+
+pub skip_ascii-pairs-preserved {𝓁} : skip_ascii-pairs-preserved-goal {𝓁}
+skip_ascii-pairs-preserved known =
+    let b = known.args.b.now in
+    let index = known.pairs.index in
+    let inv = known.pairs.invariant in
+    let got = rw known.in-Some.is at known.first_chunk.ensures.value in
+    let rest = known.split_at.ensures.rest in
+    let run = chunk_ascii b known.in-Some.field-0.now index 32 omega
+      (subst (λ l. 32 ≤ length l) rest got.0) (got.1 ∙ ap (take 32) rest) known.ranges-c.c-length
+      (known.is_ascii.ensures.value.0 known.if-not-is_ascii.is) in
+    (omega only (inv.0, known.index.is), omega only (run.0, known.index.is),
+      λ i low high.
+        let ways : i < index ⊎ index ≤ i = omega in
+        elim ways [
+          | inl before ↦ inv.2 i low before
+          | inr after ↦ run.1 i after (omega only (high, known.index.is))
+        ])
+
+pub skip_ascii-returns-clause-ascii {𝓁} : skip_ascii-returns-clause-ascii-goal {𝓁}
+skip_ascii-returns-clause-ascii known =
+    let b = known.args.b.now in
+    let index = known.pairs.index in
+    let inv = known.pairs.invariant in
+    elim known.after-match-first_chunk-2.branch [
+      | inl way ↦ elim way.if-is_ascii.branch [
+          | inl more ↦
+              let got = rw way.in-Some-first_chunk.is at known.first_chunk-2.ensures.value in
+              let rest = known.split_at-2.ensures.rest in
+              let run = chunk_ascii b way.in-Some-first_chunk.field-0.now index 16 omega
+                (subst (λ l. 16 ≤ length l) rest got.0) (got.1 ∙ ap (take 16) rest) way.ranges-c.c-length
+                (way.is_ascii-in-Some.ensures.value.0 more.if-is_ascii.is) in
+              λ i low high.
+                let end : known.after-match-first_chunk-2.index ≡ index + 16 =
+                  way.index-is ∙ more.index-is ∙ more.index.is in
+                let ways : i < index ⊎ index ≤ i = omega in
+                elim ways [
+                  | inl before ↦ inv.2 i low before
+                  | inr after ↦ run.1 i after (omega only (high, end))
+                ]
+          | inr same ↦ λ i low high. inv.2 i low (omega only (high, way.index-is, same.index-is))
+        ]
+      | inr way ↦ λ i low high. inv.2 i low (omega only (high, way.index-is))
+    ]
+
+pub rescan-bytes-init {𝓁} : rescan-bytes-init-goal {𝓁}
+rescan-bytes-init known =
+    let b = known.args.b.now in
+    let from = known.args.from in
+    let ok = test_in known.requires.valid in
+    (begun b from known.requires.unnamed-1 ok, omega, omega, (known.requires.unnamed-1, ok),
+      λ longer low high. absurd (omega only (low, high)))
+
+pub rescan-bytes-preserved {𝓁} : rescan-bytes-preserved-goal {𝓁}
+rescan-bytes-preserved known =
+    let b = known.args.b.now in
+    let index = known.bytes.index in
+    let inv = known.bytes.invariant in
+    let inside : index < length b = omega only (known.bytes-test.is, known.len.ensures.value) in
+    let is_byte : known.element-b.value ≡ byte_at b index = cc only (known.element-b.is, get_elem?-eq-get_or b 0xff inside) in
+    let after : Reached b (index + 1) known.state.result =
+      advance {𝓁} b index known.bytes.state known.element-b.value known.element-value.value known.state.result inv.0 inside
+        is_byte known.ranges-b.value known.element-value.is known.state.is in
+    let reached : Reached b known.index.result known.state.result = subst (λ i. Reached b i known.state.result) (sym known.index.is) after in
+    let valid = at_valid b known.index.result known.state.result reached in
+    elim known.if-state-eq6.branch [
+      | inl way ↦ rw way.last-is (
+          reached, omega only way.if-state-eq6.is, omega, (reached.0, valid ∙ ap (λ s. eqb s 6) way.if-state-eq6.is),
+          λ longer low high. absurd (omega only (low, high)))
+      | inr way ↦ rw way.last-is (
+          reached, way.if-state-eq0.is, omega only (inv.2, known.index.is), inv.3,
+          λ longer low high.
+            let ways : longer ≤ index ⊎ (longer ≡ known.index.result) = omega only (high, known.index.is) in
+            elim ways [
+              | inl before ↦ inv.4 longer low before
+              | inr at ↦ rw at (valid ∙ grind only way.if-state-eq6.is)
+            ])
+    ]
+
+pub rescan-returns {𝓁} : rescan-returns-goal {𝓁}
+rescan-returns known =
+    let b = known.args.b.now in
+    let index = known.bytes.index in
+    let inv = known.bytes.invariant in
+    (inv.3.0, test_out _ inv.3.1,
+      λ longer low high. not_utf8 _ (elim known.after-bytes.branch [
+        | inl way ↦
+            let inside : index < length b = omega only (way.bytes-test.is, known.len.ensures.value) in
+            let is_byte : way.element-b.value ≡ byte_at b index = cc only (way.element-b.is, get_elem?-eq-get_or b 0xff inside) in
+            let after : Reached b (index + 1) 0 =
+              advance {𝓁} b index known.bytes.state way.element-b.value way.element-value.value 0 inv.0 inside
+                is_byte way.ranges-b.value way.element-value.is (sym way.if-state-eq0.is ∙ way.state.is) in
+            let ways : longer ≤ index ⊎ index + 1 ≤ longer = omega in
+            elim ways [
+              | inl before ↦ inv.4 longer low before
+              | inr past ↦ dead b (index + 1) longer after past
+            ]
+        | inr way ↦ inv.4 longer low (omega only (high, way.bytes-test.is, known.len.ensures.value))
+      ]))
+
+whole : (bytes : List ℕ) (n : ℕ) → IsLongestValid bytes n → n ≡ length bytes → IsUtf8 bytes
+whole bytes n it all = subst IsUtf8 (ap (λ k. take k bytes) all ∙ take-length bytes) it.1
+
+short : (bytes : List ℕ) (n : ℕ) → IsLongestValid bytes n → ¬ (n ≡ length bytes) → ¬ (IsUtf8 bytes)
+short bytes n it other u = it.2 (length bytes) (omega only (it.0, other)) omega (subst IsUtf8 (sym (take-length bytes)) u)
+
+pub as_text-from_utf8_unchecked-requires {𝓁} : as_text-from_utf8_unchecked-requires-goal {𝓁}
+as_text-from_utf8_unchecked-requires known =
+    whole known.args.b.now _ known.valid_prefix.ensures.value (known.if-valid_prefix-len.is ∙ known.len.ensures.value)
+
+pub as_text-returns {𝓁} : as_text-returns-goal {𝓁}
+as_text-returns known =
+    let b = known.args.b.now in
+    let lv = known.valid_prefix.ensures.value in
+    elim known.if-valid_prefix-len.branch [
+      | inl way ↦ rw way.value-is (
+          whole b _ lv (way.if-valid_prefix-len.is ∙ known.len.ensures.value), way.from_utf8_unchecked.ensures.value)
+      | inr way ↦ rw way.value-is (short b _ lv (λ e. way.if-valid_prefix-len.is (e ∙ sym known.len.ensures.value)))
+    ]
+
+pub into_text-from_utf8_unchecked-requires {𝓁} : into_text-from_utf8_unchecked-requires-goal {𝓁}
+into_text-from_utf8_unchecked-requires known =
+    let same : known.deref.result.now ≡ known.args.b = known.deref.ensures.value in
+    let lv = subst (λ l. IsLongestValid l known.valid_prefix.result) same known.valid_prefix.ensures.value in
+    whole known.args.b _ lv (known.if-valid_prefix-len.is ∙ known.len.ensures.value)
+
+pub into_text-returns {𝓁} : into_text-returns-goal {𝓁}
+into_text-returns known =
+    let b = known.args.b in
+    let same : known.deref.result.now ≡ b = known.deref.ensures.value in
+    let lv = subst (λ l. IsLongestValid l known.valid_prefix.result) same known.valid_prefix.ensures.value in
+    elim known.if-valid_prefix-len.branch [
+      | inl way ↦ rw way.value-is (
+          whole b _ lv (way.if-valid_prefix-len.is ∙ known.len.ensures.value), way.from_utf8_unchecked.ensures.value)
+      | inr way ↦ rw way.value-is (short b _ lv (λ e. way.if-valid_prefix-len.is (e ∙ sym known.len.ensures.value)), refl)
+    ]
+
+pub valid_prefix-block-init {𝓁} : valid_prefix-block-init-goal {𝓁}
+valid_prefix-block-init known =
+    let b = known.args.b.now in
+    let inv = known.blocks.invariant in
+    let index = known.if-state-eq6.index in
+    let state = known.blocks.state in
+    let ready : Reached b index state × Marked b known.if-state-eq6.mark = elim known.if-state-eq6.branch [
+      | inl way ↦
+          let s = way.skip_ascii-index.ensures in
+          let six = way.if-state-eq6.is in
+          let r = skipped b known.blocks.index _ (subst (Reached b known.blocks.index) six inv.0) s.inside.0 s.inside.1 s.ascii in
+          rw (way.index-is, way.mark-is, six) r
+      | inr way ↦ rw (way.index-is, way.mark-is) (inv.0, inv.2)
+    ] in
+    let got = rw known.in-Some.is at known.first_chunk-block.ensures.value in
+    let rest = known.split_at.ensures.rest in
+    let long : 16 ≤ length (drop index b) = subst (λ l. 16 ≤ length l) rest got.0 in
+    let fits : index + 16 ≤ length b = grind only (length-drop index b, long) in
+    let low = low_bits state inv.0.1.1 in
+    (subst (Reached b (index + 0)) (sym low) (subst (λ i. Reached b i state) omega ready.0), omega, fits,
+      got.1 ∙ ap (take 16) rest, ready.1)
+
+pub valid_prefix-block-preserved {𝓁} : valid_prefix-block-preserved-goal {𝓁}
+valid_prefix-block-preserved known =
+    let b = known.args.b.now in
+    let index = known.if-state-eq6.index in
+    let k = known.block.k in
+    let inv = known.block.invariant in
+    let inside : index + k < length b = omega only (inv.2, known.block-test.is) in
+    let at = window b index 16 k known.block-test.is inv.2 in
+    let is_byte : known.element-block.value ≡ byte_at b (index + k) = cc only (known.element-block.is, inv.3, at) in
+    let next = bit_and known.shifted.result 63 in
+    let after =
+      advance {𝓁} b (index + k) (bit_and known.block.shifted 63) known.element-block.value known.element-value.value next
+        inv.0 inside is_byte known.ranges-block-3.value known.element-value.is (ap (λ x. bit_and x 63) known.shifted.is) in
+    (subst (λ i. Reached b i next) (omega only known.k.is) after, omega only (known.k.is, known.block-test.is), inv.2, inv.3,
+      inv.4)
+
+pub valid_prefix-rescan-requires-clause-valid {𝓁} : valid_prefix-rescan-requires-clause-valid-goal {𝓁}
+valid_prefix-rescan-requires-clause-valid known = test_out _ known.block.invariant.4.1
+
+pub valid_prefix-tail-init {𝓁} : valid_prefix-tail-init-goal {𝓁}
+valid_prefix-tail-init known =
+    let b = known.args.b.now in
+    let inv = known.blocks.invariant in
+    let state = known.blocks.state in
+    let ready : Reached b known.after-blocks.index state × Marked b known.after-blocks.mark = elim known.after-blocks.branch [
+      | inl way ↦ rw (way.index-is, way.mark-is) (elim way.if-state-eq6.branch [
+          | inl w ↦
+              let s = w.skip_ascii-index.ensures in
+              let six = w.if-state-eq6.is in
+              let r = skipped b known.blocks.index _ (subst (Reached b known.blocks.index) six inv.0) s.inside.0 s.inside.1 s.ascii in
+              rw (w.index-is, w.mark-is, six) r
+          | inr w ↦ rw (w.index-is, w.mark-is) (inv.0, inv.2)
+        ])
+      | inr way ↦ rw (way.index-is, way.mark-is) (inv.0, inv.2)
+    ] in
+    (subst (Reached b known.after-blocks.index) (sym (low_bits state inv.0.1.1)) ready.0, ready.1)
+
+pub valid_prefix-tail-preserved {𝓁} : valid_prefix-tail-preserved-goal {𝓁}
+valid_prefix-tail-preserved known =
+    let b = known.args.b.now in
+    let inv = known.tail.invariant in
+    let index = known.tail.index in
+    let inside : index < length b = omega only (known.tail-test.is, known.len-len.ensures.value) in
+    let is_byte : known.element-b.value ≡ byte_at b index = cc only (known.element-b.is, get_elem?-eq-get_or b 0xff inside) in
+    let next = bit_and known.shifted.result 63 in
+    let after =
+      advance {𝓁} b index (bit_and known.tail.shifted 63) known.element-b.value known.element-value.value next inv.0 inside
+        is_byte known.ranges-b.value known.element-value.is (ap (λ x. bit_and x 63) known.shifted.is) in
+    (subst (λ i. Reached b i next) (sym known.index.is) after, inv.1)
+
+pub valid_prefix-rescan-else-shifted-eq6-requires-clause-valid {𝓁} :
+    valid_prefix-rescan-else-shifted-eq6-requires-clause-valid-goal {𝓁}
+valid_prefix-rescan-else-shifted-eq6-requires-clause-valid known = test_out _ known.tail.invariant.1.1
+
+pub valid_prefix-returns {𝓁} : valid_prefix-returns-goal {𝓁}
+valid_prefix-returns known =
+    let b = known.args.b.now in
+    elim known.if-shifted-eq6.branch [
+      | inl way ↦
+          let inv = known.tail.invariant in
+          let end : known.tail.index ≡ length b = omega only (inv.0.0, known.tail-test.is, known.len-len.ensures.value) in
+          let valid = at_valid b known.tail.index _ inv.0 ∙ ap (λ s. eqb s 6) way.if-shifted-eq6.is in
+          rw (way.value-is, known.len-len.ensures.value) (
+            omega, subst (λ i. IsUtf8 (take i b)) end (test_out _ valid), λ longer low high. absurd (omega only (low, high)))
+      | inr way ↦ rw way.value-is way.rescan-else-shifted-eq6.ensures.value
+    ]

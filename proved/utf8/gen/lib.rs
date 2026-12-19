@@ -7,9 +7,9 @@
 #[inline]
 pub fn utf8_lossy(bytes: Vec<u8>) -> String
 {
-    match String::from_utf8(bytes) {
+    match into_text(bytes) {
         Ok(text) => text,
-        Err(e) => replace_bad(e.as_bytes()),
+        Err(back) => replace_bad(&back),
     }
 }
 
@@ -243,5 +243,168 @@ fn spelled(cp: u32, least: u32) -> char
     match char::from_u32(cp) {
         Some(c) => c,
         None => '\u{fffd}',
+    }
+}
+
+const ERROR: u64 = 0;
+
+const BETWEEN: u64 = 6;
+
+// Row `c` holds at bit `s` the six-bit state after `c` in state `s`: 0 is a fault, 6 is between characters.
+const ROWS: [u64; 256] = [
+    0x180, 0x180, 0x180, 0x180,
+    0x180, 0x180, 0x180, 0x180,
+    0x180, 0x180, 0x180, 0x180,
+    0x180, 0x180, 0x180, 0x180,
+    0x180, 0x180, 0x180, 0x180,
+    0x180, 0x180, 0x180, 0x180,
+    0x180, 0x180, 0x180, 0x180,
+    0x180, 0x180, 0x180, 0x180,
+    0x180, 0x180, 0x180, 0x180,
+    0x180, 0x180, 0x180, 0x180,
+    0x180, 0x180, 0x180, 0x180,
+    0x180, 0x180, 0x180, 0x180,
+    0x180, 0x180, 0x180, 0x180,
+    0x180, 0x180, 0x180, 0x180,
+    0x180, 0x180, 0x180, 0x180,
+    0x180, 0x180, 0x180, 0x180,
+    0x180, 0x180, 0x180, 0x180,
+    0x180, 0x180, 0x180, 0x180,
+    0x180, 0x180, 0x180, 0x180,
+    0x180, 0x180, 0x180, 0x180,
+    0x180, 0x180, 0x180, 0x180,
+    0x180, 0x180, 0x180, 0x180,
+    0x180, 0x180, 0x180, 0x180,
+    0x180, 0x180, 0x180, 0x180,
+    0x180, 0x180, 0x180, 0x180,
+    0x180, 0x180, 0x180, 0x180,
+    0x180, 0x180, 0x180, 0x180,
+    0x180, 0x180, 0x180, 0x180,
+    0x180, 0x180, 0x180, 0x180,
+    0x180, 0x180, 0x180, 0x180,
+    0x180, 0x180, 0x180, 0x180,
+    0x180, 0x180, 0x180, 0x180,
+    0x1200c012306000, 0x1200c012306000, 0x1200c012306000, 0x1200c012306000,
+    0x1200c012306000, 0x1200c012306000, 0x1200c012306000, 0x1200c012306000,
+    0x1200c012306000, 0x1200c012306000, 0x1200c012306000, 0x1200c012306000,
+    0x1200c012306000, 0x1200c012306000, 0x1200c012306000, 0x1200c012306000,
+    0x48c012306000, 0x48c012306000, 0x48c012306000, 0x48c012306000,
+    0x48c012306000, 0x48c012306000, 0x48c012306000, 0x48c012306000,
+    0x48c012306000, 0x48c012306000, 0x48c012306000, 0x48c012306000,
+    0x48c012306000, 0x48c012306000, 0x48c012306000, 0x48c012306000,
+    0x480312306000, 0x480312306000, 0x480312306000, 0x480312306000,
+    0x480312306000, 0x480312306000, 0x480312306000, 0x480312306000,
+    0x480312306000, 0x480312306000, 0x480312306000, 0x480312306000,
+    0x480312306000, 0x480312306000, 0x480312306000, 0x480312306000,
+    0x480312306000, 0x480312306000, 0x480312306000, 0x480312306000,
+    0x480312306000, 0x480312306000, 0x480312306000, 0x480312306000,
+    0x480312306000, 0x480312306000, 0x480312306000, 0x480312306000,
+    0x480312306000, 0x480312306000, 0x480312306000, 0x480312306000,
+    0x0, 0x0, 0x300, 0x300,
+    0x300, 0x300, 0x300, 0x300,
+    0x300, 0x300, 0x300, 0x300,
+    0x300, 0x300, 0x300, 0x300,
+    0x300, 0x300, 0x300, 0x300,
+    0x300, 0x300, 0x300, 0x300,
+    0x300, 0x300, 0x300, 0x300,
+    0x300, 0x300, 0x300, 0x300,
+    0x780, 0x480, 0x480, 0x480,
+    0x480, 0x480, 0x480, 0x480,
+    0x480, 0x480, 0x480, 0x480,
+    0x480, 0x900, 0x480, 0x480,
+    0xa80, 0x600, 0x600, 0x600,
+    0xc00, 0x0, 0x0, 0x0,
+    0x0, 0x0, 0x0, 0x0,
+    0x0, 0x0, 0x0, 0x0,
+];
+
+/// How many bytes `b` starts with that are UTF-8, as std's `Utf8Error::valid_up_to` counts.
+#[inline(never)]
+pub fn valid_prefix(b: &[u8]) -> usize
+{
+    let len = b.len();
+    let (mut index, mut state, mut mark) = (0, BETWEEN, 0);
+    'blocks: while len - index >= 16 {
+        if state == BETWEEN {
+            index = skip_ascii(b, index);
+            mark = index;
+        }
+        let Some(block) = b.split_at(index).1.first_chunk::<16>() else { break };
+        // A step waits only for the shift: the bits above the state stay until the block ends.
+        let mut shifted = state;
+        let mut k = 0;
+        'block: while k < 16 {
+            shifted = ROWS[block[k] as usize] >> (shifted & 63);
+            k += 1;
+        }
+        state = shifted & 63;
+        if state == ERROR {
+            return rescan(b, mark);
+        }
+        index += 16;
+    }
+    let mut shifted = state;
+    'tail: while index < len {
+        shifted = ROWS[b[index] as usize] >> (shifted & 63);
+        index += 1;
+    }
+    if shifted & 63 == BETWEEN { len } else { rescan(b, mark) }
+}
+
+/// Where the run of ASCII from `from` ends, to a multiple of 16 bytes.
+#[inline]
+fn skip_ascii(b: &[u8], from: usize) -> usize
+{
+    let mut index = from;
+    'pairs: while let Some(c) = b.split_at(index).1.first_chunk::<32>() {
+        if !c.is_ascii() {
+            break;
+        }
+        index += 32;
+    }
+    if let Some(c) = b.split_at(index).1.first_chunk::<16>() {
+        if c.is_ascii() {
+            index += 16;
+        }
+    }
+    index
+}
+
+/// `valid_prefix` of bytes whose first `from` are UTF-8, a byte at a time.
+#[inline(never)]
+fn rescan(b: &[u8], from: usize) -> usize
+{
+    let (mut last, mut state, mut index) = (from, BETWEEN, from);
+    'bytes: while index < b.len() {
+        state = (ROWS[b[index] as usize] >> state) & 63;
+        index += 1;
+        if state == BETWEEN {
+            last = index;
+        } else if state == ERROR {
+            break;
+        }
+    }
+    last
+}
+
+/// The bytes as text, if they are UTF-8.
+#[inline]
+pub fn as_text(b: &[u8]) -> Option<&str>
+{
+    if valid_prefix(b) == b.len() {
+        Some(unsafe { std::str::from_utf8_unchecked(b) })
+    } else {
+        None
+    }
+}
+
+/// The bytes as text if they are UTF-8, else the bytes back.
+#[inline]
+pub fn into_text(b: Vec<u8>) -> Result<String, Vec<u8>>
+{
+    if valid_prefix(&b) == b.len() {
+        Ok(unsafe { String::from_utf8_unchecked(b) })
+    } else {
+        Err(b)
     }
 }
