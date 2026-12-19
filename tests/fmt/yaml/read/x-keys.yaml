@@ -1,0 +1,6 @@
+1: a
+? [x, {y: z}]
+: b
+null: c
+true: d
+1.5: e

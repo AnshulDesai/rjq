@@ -1,0 +1,11 @@
+- !!str 1
+- !!float 2
+- ! 3
+- !foo 4
+- !!int 0x10
+- !!bool TRUE
+- !!null Null
+- !<tag:yaml.org,2002:int> 5
+- !!str
+- &a
+- !!float .nan
