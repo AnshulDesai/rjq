@@ -47,3 +47,14 @@ The options above follow jaq 3.2 except in these places.
 | Errors for missing files and bad options | `Error: x: No such file or directory (os error 2)` | `jq: error: Could not open x: No such file or directory` | jq's wording |
 | Mode of a new `-o` file | 0600 | 0666 minus the umask, or the old file's mode | As a shell redirect; jaq's comes from its temp file |
 | Colored output | YAML is colored too | only JSON is colored | The format writers have no color support yet |
+| TOML dates and times (`d = 1979-05-27T07:32:00Z`, `t = 07:32`) | fails with `invalid number` | reads each as a string with its source text | TOML 1.0 requires them; a string keeps the exact text, and `--to toml` writes it back quoted |
+| TOML `+0x1F`, `+0o7`, `+0b1` | reads them | `invalid number` | TOML allows a sign only on decimal numbers |
+| TOML DEL (U+007F) in a comment | accepted | `unexpected character found` | TOML forbids control characters in comments |
+| TOML floats in JSON output | `1e300`, `5e22`, `Infinity`, `NaN` | `1e+300`, `5e+22`, `1.7976931348623157e+308`, `null` | rjq prints numbers as jq does; floats without an exponent keep jaq's text (`1.0`, `1000.0`) |
+| Numbers in `--to toml` / `--to xml` | jaq's number text (`1e3` stays `1e3`) | jq's number text (`1E+3`); infinities and NaN still write as `inf`, `-inf`, `nan` in TOML | Same printer as rjq's JSON output |
+| `--to toml` with an empty key (`{"": 1}`) | writes ` = 1` and `[]`, which isn't valid TOML | writes `"" = 1` and `[""]` | jaq writes empty keys bare |
+| XML mismatched or unclosed tag errors | position `(at 1:1)` for any tag without a prefix | the tag's real line and column | jaq takes the position of the empty prefix |
+| XML elements nested deeper than 10000 | crashes with a stack overflow (from about 10000 levels) | `elements nest deeper than 10000` | The same limit as jq's JSON parser |
+| `--to xml` of `{"xmldecl": {"standalone": true}}`, as `--from xml` reads `standalone="yes"` | fails: `invalid entry in attribute object` | writes `standalone="yes"` (`"no"` for false) | jaq can't write back what it reads |
+| `--to xml` attribute values containing `"` | writes `x="say "hi""`, which isn't well-formed | writes `x='say "hi"'` when the value has no `'` | Values are raw text, so only the quote can change |
+| `--to xml` error messages | `invalid entry in tac object: {""x"": 1}` | `invalid entry in tac object: {"x": 1}` | jaq quotes the key twice |

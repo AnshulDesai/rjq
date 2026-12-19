@@ -1,0 +1,4 @@
+h = 0xDEADbeef
+o = 0o755
+b = 0b1101
+h2 = 0x0000_00ff

@@ -1,0 +1,6 @@
+# top
+a = [ # open
+  1, # one
+] # close
+[t] # table
+b = {x = 1} # inline

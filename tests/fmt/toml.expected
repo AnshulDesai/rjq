@@ -1,0 +1,1467 @@
+== aot-after-table.toml --from toml -c .
+-- error
+redefinition of table `a`
+== aot-after-table.toml --from toml --to toml .
+-- error
+redefinition of table `a`
+== aot-basic.toml --from toml -c .
+{"a":[{"x":1},{"x":2}]}
+-- ok
+== aot-basic.toml --from toml --to toml .
+[[a]]
+x = 1
+
+[[a]]
+x = 2
+-- ok
+== aot-empty.toml --from toml -c .
+{"a":[{},{}]}
+-- ok
+== aot-empty.toml --from toml --to toml .
+[[a]]
+
+[[a]]
+-- ok
+== aot-mixed-close.toml --from toml -c .
+-- error
+expected a right bracket, found whitespace
+== aot-mixed-close.toml --from toml --to toml .
+-- error
+expected a right bracket, found whitespace
+== aot-nested.toml --from toml -c .
+{"a":[{"b":[{"x":1},{"x":2}]},{"b":[{"x":3}]}]}
+-- ok
+== aot-nested.toml --from toml --to toml .
+[[a]]
+
+[[a.b]]
+x = 1
+
+[[a.b]]
+x = 2
+
+[[a]]
+
+[[a.b]]
+x = 3
+-- ok
+== aot-over-inline-array.toml --from toml -c .
+-- error
+duplicate key: `a`
+== aot-over-inline-array.toml --from toml --to toml .
+-- error
+duplicate key: `a`
+== aot-over-value.toml --from toml -c .
+-- error
+duplicate key: `a`
+== aot-over-value.toml --from toml --to toml .
+-- error
+duplicate key: `a`
+== aot-redefine.toml --from toml -c .
+-- error
+table redefined as array
+== aot-redefine.toml --from toml --to toml .
+-- error
+table redefined as array
+== aot-spaced.toml --from toml -c .
+-- error
+expected a table key, found a left bracket
+== aot-spaced.toml --from toml --to toml .
+-- error
+expected a table key, found a left bracket
+== aot-subtable.toml --from toml -c .
+{"a":[{"b":{"x":1}},{"b":{"x":2}}]}
+-- ok
+== aot-subtable.toml --from toml --to toml .
+[[a]]
+
+[a.b]
+x = 1
+
+[[a]]
+
+[a.b]
+x = 2
+-- ok
+== aot-then-table.toml --from toml -c .
+-- error
+redefinition of table `a`
+== aot-then-table.toml --from toml --to toml .
+-- error
+redefinition of table `a`
+== aot-unclosed.toml --from toml -c .
+-- error
+expected a right bracket, found a newline
+== aot-unclosed.toml --from toml --to toml .
+-- error
+expected a right bracket, found a newline
+== arr-basic.toml --from toml -c .
+{"a":[1,2,3],"b":[],"c":["x","y"]}
+-- ok
+== arr-basic.toml --from toml --to toml .
+a = [1, 2, 3]
+b = []
+c = ["x", "y"]
+-- ok
+== arr-deep-ok.toml --from toml -c .
+{"a":[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]}
+-- ok
+== arr-deep-ok.toml --from toml --to toml .
+a = [[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]
+-- ok
+== arr-double-comma.toml --from toml -c .
+-- error
+expected a value, found a comma
+== arr-double-comma.toml --from toml --to toml .
+-- error
+expected a value, found a comma
+== arr-mixed.toml --from toml -c .
+{"a":[1,"two",3.0,true,[4],{"k":5}]}
+-- ok
+== arr-mixed.toml --from toml --to toml .
+a = [1, "two", 3.0, true, [4], {k = 5}]
+-- ok
+== arr-multiline.toml --from toml -c .
+{"a":[1,2]}
+-- ok
+== arr-multiline.toml --from toml --to toml .
+a = [1, 2]
+-- ok
+== arr-nested.toml --from toml -c .
+{"a":[[1,2],[[3]],[]]}
+-- ok
+== arr-nested.toml --from toml --to toml .
+a = [[1, 2], [[3]], []]
+-- ok
+== arr-no-comma.toml --from toml -c .
+-- error
+expected a right bracket, found an identifier
+== arr-no-comma.toml --from toml --to toml .
+-- error
+expected a right bracket, found an identifier
+== arr-of-inline.toml --from toml -c .
+{"points":[{"x":1,"y":2},{"x":3,"y":4}]}
+-- ok
+== arr-of-inline.toml --from toml --to toml .
+[[points]]
+x = 1
+y = 2
+
+[[points]]
+x = 3
+y = 4
+-- ok
+== arr-only-comma.toml --from toml -c .
+-- error
+expected a value, found a comma
+== arr-only-comma.toml --from toml --to toml .
+-- error
+expected a value, found a comma
+== arr-too-deep.toml --from toml -c .
+-- error
+input exceeds the maximum allowed nesting depth
+== arr-too-deep.toml --from toml --to toml .
+-- error
+input exceeds the maximum allowed nesting depth
+== arr-trailing-comma.toml --from toml -c .
+{"a":[1,2]}
+-- ok
+== arr-trailing-comma.toml --from toml --to toml .
+a = [1, 2]
+-- ok
+== arr-unclosed-eof.toml --from toml -c .
+-- error
+unexpected eof encountered
+== arr-unclosed-eof.toml --from toml --to toml .
+-- error
+unexpected eof encountered
+== arr-unclosed.toml --from toml -c .
+-- error
+expected a right bracket, found eof
+== arr-unclosed.toml --from toml --to toml .
+-- error
+expected a right bracket, found eof
+== bare-value.toml --from toml -c .
+-- error
+invalid TOML value, did you mean to use a quoted string?
+== bare-value.toml --from toml --to toml .
+-- error
+invalid TOML value, did you mean to use a quoted string?
+== blank-lines.toml --from toml -c .
+{}
+-- ok
+== blank-lines.toml --from toml --to toml .
+-- ok
+== bom.toml --from toml -c .
+{"a":1}
+-- ok
+== bom.toml --from toml --to toml .
+a = 1
+-- ok
+== bool-caps.toml --from toml -c .
+-- error
+invalid TOML value, did you mean to use a quoted string?
+== bool-caps.toml --from toml --to toml .
+-- error
+invalid TOML value, did you mean to use a quoted string?
+== bool.toml --from toml -c .
+{"a":true,"b":false}
+-- ok
+== bool.toml --from toml --to toml .
+a = true
+b = false
+-- ok
+== cargo.toml --from toml -c .
+{"package":{"name":"rjq","version":"0.1.0","edition":"2021","authors":["A <a@b.c>"]},"dependencies":{"serde":{"version":"1","features":["derive"]}},"profile":{"release":{"lto":true,"codegen-units":1}},"bin":[{"name":"rjq","path":"src/main.rs"}]}
+-- ok
+== cargo.toml --from toml --to toml .
+[package]
+name = "rjq"
+version = "0.1.0"
+edition = "2021"
+authors = ["A <a@b.c>"]
+
+[dependencies]
+
+[dependencies.serde]
+version = "1"
+features = ["derive"]
+
+[profile]
+
+[profile.release]
+lto = true
+codegen-units = 1
+
+[[bin]]
+name = "rjq"
+path = "src/main.rs"
+-- ok
+== comment-control.toml --from toml -c .
+-- error
+unexpected character found: ``
+== comment-control.toml --from toml --to toml .
+-- error
+unexpected character found: ``
+== comment-del.toml --from toml -c .
+-- error
+unexpected character found: ``
+== comment-del.toml --from toml --to toml .
+-- error
+unexpected character found: ``
+== comment-everywhere.toml --from toml -c .
+{"a":[1],"t":{"b":{"x":1}}}
+-- ok
+== comment-everywhere.toml --from toml --to toml .
+a = [1]
+
+[t]
+
+[t.b]
+x = 1
+-- ok
+== comment-only.toml --from toml -c .
+{}
+-- ok
+== comment-only.toml --from toml --to toml .
+-- ok
+== comment-tab.toml --from toml -c .
+{"a":1}
+-- ok
+== comment-tab.toml --from toml --to toml .
+a = 1
+-- ok
+== crlf.toml --from toml -c .
+{"a":1,"b":"x","t":{"c":2}}
+-- ok
+== crlf.toml --from toml --to toml .
+a = 1
+b = "x"
+
+[t]
+c = 2
+-- ok
+== dt-as-key.toml --from toml -c .
+{"1979-05-27":1}
+-- ok
+== dt-as-key.toml --from toml --to toml .
+1979-05-27 = 1
+-- ok
+== dt-bad-day.toml --from toml -c .
+-- error
+invalid number
+== dt-bad-day.toml --from toml --to toml .
+-- error
+invalid number
+== dt-bad-hour.toml --from toml -c .
+-- error
+expected newline, found a colon
+== dt-bad-hour.toml --from toml --to toml .
+-- error
+expected newline, found a colon
+== dt-bad-minute.toml --from toml -c .
+-- error
+expected newline, found a colon
+== dt-bad-minute.toml --from toml --to toml .
+-- error
+expected newline, found a colon
+== dt-bad-month.toml --from toml -c .
+-- error
+invalid number
+== dt-bad-month.toml --from toml --to toml .
+-- error
+invalid number
+== dt-bad-offset.toml --from toml -c .
+-- error
+invalid number
+== dt-bad-offset.toml --from toml --to toml .
+-- error
+invalid number
+== dt-bad-second.toml --from toml -c .
+-- error
+expected newline, found a colon
+== dt-bad-second.toml --from toml --to toml .
+-- error
+expected newline, found a colon
+== dt-comment.toml --from toml -c .
+{"a":"1979-05-27"}
+-- ok
+== dt-comment.toml --from toml --to toml .
+a = "1979-05-27"
+-- ok
+== dt-in-array.toml --from toml -c .
+{"a":["1979-05-27","07:32:00","1979-05-27T07:32:00Z"]}
+-- ok
+== dt-in-array.toml --from toml --to toml .
+a = ["1979-05-27", "07:32:00", "1979-05-27T07:32:00Z"]
+-- ok
+== dt-leap.toml --from toml -c .
+{"a":"2000-02-29","b":"2024-02-29T12:00:00Z"}
+-- ok
+== dt-leap.toml --from toml --to toml .
+a = "2000-02-29"
+b = "2024-02-29T12:00:00Z"
+-- ok
+== dt-local.toml --from toml -c .
+{"a":"1979-05-27T07:32:00","b":"1979-05-27","c":"07:32:00","d":"00:32:00.999"}
+-- ok
+== dt-local.toml --from toml --to toml .
+a = "1979-05-27T07:32:00"
+b = "1979-05-27"
+c = "07:32:00"
+d = "00:32:00.999"
+-- ok
+== dt-lower.toml --from toml -c .
+{"a":"1979-05-27t07:32:00z"}
+-- ok
+== dt-lower.toml --from toml --to toml .
+a = "1979-05-27t07:32:00z"
+-- ok
+== dt-no-seconds.toml --from toml -c .
+{"a":"07:32","b":"1979-05-27T07:32Z"}
+-- ok
+== dt-no-seconds.toml --from toml --to toml .
+a = "07:32"
+b = "1979-05-27T07:32Z"
+-- ok
+== dt-no-t.toml --from toml -c .
+-- error
+invalid number
+== dt-no-t.toml --from toml --to toml .
+-- error
+invalid number
+== dt-offset.toml --from toml -c .
+{"a":"1979-05-27T07:32:00Z","b":"1979-05-27T00:32:00-07:00","c":"1979-05-27T00:32:00.999999+05:30"}
+-- ok
+== dt-offset.toml --from toml --to toml .
+a = "1979-05-27T07:32:00Z"
+b = "1979-05-27T00:32:00-07:00"
+c = "1979-05-27T00:32:00.999999+05:30"
+-- ok
+== dt-short-year.toml --from toml -c .
+-- error
+invalid number
+== dt-short-year.toml --from toml --to toml .
+-- error
+invalid number
+== dt-space.toml --from toml -c .
+{"a":"1979-05-27 07:32:00Z"}
+-- ok
+== dt-space.toml --from toml --to toml .
+a = "1979-05-27 07:32:00Z"
+-- ok
+== dt-trailing-dot.toml --from toml -c .
+-- error
+invalid number
+== dt-trailing-dot.toml --from toml --to toml .
+-- error
+invalid number
+== dt-trailing-x.toml --from toml -c .
+-- error
+invalid number
+== dt-trailing-x.toml --from toml --to toml .
+-- error
+invalid number
+== empty.toml --from toml -c .
+{}
+-- ok
+== empty.toml --from toml --to toml .
+-- ok
+== example.toml --from toml -c .
+{"title":"TOML Example","owner":{"name":"Tom Preston-Werner","dob":"1979-05-27T07:32:00-08:00"},"database":{"enabled":true,"ports":[8000,8001,8002],"data":[["delta","phi"],[3.14]],"temp_targets":{"cpu":79.5,"case":72.0}},"servers":{"alpha":{"ip":"10.0.0.1","role":"frontend"},"beta":{"ip":"10.0.0.2","role":"backend"}}}
+-- ok
+== example.toml --from toml --to toml .
+title = "TOML Example"
+
+[owner]
+name = "Tom Preston-Werner"
+dob = "1979-05-27T07:32:00-08:00"
+
+[database]
+enabled = true
+ports = [8000, 8001, 8002]
+data = [["delta", "phi"], [3.14]]
+
+[database.temp_targets]
+cpu = 79.5
+case = 72.0
+
+[servers]
+
+[servers.alpha]
+ip = "10.0.0.1"
+role = "frontend"
+
+[servers.beta]
+ip = "10.0.0.2"
+role = "backend"
+-- ok
+== float-bad-underscore.toml --from toml -c .
+-- error
+invalid number
+== float-bad-underscore.toml --from toml --to toml .
+-- error
+invalid number
+== float-dot-exp.toml --from toml -c .
+-- error
+invalid number
+== float-dot-exp.toml --from toml --to toml .
+-- error
+invalid number
+== float-exp-empty.toml --from toml -c .
+-- error
+invalid number
+== float-exp-empty.toml --from toml --to toml .
+-- error
+invalid number
+== float-exp-plus-empty.toml --from toml -c .
+-- error
+invalid number
+== float-exp-plus-empty.toml --from toml --to toml .
+-- error
+invalid number
+== float-exp-underscore.toml --from toml -c .
+{"a":10000000000.0,"b":1.55}
+-- ok
+== float-exp-underscore.toml --from toml --to toml .
+a = 10000000000.0
+b = 1.55
+-- ok
+== float-forms.toml --from toml -c .
+{"a":1.0,"b":3.1415,"c":-0.01,"d":5e+22,"e":1000000.0,"f":-0.02,"g":6.626e-34,"h":224617.445991}
+-- ok
+== float-forms.toml --from toml --to toml .
+a = 1.0
+b = 3.1415
+c = -0.01
+d = 5e+22
+e = 1000000.0
+f = -0.02
+g = 6.626e-34
+h = 224617.445991
+-- ok
+== float-infinity-word.toml --from toml -c .
+-- error
+invalid TOML value, did you mean to use a quoted string?
+== float-infinity-word.toml --from toml --to toml .
+-- error
+invalid TOML value, did you mean to use a quoted string?
+== float-int-valued.toml --from toml -c .
+{"a":1000.0,"b":100.0,"c":1000000000000000.0,"d":1e+16,"e":1e+17}
+-- ok
+== float-int-valued.toml --from toml --to toml .
+a = 1000.0
+b = 100.0
+c = 1000000000000000.0
+d = 1e+16
+e = 1e+17
+-- ok
+== float-leading-zero.toml --from toml -c .
+-- error
+invalid number
+== float-leading-zero.toml --from toml --to toml .
+-- error
+invalid number
+== float-no-frac.toml --from toml -c .
+-- error
+invalid number
+== float-no-frac.toml --from toml --to toml .
+-- error
+invalid number
+== float-no-int.toml --from toml -c .
+-- error
+expected a value, found a period
+== float-no-int.toml --from toml --to toml .
+-- error
+expected a value, found a period
+== float-overflow.toml --from toml -c .
+-- error
+invalid number
+== float-overflow.toml --from toml --to toml .
+-- error
+invalid number
+== float-small.toml --from toml -c .
+{"a":0.0001,"b":0.00001,"c":1e-07,"d":5e-324}
+-- ok
+== float-small.toml --from toml --to toml .
+a = 0.0001
+b = 0.00001
+c = 1e-07
+d = 5e-324
+-- ok
+== float-special.toml --from toml -c .
+{"a":1.7976931348623157e+308,"b":1.7976931348623157e+308,"c":-1.7976931348623157e+308,"d":null,"e":null,"f":null}
+-- ok
+== float-special.toml --from toml --to toml .
+a = inf
+b = inf
+c = -inf
+d = nan
+e = nan
+f = nan
+-- ok
+== float-two-dots.toml --from toml -c .
+-- error
+expected newline, found a period
+== float-two-dots.toml --from toml --to toml .
+-- error
+expected newline, found a period
+== float-zero.toml --from toml -c .
+{"a":0.0,"b":-0.0,"c":0.0,"d":0.0}
+-- ok
+== float-zero.toml --from toml --to toml .
+a = 0.0
+b = -0.0
+c = 0.0
+d = 0.0
+-- ok
+== inline-basic.toml --from toml -c .
+{"a":{"x":1,"y":"two"},"b":{}}
+-- ok
+== inline-basic.toml --from toml --to toml .
+[a]
+x = 1
+y = "two"
+
+[b]
+-- ok
+== inline-dotted-conflict.toml --from toml -c .
+-- error
+dotted key attempted to extend non-table type
+== inline-dotted-conflict.toml --from toml --to toml .
+-- error
+dotted key attempted to extend non-table type
+== inline-dotted.toml --from toml -c .
+{"a":{"b":{"c":1,"d":2}}}
+-- ok
+== inline-dotted.toml --from toml --to toml .
+[a]
+
+[a.b]
+c = 1
+d = 2
+-- ok
+== inline-double-comma.toml --from toml -c .
+-- error
+expected a table key, found a comma
+== inline-double-comma.toml --from toml --to toml .
+-- error
+expected a table key, found a comma
+== inline-dup.toml --from toml -c .
+-- error
+duplicate key: `x`
+== inline-dup.toml --from toml --to toml .
+-- error
+duplicate key: `x`
+== inline-nested.toml --from toml -c .
+{"a":{"b":{"c":{"d":1}}}}
+-- ok
+== inline-nested.toml --from toml --to toml .
+[a]
+
+[a.b]
+
+[a.b.c]
+d = 1
+-- ok
+== inline-newlines.toml --from toml -c .
+{"a":{"x":1,"y":2}}
+-- ok
+== inline-newlines.toml --from toml --to toml .
+[a]
+x = 1
+y = 2
+-- ok
+== inline-no-comma.toml --from toml -c .
+-- error
+expected a comma, found an identifier
+== inline-no-comma.toml --from toml --to toml .
+-- error
+expected a comma, found an identifier
+== inline-then-dotted.toml --from toml -c .
+-- error
+dotted key attempted to extend non-table type
+== inline-then-dotted.toml --from toml --to toml .
+-- error
+dotted key attempted to extend non-table type
+== inline-then-table.toml --from toml -c .
+-- error
+duplicate key: `a`
+== inline-then-table.toml --from toml --to toml .
+-- error
+duplicate key: `a`
+== inline-trailing-comma.toml --from toml -c .
+{"a":{"x":1}}
+-- ok
+== inline-trailing-comma.toml --from toml --to toml .
+[a]
+x = 1
+-- ok
+== inline-unclosed.toml --from toml -c .
+-- error
+expected a comma, found eof
+== inline-unclosed.toml --from toml --to toml .
+-- error
+expected a comma, found eof
+== int-bases.toml --from toml -c .
+{"h":3735928559,"o":493,"b":13,"h2":255}
+-- ok
+== int-bases.toml --from toml --to toml .
+h = 3735928559
+o = 493
+b = 13
+h2 = 255
+-- ok
+== int-big-53.toml --from toml -c .
+{"a":9007199254740993,"b":9007199254740992}
+-- ok
+== int-big-53.toml --from toml --to toml .
+a = 9007199254740993
+b = 9007199254740992
+-- ok
+== int-bin-bad-digit.toml --from toml -c .
+-- error
+invalid number
+== int-bin-bad-digit.toml --from toml --to toml .
+-- error
+invalid number
+== int-dec.toml --from toml -c .
+{"a":0,"b":42,"c":-17,"d":99,"e":1000000}
+-- ok
+== int-dec.toml --from toml --to toml .
+a = 0
+b = 42
+c = -17
+d = 99
+e = 1000000
+-- ok
+== int-double-sign.toml --from toml -c .
+{"a":-1}
+-- ok
+== int-double-sign.toml --from toml --to toml .
+a = -1
+-- ok
+== int-double-underscore.toml --from toml -c .
+-- error
+invalid number
+== int-double-underscore.toml --from toml --to toml .
+-- error
+invalid number
+== int-hex-empty.toml --from toml -c .
+-- error
+invalid number
+== int-hex-empty.toml --from toml --to toml .
+-- error
+invalid number
+== int-hex-neg.toml --from toml -c .
+-- error
+invalid number
+== int-hex-neg.toml --from toml --to toml .
+-- error
+invalid number
+== int-hex-sign.toml --from toml -c .
+-- error
+invalid number
+== int-hex-sign.toml --from toml --to toml .
+-- error
+invalid number
+== int-hex-upper-prefix.toml --from toml -c .
+-- error
+invalid number
+== int-hex-upper-prefix.toml --from toml --to toml .
+-- error
+invalid number
+== int-leading-underscore.toml --from toml -c .
+-- error
+invalid TOML value, did you mean to use a quoted string?
+== int-leading-underscore.toml --from toml --to toml .
+-- error
+invalid TOML value, did you mean to use a quoted string?
+== int-leading-zero-neg.toml --from toml -c .
+-- error
+invalid number
+== int-leading-zero-neg.toml --from toml --to toml .
+-- error
+invalid number
+== int-leading-zero.toml --from toml -c .
+-- error
+invalid number
+== int-leading-zero.toml --from toml --to toml .
+-- error
+invalid number
+== int-limits.toml --from toml -c .
+{"max":9223372036854775807,"min":-9223372036854775808}
+-- ok
+== int-limits.toml --from toml --to toml .
+max = 9223372036854775807
+min = -9223372036854775808
+-- ok
+== int-oct-bad-digit.toml --from toml -c .
+-- error
+invalid number
+== int-oct-bad-digit.toml --from toml --to toml .
+-- error
+invalid number
+== int-overflow-neg.toml --from toml -c .
+-- error
+invalid number
+== int-overflow-neg.toml --from toml --to toml .
+-- error
+invalid number
+== int-overflow.toml --from toml -c .
+-- error
+invalid number
+== int-overflow.toml --from toml --to toml .
+-- error
+invalid number
+== int-trailing-text.toml --from toml -c .
+-- error
+invalid number
+== int-trailing-text.toml --from toml --to toml .
+-- error
+invalid number
+== int-trailing-underscore.toml --from toml -c .
+-- error
+invalid number
+== int-trailing-underscore.toml --from toml --to toml .
+-- error
+invalid number
+== int-zero-signs.toml --from toml -c .
+{"a":0,"b":0}
+-- ok
+== int-zero-signs.toml --from toml --to toml .
+a = 0
+b = 0
+-- ok
+== key-bare.toml --from toml -c .
+{"abc":1,"A-B_c":2,"123":3,"-_-":4}
+-- ok
+== key-bare.toml --from toml --to toml .
+abc = 1
+A-B_c = 2
+123 = 3
+-_- = 4
+-- ok
+== key-dotted-dup.toml --from toml -c .
+-- error
+duplicate key: `b`
+== key-dotted-dup.toml --from toml --to toml .
+-- error
+duplicate key: `b`
+== key-dotted-extend-value.toml --from toml -c .
+-- error
+dotted key attempted to extend non-table type
+== key-dotted-extend-value.toml --from toml --to toml .
+-- error
+dotted key attempted to extend non-table type
+== key-dotted-num.toml --from toml -c .
+{"3":{"14":"pi"}}
+-- ok
+== key-dotted-num.toml --from toml --to toml .
+[3]
+14 = "pi"
+-- ok
+== key-dotted.toml --from toml -c .
+{"a":{"b":{"c":1,"d":2},"e":3},"x":{"y":4}}
+-- ok
+== key-dotted.toml --from toml --to toml .
+[a]
+e = 3
+
+[a.b]
+c = 1
+d = 2
+
+[x]
+y = 4
+-- ok
+== key-dup-quoted.toml --from toml -c .
+-- error
+duplicate key: `a`
+== key-dup-quoted.toml --from toml --to toml .
+-- error
+duplicate key: `a`
+== key-dup.toml --from toml -c .
+-- error
+duplicate key: `a`
+== key-dup.toml --from toml --to toml .
+-- error
+duplicate key: `a`
+== key-empty-bare.toml --from toml -c .
+-- error
+expected a table key, found an equals
+== key-empty-bare.toml --from toml --to toml .
+-- error
+expected a table key, found an equals
+== key-multiline.toml --from toml -c .
+-- error
+multiline strings are not allowed for key
+== key-multiline.toml --from toml --to toml .
+-- error
+multiline strings are not allowed for key
+== key-newline-before-equals.toml --from toml -c .
+-- error
+expected an equals, found a newline
+== key-newline-before-equals.toml --from toml --to toml .
+-- error
+expected an equals, found a newline
+== key-order-header.toml --from toml -c .
+{"z":2,"a":{"x":1,"b":{}}}
+-- ok
+== key-order-header.toml --from toml --to toml .
+z = 2
+
+[a]
+x = 1
+
+[a.b]
+-- ok
+== key-order.toml --from toml -c .
+{"z":1,"a":2,"m":{"y":3,"x":5},"b":4}
+-- ok
+== key-order.toml --from toml --to toml .
+z = 1
+a = 2
+b = 4
+
+[m]
+y = 3
+x = 5
+-- ok
+== key-quoted.toml --from toml -c .
+{"a b":1,"c.d":2,"":3,"é":4}
+-- ok
+== key-quoted.toml --from toml --to toml .
+"a b" = 1
+"c.d" = 2
+"" = 3
+"é" = 4
+-- ok
+== key-too-deep.toml --from toml -c .
+-- error
+input exceeds the maximum allowed nesting depth
+== key-too-deep.toml --from toml --to toml .
+-- error
+input exceeds the maximum allowed nesting depth
+== key-unicode-bare.toml --from toml -c .
+-- error
+unexpected character found: `é`
+== key-unicode-bare.toml --from toml --to toml .
+-- error
+unexpected character found: `é`
+== key-value-after-dotted.toml --from toml -c .
+-- error
+duplicate key: `a`
+== key-value-after-dotted.toml --from toml --to toml .
+-- error
+duplicate key: `a`
+== lit-basic.toml --from toml -c .
+{"a":"C:\\Users\\x","b":""}
+-- ok
+== lit-basic.toml --from toml --to toml .
+a = "C:\\Users\\x"
+b = ""
+-- ok
+== lit-control.toml --from toml -c .
+-- error
+invalid character in string: ``
+== lit-control.toml --from toml --to toml .
+-- error
+invalid character in string: ``
+== lit-no-escape.toml --from toml -c .
+{"a":"\\n is not a newline"}
+-- ok
+== lit-no-escape.toml --from toml --to toml .
+a = "\\n is not a newline"
+-- ok
+== lit-unterminated.toml --from toml -c .
+-- error
+invalid character in string: `\n`
+== lit-unterminated.toml --from toml --to toml .
+-- error
+invalid character in string: `\n`
+== lone-cr.toml --from toml -c .
+-- error
+unexpected character found: `\r`
+== lone-cr.toml --from toml --to toml .
+-- error
+unexpected character found: `\r`
+== ml-backslash-bad.toml --from toml -c .
+-- error
+invalid escape character in string: ` `
+== ml-backslash-bad.toml --from toml --to toml .
+-- error
+invalid escape character in string: ` `
+== ml-backslash-spaces.toml --from toml -c .
+{"a":"ab"}
+-- ok
+== ml-backslash-spaces.toml --from toml --to toml .
+a = "ab"
+-- ok
+== ml-basic.toml --from toml -c .
+{"a":"line1\nline2"}
+-- ok
+== ml-basic.toml --from toml --to toml .
+a = "line1\nline2"
+-- ok
+== ml-crlf.toml --from toml -c .
+{"a":"x\ny"}
+-- ok
+== ml-crlf.toml --from toml --to toml .
+a = "x\ny"
+-- ok
+== ml-first-newline.toml --from toml -c .
+{"a":"\nx"}
+-- ok
+== ml-first-newline.toml --from toml --to toml .
+a = "\nx"
+-- ok
+== ml-key.toml --from toml -c .
+-- error
+multiline strings are not allowed for key
+== ml-key.toml --from toml --to toml .
+-- error
+multiline strings are not allowed for key
+== ml-line-ending-backslash.toml --from toml -c .
+{"a":"one two"}
+-- ok
+== ml-line-ending-backslash.toml --from toml --to toml .
+a = "one two"
+-- ok
+== ml-lit-quotes.toml --from toml -c .
+{"a":"it's '' fine"}
+-- ok
+== ml-lit-quotes.toml --from toml --to toml .
+a = "it's '' fine"
+-- ok
+== ml-lit.toml --from toml -c .
+{"a":"raw \\n text\n","b":"'x'"}
+-- ok
+== ml-lit.toml --from toml --to toml .
+a = "raw \\n text\n"
+b = "'x'"
+-- ok
+== ml-quotes.toml --from toml -c .
+{"a":"a\"\"b","b":"\"\"x\"\"","c":"x\""}
+-- ok
+== ml-quotes.toml --from toml --to toml .
+a = "a\"\"b"
+b = "\"\"x\"\""
+c = "x\""
+-- ok
+== ml-unterminated.toml --from toml -c .
+-- error
+unterminated string
+== ml-unterminated.toml --from toml --to toml .
+-- error
+unterminated string
+== no-equals.toml --from toml -c .
+-- error
+expected an equals, found an identifier
+== no-equals.toml --from toml --to toml .
+-- error
+expected an equals, found an identifier
+== no-trailing-newline.toml --from toml -c .
+{"a":1}
+-- ok
+== no-trailing-newline.toml --from toml --to toml .
+a = 1
+-- ok
+== no-value-eof.toml --from toml -c .
+-- error
+unexpected eof encountered
+== no-value-eof.toml --from toml --to toml .
+-- error
+unexpected eof encountered
+== no-value.toml --from toml -c .
+-- error
+expected a value, found a newline
+== no-value.toml --from toml --to toml .
+-- error
+expected a value, found a newline
+== str-bad-codepoint.toml --from toml -c .
+-- error
+invalid escape value: `55296`
+== str-bad-codepoint.toml --from toml --to toml .
+-- error
+invalid escape value: `55296`
+== str-bad-escape-space.toml --from toml -c .
+-- error
+invalid escape character in string: ` `
+== str-bad-escape-space.toml --from toml --to toml .
+-- error
+invalid escape character in string: ` `
+== str-bad-escape.toml --from toml -c .
+-- error
+invalid escape character in string: `q`
+== str-bad-escape.toml --from toml --to toml .
+-- error
+invalid escape character in string: `q`
+== str-bad-hex.toml --from toml -c .
+-- error
+invalid hex escape character in string: `g`
+== str-bad-hex.toml --from toml --to toml .
+-- error
+invalid hex escape character in string: `g`
+== str-basic.toml --from toml -c .
+{"a":"hello","b":"","c":"tab\there"}
+-- ok
+== str-basic.toml --from toml --to toml .
+a = "hello"
+b = ""
+c = "tab\there"
+-- ok
+== str-big-codepoint.toml --from toml -c .
+-- error
+invalid escape value: `1114112`
+== str-big-codepoint.toml --from toml --to toml .
+-- error
+invalid escape value: `1114112`
+== str-control.toml --from toml -c .
+-- error
+invalid character in string: ``
+== str-control.toml --from toml --to toml .
+-- error
+invalid character in string: ``
+== str-del.toml --from toml -c .
+-- error
+invalid character in string: ``
+== str-del.toml --from toml --to toml .
+-- error
+invalid character in string: ``
+== str-escape-e-x.toml --from toml -c .
+{"a":"\u001b[0m","b":"Aÿ"}
+-- ok
+== str-escape-e-x.toml --from toml --to toml .
+a = "\u001b[0m"
+b = "Aÿ"
+-- ok
+== str-escapes.toml --from toml -c .
+{"a":"\b\t\n\f\r\"\\","b":"é😀"}
+-- ok
+== str-escapes.toml --from toml --to toml .
+a = "\b\t\n\f\r\"\\"
+b = "é😀"
+-- ok
+== str-newline.toml --from toml -c .
+-- error
+invalid character in string: `\n`
+== str-newline.toml --from toml --to toml .
+-- error
+invalid character in string: `\n`
+== str-short-unicode.toml --from toml -c .
+-- error
+invalid hex escape character in string: `"`
+== str-short-unicode.toml --from toml --to toml .
+-- error
+invalid hex escape character in string: `"`
+== str-tab-raw.toml --from toml -c .
+{"a":"a\tb"}
+-- ok
+== str-tab-raw.toml --from toml --to toml .
+a = "a\tb"
+-- ok
+== str-unicode-raw.toml --from toml -c .
+{"a":"héllo wörld ✓"}
+-- ok
+== str-unicode-raw.toml --from toml --to toml .
+a = "héllo wörld ✓"
+-- ok
+== str-unterminated-eof.toml --from toml -c .
+-- error
+unterminated string
+== str-unterminated-eof.toml --from toml --to toml .
+-- error
+unterminated string
+== str-unterminated.toml --from toml -c .
+-- error
+invalid character in string: `\n`
+== str-unterminated.toml --from toml --to toml .
+-- error
+invalid character in string: `\n`
+== table-append-dotted.toml --from toml -c .
+-- error
+duplicate key: `c`
+== table-append-dotted.toml --from toml --to toml .
+-- error
+duplicate key: `c`
+== table-basic.toml --from toml -c .
+{"a":{"x":1},"b":{"y":2}}
+-- ok
+== table-basic.toml --from toml --to toml .
+[a]
+x = 1
+
+[b]
+y = 2
+-- ok
+== table-comment.toml --from toml -c .
+{"a":{"x":1}}
+-- ok
+== table-comment.toml --from toml --to toml .
+[a]
+x = 1
+-- ok
+== table-dotted-redefine.toml --from toml -c .
+-- error
+duplicate key: `a`
+== table-dotted-redefine.toml --from toml --to toml .
+-- error
+duplicate key: `a`
+== table-dotted-sub.toml --from toml -c .
+{"a":{"b":1,"c":{"d":2}}}
+-- ok
+== table-dotted-sub.toml --from toml --to toml .
+[a]
+b = 1
+
+[a.c]
+d = 2
+-- ok
+== table-dup-after-sub.toml --from toml -c .
+-- error
+redefinition of table `a`
+== table-dup-after-sub.toml --from toml --to toml .
+-- error
+redefinition of table `a`
+== table-dup.toml --from toml -c .
+-- error
+redefinition of table `a`
+== table-dup.toml --from toml --to toml .
+-- error
+redefinition of table `a`
+== table-empty-name.toml --from toml -c .
+-- error
+expected a table key, found a right bracket
+== table-empty-name.toml --from toml --to toml .
+-- error
+expected a table key, found a right bracket
+== table-empty.toml --from toml -c .
+{"a":{},"b":{}}
+-- ok
+== table-empty.toml --from toml --to toml .
+[a]
+
+[b]
+-- ok
+== table-implicit-then-explicit.toml --from toml -c .
+{"a":{"b":{"x":1},"y":2}}
+-- ok
+== table-implicit-then-explicit.toml --from toml --to toml .
+[a]
+y = 2
+
+[a.b]
+x = 1
+-- ok
+== table-in-dotted.toml --from toml -c .
+-- error
+duplicate key: `a`
+== table-in-dotted.toml --from toml --to toml .
+-- error
+duplicate key: `a`
+== table-nested.toml --from toml -c .
+{"a":{"b":{"c":{"d":1}}}}
+-- ok
+== table-nested.toml --from toml --to toml .
+[a]
+
+[a.b]
+
+[a.b.c]
+d = 1
+-- ok
+== table-order.toml --from toml -c .
+{"b":{"c":{}},"a":{"d":{}}}
+-- ok
+== table-order.toml --from toml --to toml .
+[b]
+
+[b.c]
+
+[a]
+
+[a.d]
+-- ok
+== table-over-value-sub.toml --from toml -c .
+-- error
+duplicate key: `b`
+== table-over-value-sub.toml --from toml --to toml .
+-- error
+duplicate key: `b`
+== table-over-value.toml --from toml -c .
+-- error
+duplicate key: `a`
+== table-over-value.toml --from toml --to toml .
+-- error
+duplicate key: `a`
+== table-quoted.toml --from toml -c .
+{"a b":{"c":{"x":1}},"x":{"y":{}}}
+-- ok
+== table-quoted.toml --from toml --to toml .
+["a b"]
+
+["a b".c]
+x = 1
+
+[x]
+
+[x.y]
+-- ok
+== table-too-deep.toml --from toml -c .
+-- error
+input exceeds the maximum allowed nesting depth
+== table-too-deep.toml --from toml --to toml .
+-- error
+input exceeds the maximum allowed nesting depth
+== table-trailing.toml --from toml -c .
+-- error
+expected newline, found an identifier
+== table-trailing.toml --from toml --to toml .
+-- error
+expected newline, found an identifier
+== table-unclosed.toml --from toml -c .
+-- error
+expected a right bracket, found a newline
+== table-unclosed.toml --from toml --to toml .
+-- error
+expected a right bracket, found a newline
+== table-whitespace.toml --from toml -c .
+{"a":{"b":{}}}
+-- ok
+== table-whitespace.toml --from toml --to toml .
+[a]
+
+[a.b]
+-- ok
+== two-values.toml --from toml -c .
+-- error
+expected newline, found an identifier
+== two-values.toml --from toml --to toml .
+-- error
+expected newline, found an identifier
+== unexpected-char.toml --from toml -c .
+-- error
+unexpected character found: `@`
+== unexpected-char.toml --from toml --to toml .
+-- error
+unexpected character found: `@`
+== unicode-whitespace.toml --from toml -c .
+-- error
+unexpected character found: `\u{3000}`
+== unicode-whitespace.toml --from toml --to toml .
+-- error
+unexpected character found: `\u{3000}`
+== w-aot-nested.json --to toml .
+[[a]]
+
+[[a.b]]
+c = 1
+
+[[a]]
+
+[[a.b]]
+c = 2
+
+[[a.b]]
+c = 3
+-- ok
+== w-aot.json --to toml .
+[[a]]
+x = 1
+
+[[a]]
+x = 2
+
+[a.y]
+z = 3
+-- ok
+== w-basic.json --to toml .
+a = 1
+b = "two"
+c = true
+d = 1.5
+-- ok
+== w-bools.json --to toml .
+t = true
+f = false
+-- ok
+== w-deep.json --to toml .
+[a]
+
+[a.b]
+
+[a.b.c]
+
+[a.b.c.d]
+
+[a.b.c.d.e]
+f = 1
+-- ok
+== w-empty-root.json --to toml .
+-- ok
+== w-empty-table.json --to toml .
+[a]
+
+[b]
+
+[b.c]
+-- ok
+== w-inline-in-array.json --to toml .
+a = [[1, 2], {k = "v", n = {m = 1}}]
+-- ok
+== w-key-empty.json --to toml .
+"" = 4
+
+[a]
+"" = 1
+-- ok
+== w-key-paths.json --to toml .
+["a b"]
+
+["a b"."c.d"]
+e = 1
+-- ok
+== w-keys.json --to toml .
+"a b" = 1
+"c.d" = 2
+"é" = 3
+x-y_z = 5
+"q\"" = 6
+-- ok
+== w-many.json --to toml .
+k0 = 0
+k1 = 1
+k2 = 2
+k3 = 3
+k4 = 4
+k5 = 5
+k6 = 6
+k7 = 7
+k8 = 8
+k9 = 9
+k10 = 10
+k11 = 11
+k12 = 12
+k13 = 13
+k14 = 14
+k15 = 15
+k16 = 16
+k17 = 17
+k18 = 18
+k19 = 19
+k20 = 20
+k21 = 21
+k22 = 22
+k23 = 23
+k24 = 24
+k25 = 25
+k26 = 26
+k27 = 27
+k28 = 28
+k29 = 29
+-- ok
+== w-mixed-array.json --to toml .
+a = [1, {x = 1}]
+b = [[{x = 1}]]
+c = []
+-- ok
+== w-multi.json --to toml .
+a = 1
+[b]
+c = 2
+-- ok
+== w-nested.json --to toml .
+x = 2
+
+[a]
+
+[a.b]
+c = 1
+-- ok
+== w-null-nested.json --to toml .
+-- error
+could not encode null as TOML value
+== w-null-root.json --to toml .
+-- error
+could not encode null as TOML value
+== w-null.json --to toml .
+-- error
+could not encode null as TOML value
+== w-numbers.json --to toml .
+a = 0
+b = -1
+c = 1.0
+d = 1E+3
+e = 1.5E+300
+f = -0.0
+g = 100000000000000000000
+h = 0.1
+-- ok
+== w-order.json --to toml .
+a = 1
+b = 2
+
+[t]
+x = 1
+
+[[u]]
+y = 2
+-- ok
+== w-root-array.json --to toml .
+-- error
+TOML root must be an object, found: [1,2]
+== w-root-number.json --to toml .
+-- error
+TOML root must be an object, found: 1
+== w-root-string.json --to toml .
+-- error
+TOML root must be an object, found: "s"
+== w-strings.json --to toml .
+a = "line\nbreak"
+b = "tab\t"
+c = "quote\" back\\"
+d = "\u0001\u001f\u007f"
+e = "é✓"
+f = "\b\f\r"
+-- ok

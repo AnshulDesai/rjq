@@ -1,0 +1,1004 @@
+== attr-basic.xml --from xml -c .
+{"t":"a","a":{"x":"1","y":"2"}}
+-- ok
+== attr-basic.xml --from xml --to xml .
+<a x="1" y="2"/>
+-- ok
+== attr-control.xml --from xml -c .
+-- error
+invalid attribute at 1:3 cause a non-XML character '\u{1}' found at 1:7
+== attr-control.xml --from xml --to xml .
+-- error
+invalid attribute at 1:3 cause a non-XML character '\u{1}' found at 1:7
+== attr-dup.xml --from xml -c .
+{"t":"a","a":{"x":"2","y":"3"}}
+-- ok
+== attr-dup.xml --from xml --to xml .
+<a x="2" y="3"/>
+-- ok
+== attr-empty-value.xml --from xml -c .
+{"t":"a","a":{"x":""}}
+-- ok
+== attr-empty-value.xml --from xml --to xml .
+<a x=""/>
+-- ok
+== attr-entities.xml --from xml -c .
+{"t":"a","a":{"x":"&amp;&lt;&#65;&#x42;&foo;"}}
+-- ok
+== attr-entities.xml --from xml --to xml .
+<a x="&amp;&lt;&#65;&#x42;&foo;"/>
+-- ok
+== attr-eof-name.xml --from xml -c .
+-- error
+invalid attribute at 1:3 cause unexpected end of stream
+== attr-eof-name.xml --from xml --to xml .
+-- error
+invalid attribute at 1:3 cause unexpected end of stream
+== attr-eof.xml --from xml -c .
+-- error
+expected closing tag for a (at 1:2), found end of file
+== attr-eof.xml --from xml --to xml .
+-- error
+expected closing tag for a (at 1:2), found end of file
+== attr-gt.xml --from xml -c .
+{"t":"a","a":{"x":">"}}
+-- ok
+== attr-gt.xml --from xml --to xml .
+<a x=">"/>
+-- ok
+== attr-lt.xml --from xml -c .
+-- error
+invalid attribute at 1:3 cause expected '"' not '<' at 1:7
+== attr-lt.xml --from xml --to xml .
+-- error
+invalid attribute at 1:3 cause expected '"' not '<' at 1:7
+== attr-many.xml --from xml -c .
+{"t":"a","a":{"k0":"0","k1":"1","k2":"2","k3":"3","k4":"4","k5":"5","k6":"6","k7":"7","k8":"8","k9":"9","k10":"10","k11":"11","k12":"12","k13":"13","k14":"14","k15":"15","k16":"16","k17":"17","k18":"18","k19":"19"}}
+-- ok
+== attr-many.xml --from xml --to xml .
+<a k0="0" k1="1" k2="2" k3="3" k4="4" k5="5" k6="6" k7="7" k8="8" k9="9" k10="10" k11="11" k12="12" k13="13" k14="14" k15="15" k16="16" k17="17" k18="18" k19="19"/>
+-- ok
+== attr-newline-value.xml --from xml -c .
+{"t":"a","a":{"x":"1\n2"}}
+-- ok
+== attr-newline-value.xml --from xml --to xml .
+<a x="1
+2"/>
+-- ok
+== attr-no-quote.xml --from xml -c .
+-- error
+invalid attribute at 1:3 cause expected quote mark not '1' at 1:6
+== attr-no-quote.xml --from xml --to xml .
+-- error
+invalid attribute at 1:3 cause expected quote mark not '1' at 1:6
+== attr-no-space.xml --from xml -c .
+-- error
+invalid attribute at 1:9 cause expected space not 'y' at 1:9
+== attr-no-space.xml --from xml --to xml .
+-- error
+invalid attribute at 1:9 cause expected space not 'y' at 1:9
+== attr-no-value.xml --from xml -c .
+-- error
+invalid attribute at 1:3 cause expected '=' not '/' at 1:5
+== attr-no-value.xml --from xml --to xml .
+-- error
+invalid attribute at 1:3 cause expected '=' not '/' at 1:5
+== attr-on-close.xml --from xml -c .
+-- error
+invalid element at 1:4 cause expected '>' not 'x' at 1:8
+== attr-on-close.xml --from xml --to xml .
+-- error
+invalid element at 1:4 cause expected '>' not 'x' at 1:8
+== attr-prefixed.xml --from xml -c .
+{"t":"a","a":{"xmlns:p":"urn:p","p:x":"1","xml:lang":"en"}}
+-- ok
+== attr-prefixed.xml --from xml --to xml .
+<a xmlns:p="urn:p" p:x="1" xml:lang="en"/>
+-- ok
+== attr-quotes-inside.xml --from xml -c .
+{"t":"a","a":{"x":"say \"hi\"","y":"it's"}}
+-- ok
+== attr-quotes-inside.xml --from xml --to xml .
+<a x='say "hi"' y="it's"/>
+-- ok
+== attr-spaces.xml --from xml -c .
+{"t":"a","a":{"x":"1","y":"2"},"c":["t"]}
+-- ok
+== attr-spaces.xml --from xml --to xml .
+<a x="1" y="2">t</a>
+-- ok
+== attr-tab-value.xml --from xml -c .
+{"t":"a","a":{"x":"1\t2"}}
+-- ok
+== attr-tab-value.xml --from xml --to xml .
+<a x="1	2"/>
+-- ok
+== attr-unclosed-value.xml --from xml -c .
+-- error
+invalid attribute at 1:3 cause unexpected end of stream
+== attr-unclosed-value.xml --from xml --to xml .
+-- error
+invalid attribute at 1:3 cause unexpected end of stream
+== bom-decl.xml --from xml -c .
+{"xmldecl":{"version":"1.0"}}
+{"t":"a"}
+-- ok
+== bom-decl.xml --from xml --to xml .
+<?xml version="1.0"?>
+<a/>
+-- ok
+== bom.xml --from xml -c .
+{"t":"a"}
+-- ok
+== bom.xml --from xml --to xml .
+<a/>
+-- ok
+== cdata-brackets.xml --from xml -c .
+{"t":"a","c":[{"cdata":"a]]b]"}]}
+-- ok
+== cdata-brackets.xml --from xml --to xml .
+<a><![CDATA[a]]b]]]></a>
+-- ok
+== cdata-empty.xml --from xml -c .
+{"t":"a","c":[{"cdata":""}]}
+-- ok
+== cdata-empty.xml --from xml --to xml .
+<a><![CDATA[]]></a>
+-- ok
+== cdata-mixed.xml --from xml -c .
+{"t":"a","c":["x",{"cdata":"y"},"z"]}
+-- ok
+== cdata-mixed.xml --from xml --to xml .
+<a>x<![CDATA[y]]>z</a>
+-- ok
+== cdata-top.xml --from xml -c .
+-- error
+unknown token at 1:1
+== cdata-top.xml --from xml --to xml .
+-- error
+unknown token at 1:1
+== cdata-unclosed.xml --from xml -c .
+-- error
+invalid CDATA at 1:4 cause expected ']]>' at 1:14
+== cdata-unclosed.xml --from xml --to xml .
+-- error
+invalid CDATA at 1:4 cause expected ']]>' at 1:14
+== cdata.xml --from xml -c .
+{"t":"a","c":[{"cdata":"<b>bold</b> & stuff"}]}
+-- ok
+== cdata.xml --from xml --to xml .
+<a><![CDATA[<b>bold</b> & stuff]]></a>
+-- ok
+== comment-dashes.xml --from xml -c .
+-- error
+invalid comment at 1:4 cause '--' is not allowed in comments
+== comment-dashes.xml --from xml --to xml .
+-- error
+invalid comment at 1:4 cause '--' is not allowed in comments
+== comment-empty.xml --from xml -c .
+{"t":"a","c":[{"comment":""}]}
+-- ok
+== comment-empty.xml --from xml --to xml .
+<a><!----></a>
+-- ok
+== comment-end-dash.xml --from xml -c .
+-- error
+invalid comment at 1:4 cause comment cannot end with '-'
+== comment-end-dash.xml --from xml --to xml .
+-- error
+invalid comment at 1:4 cause comment cannot end with '-'
+== comment-inner.xml --from xml -c .
+{"t":"a","c":[{"comment":" in "}]}
+-- ok
+== comment-inner.xml --from xml --to xml .
+<a><!-- in --></a>
+-- ok
+== comment-multiline.xml --from xml -c .
+{"comment":"\n line1\n line2\n"}
+{"t":"a"}
+-- ok
+== comment-multiline.xml --from xml --to xml .
+<!--
+ line1
+ line2
+-->
+<a/>
+-- ok
+== comment-top.xml --from xml -c .
+{"comment":" before "}
+{"t":"a"}
+{"comment":" after "}
+-- ok
+== comment-top.xml --from xml --to xml .
+<!-- before -->
+<a/>
+<!-- after -->
+-- ok
+== comment-unclosed.xml --from xml -c .
+-- error
+invalid comment at 1:4 cause expected '-->' at 1:10
+== comment-unclosed.xml --from xml --to xml .
+-- error
+invalid comment at 1:4 cause expected '-->' at 1:10
+== decl-after-space.xml --from xml -c .
+-- error
+unknown token at 1:2
+== decl-after-space.xml --from xml --to xml .
+-- error
+unknown token at 1:2
+== decl-bad-quote.xml --from xml -c .
+-- error
+invalid XML declaration at 1:1 cause expected quote mark not '1' at 1:15
+== decl-bad-quote.xml --from xml --to xml .
+-- error
+invalid XML declaration at 1:1 cause expected quote mark not '1' at 1:15
+== decl-bad-standalone.xml --from xml -c .
+-- error
+invalid XML declaration at 1:1 cause expected 'yes', 'no' at 1:33
+== decl-bad-standalone.xml --from xml --to xml .
+-- error
+invalid XML declaration at 1:1 cause expected 'yes', 'no' at 1:33
+== decl-bad-version.xml --from xml -c .
+-- error
+invalid XML declaration at 1:1 cause expected '1.' at 1:16
+== decl-bad-version.xml --from xml --to xml .
+-- error
+invalid XML declaration at 1:1 cause expected '1.' at 1:16
+== decl-encoding.xml --from xml -c .
+{"xmldecl":{"version":"1.0","encoding":"UTF-8"}}
+{"t":"a"}
+-- ok
+== decl-encoding.xml --from xml --to xml .
+<?xml version="1.0" encoding="UTF-8"?>
+<a/>
+-- ok
+== decl-mixed-quote.xml --from xml -c .
+-- error
+invalid XML declaration at 1:1 cause expected '"' not ''' at 1:19
+== decl-mixed-quote.xml --from xml --to xml .
+-- error
+invalid XML declaration at 1:1 cause expected '"' not ''' at 1:19
+== decl-no-space-pi.xml --from xml -c .
+{"pi":{"target":"xml"}}
+{"t":"a"}
+-- ok
+== decl-no-space-pi.xml --from xml --to xml .
+<?xml?>
+<a/>
+-- ok
+== decl-no-space.xml --from xml -c .
+-- error
+invalid XML declaration at 1:1 cause expected space not 'e' at 1:20
+== decl-no-space.xml --from xml --to xml .
+-- error
+invalid XML declaration at 1:1 cause expected space not 'e' at 1:20
+== decl-no-version.xml --from xml -c .
+-- error
+invalid XML declaration at 1:1 cause expected 'version' at 1:7
+== decl-no-version.xml --from xml --to xml .
+-- error
+invalid XML declaration at 1:1 cause expected 'version' at 1:7
+== decl-not-first.xml --from xml -c .
+{"t":"a"}
+-- error
+unknown token at 1:5
+== decl-not-first.xml --from xml --to xml .
+<a/>
+-- error
+unknown token at 1:5
+== decl-only.xml --from xml -c .
+{"xmldecl":{"version":"1.0"}}
+-- ok
+== decl-only.xml --from xml --to xml .
+<?xml version="1.0"?>
+-- ok
+== decl-spaces.xml --from xml -c .
+{"xmldecl":{"version":"1.0","encoding":"x"}}
+{"t":"a"}
+-- ok
+== decl-spaces.xml --from xml --to xml .
+<?xml version="1.0" encoding="x"?>
+<a/>
+-- ok
+== decl-standalone-no.xml --from xml -c .
+{"xmldecl":{"version":"1.1","encoding":"latin-1","standalone":false}}
+{"t":"a"}
+-- ok
+== decl-standalone-no.xml --from xml --to xml .
+<?xml version="1.1" encoding="latin-1" standalone="no"?>
+<a/>
+-- ok
+== decl-standalone-yes.xml --from xml -c .
+{"xmldecl":{"version":"1.0","standalone":true}}
+{"t":"a"}
+-- ok
+== decl-standalone-yes.xml --from xml --to xml .
+<?xml version="1.0" standalone="yes"?>
+<a/>
+-- ok
+== decl-unclosed.xml --from xml -c .
+-- error
+invalid XML declaration at 1:1 cause expected '?>' at 1:20
+== decl-unclosed.xml --from xml --to xml .
+-- error
+invalid XML declaration at 1:1 cause expected '?>' at 1:20
+== decl-version.xml --from xml -c .
+{"xmldecl":{"version":"1.0"}}
+{"t":"a"}
+-- ok
+== decl-version.xml --from xml --to xml .
+<?xml version="1.0"?>
+<a/>
+-- ok
+== deep.xml --from xml -c .
+{"t":"a","c":[{"t":"a","c":[{"t":"a","c":[{"t":"a","c":[{"t":"a","c":[{"t":"a","c":[{"t":"a","c":[{"t":"a","c":[{"t":"a","c":[{"t":"a","c":[{"t":"a","c":[{"t":"a","c":[{"t":"a","c":[{"t":"a","c":[{"t":"a","c":[{"t":"a","c":[{"t":"a","c":[{"t":"a","c":[{"t":"a","c":[{"t":"a","c":[{"t":"a","c":[{"t":"a","c":[{"t":"a","c":[{"t":"a","c":[{"t":"a","c":[{"t":"a","c":[{"t":"a","c":[{"t":"a","c":[{"t":"a","c":[{"t":"a","c":[{"t":"a","c":[{"t":"a","c":[{"t":"a","c":[{"t":"a","c":[{"t":"a","c":[{"t":"a","c":[{"t":"a","c":[{"t":"a","c":[{"t":"a","c":[{"t":"a","c":[{"t":"a","c":[{"t":"a","c":[{"t":"a","c":[{"t":"a","c":[{"t":"a","c":[{"t":"a","c":[{"t":"a","c":[{"t":"a","c":[{"t":"a","c":[{"t":"a","c":[]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}
+-- ok
+== deep.xml --from xml --to xml .
+<a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a><a></a></a></a></a></a></a></a></a></a></a></a></a></a></a></a></a></a></a></a></a></a></a></a></a></a></a></a></a></a></a></a></a></a></a></a></a></a></a></a></a></a></a></a></a></a></a></a></a></a></a>
+-- ok
+== dtd-after-root.xml --from xml -c .
+{"t":"a"}
+-- error
+unknown token at 1:5
+== dtd-after-root.xml --from xml --to xml .
+<a/>
+-- error
+unknown token at 1:5
+== dtd-bad-char.xml --from xml -c .
+-- error
+invalid DTD at 1:1 cause expected '[', '>' not 'x' at 1:13
+== dtd-bad-char.xml --from xml --to xml .
+-- error
+invalid DTD at 1:1 cause expected '[', '>' not 'x' at 1:13
+== dtd-bad-end.xml --from xml -c .
+-- error
+invalid DTD at 1:15 cause expected '>' not 'x' at 1:16
+== dtd-bad-end.xml --from xml --to xml .
+-- error
+invalid DTD at 1:15 cause expected '>' not 'x' at 1:16
+== dtd-bad-entity.xml --from xml -c .
+-- error
+invalid DTD entity at 1:14 cause expected '"', ''', 'S', 'P' not 'x' at 1:25
+== dtd-bad-entity.xml --from xml --to xml .
+-- error
+invalid DTD entity at 1:14 cause expected '"', ''', 'S', 'P' not 'x' at 1:25
+== dtd-empty.xml --from xml -c .
+{"doctype":{"name":"html"}}
+{"t":"html"}
+-- ok
+== dtd-empty.xml --from xml --to xml .
+<!DOCTYPE html>
+<html/>
+-- ok
+== dtd-end-space.xml --from xml -c .
+{"doctype":{"name":"a","internal":" "}}
+{"t":"a"}
+-- ok
+== dtd-end-space.xml --from xml --to xml .
+<!DOCTYPE a [ ]>
+<a/>
+-- ok
+== dtd-entity-kinds.xml --from xml -c .
+{"doctype":{"name":"a","internal":"<!ENTITY % pe \"x\"><!ENTITY ext SYSTEM \"u\" NDATA gif><!ENTITY pub PUBLIC \"p\" \"s\">"}}
+{"t":"a"}
+-- ok
+== dtd-entity-kinds.xml --from xml --to xml .
+<!DOCTYPE a [<!ENTITY % pe "x"><!ENTITY ext SYSTEM "u" NDATA gif><!ENTITY pub PUBLIC "p" "s">]>
+<a/>
+-- ok
+== dtd-internal-comment-pi.xml --from xml -c .
+{"doctype":{"name":"a","internal":"<!-- c --><?p x?><!NOTATION n SYSTEM \"n\">"}}
+{"t":"a"}
+-- ok
+== dtd-internal-comment-pi.xml --from xml --to xml .
+<!DOCTYPE a [<!-- c --><?p x?><!NOTATION n SYSTEM "n">]>
+<a/>
+-- ok
+== dtd-internal.xml --from xml -c .
+{"doctype":{"name":"a","internal":"\n  <!ENTITY e \"v\">\n  <!ELEMENT a ANY>\n  <!ATTLIST a x CDATA #IMPLIED>\n"}}
+{"t":"a"}
+-- ok
+== dtd-internal.xml --from xml --to xml .
+<!DOCTYPE a [
+  <!ENTITY e "v">
+  <!ELEMENT a ANY>
+  <!ATTLIST a x CDATA #IMPLIED>
+]>
+<a/>
+-- ok
+== dtd-no-name.xml --from xml -c .
+-- error
+invalid DTD at 1:1 cause expected space not '>' at 1:10
+== dtd-no-name.xml --from xml --to xml .
+-- error
+invalid DTD at 1:1 cause expected space not '>' at 1:10
+== dtd-public.xml --from xml -c .
+{"doctype":{"name":"html","external":"PUBLIC -//W3C//DTD XHTML 1.0//EN x.dtd"}}
+{"t":"html"}
+-- ok
+== dtd-public.xml --from xml --to xml .
+<!DOCTYPE html PUBLIC -//W3C//DTD XHTML 1.0//EN x.dtd>
+<html/>
+-- ok
+== dtd-system-internal.xml --from xml -c .
+{"doctype":{"name":"a","external":"SYSTEM a.dtd","internal":"<!ENTITY e \"v\">"}}
+{"t":"a"}
+-- ok
+== dtd-system-internal.xml --from xml --to xml .
+<!DOCTYPE a SYSTEM a.dtd [<!ENTITY e "v">]>
+<a/>
+-- ok
+== dtd-system-no-quote.xml --from xml -c .
+-- error
+invalid DTD at 1:1 cause expected quote mark not 'x' at 1:20
+== dtd-system-no-quote.xml --from xml --to xml .
+-- error
+invalid DTD at 1:1 cause expected quote mark not 'x' at 1:20
+== dtd-system.xml --from xml -c .
+{"doctype":{"name":"note","external":"SYSTEM Note.dtd"}}
+{"t":"note"}
+-- ok
+== dtd-system.xml --from xml --to xml .
+<!DOCTYPE note SYSTEM Note.dtd>
+<note/>
+-- ok
+== dtd-twice.xml --from xml -c .
+{"doctype":{"name":"a"}}
+-- error
+unknown token at 1:13
+== dtd-twice.xml --from xml --to xml .
+<!DOCTYPE a>
+-- error
+unknown token at 1:13
+== dtd-unclosed-decl.xml --from xml -c .
+-- error
+unknown token at 1:14
+== dtd-unclosed-decl.xml --from xml --to xml .
+-- error
+unknown token at 1:14
+== dtd-unclosed.xml --from xml -c .
+-- error
+expected closing tag for DOCTYPE (at 1:1), found end of file
+== dtd-unclosed.xml --from xml --to xml .
+-- error
+expected closing tag for DOCTYPE (at 1:1), found end of file
+== dtd-unknown-decl.xml --from xml -c .
+-- error
+unknown token at 1:14
+== dtd-unknown-decl.xml --from xml --to xml .
+-- error
+unknown token at 1:14
+== dtd-with-decl.xml --from xml -c .
+{"xmldecl":{"version":"1.0"}}
+{"doctype":{"name":"a"}}
+{"t":"a"}
+-- ok
+== dtd-with-decl.xml --from xml --to xml .
+<?xml version="1.0"?>
+<!DOCTYPE a>
+<a/>
+-- ok
+== elem-bad-name.xml --from xml -c .
+-- error
+invalid element at 1:1 cause invalid name token
+== elem-bad-name.xml --from xml --to xml .
+-- error
+invalid element at 1:1 cause invalid name token
+== elem-bang.xml --from xml -c .
+-- error
+unknown token at 1:4
+== elem-bang.xml --from xml --to xml .
+-- error
+unknown token at 1:4
+== elem-close-bad.xml --from xml -c .
+-- error
+invalid element at 1:4 cause invalid name token
+== elem-close-bad.xml --from xml --to xml .
+-- error
+invalid element at 1:4 cause invalid name token
+== elem-close-only.xml --from xml -c .
+-- error
+invalid element at 1:1 cause invalid name token
+== elem-close-only.xml --from xml --to xml .
+-- error
+invalid element at 1:1 cause invalid name token
+== elem-close-space.xml --from xml -c .
+{"t":"a","c":[]}
+-- ok
+== elem-close-space.xml --from xml --to xml .
+<a></a>
+-- ok
+== elem-empty-name.xml --from xml -c .
+-- error
+invalid element at 1:1 cause invalid name token
+== elem-empty-name.xml --from xml --to xml .
+-- error
+invalid element at 1:1 cause invalid name token
+== elem-empty-space.xml --from xml -c .
+{"t":"a"}
+-- ok
+== elem-empty-space.xml --from xml --to xml .
+<a/>
+-- ok
+== elem-empty.xml --from xml -c .
+{"t":"a"}
+-- ok
+== elem-empty.xml --from xml --to xml .
+<a/>
+-- ok
+== elem-leading-colon.xml --from xml -c .
+{"t":"a"}
+-- ok
+== elem-leading-colon.xml --from xml --to xml .
+<a/>
+-- ok
+== elem-mismatch-deep.xml --from xml -c .
+-- error
+expected closing tag for b (at 2:4), found c (at 3:5)
+== elem-mismatch-deep.xml --from xml --to xml .
+-- error
+expected closing tag for b (at 2:4), found c (at 3:5)
+== elem-mismatch-prefix.xml --from xml -c .
+-- error
+expected closing tag for p:a (at 1:2), found q:a (at 1:8)
+== elem-mismatch-prefix.xml --from xml --to xml .
+-- error
+expected closing tag for p:a (at 1:2), found q:a (at 1:8)
+== elem-mismatch.xml --from xml -c .
+-- error
+expected closing tag for a (at 1:2), found b (at 1:6)
+== elem-mismatch.xml --from xml --to xml .
+-- error
+expected closing tag for a (at 1:2), found b (at 1:6)
+== elem-name-chars.xml --from xml -c .
+{"t":"a.b-c_d1"}
+-- ok
+== elem-name-chars.xml --from xml --to xml .
+<a.b-c_d1/>
+-- ok
+== elem-nested.xml --from xml -c .
+{"t":"a","c":[{"t":"b","c":[{"t":"c","c":["deep"]}]}]}
+-- ok
+== elem-nested.xml --from xml --to xml .
+<a><b><c>deep</c></b></a>
+-- ok
+== elem-open-close.xml --from xml -c .
+{"t":"a","c":[]}
+-- ok
+== elem-open-close.xml --from xml --to xml .
+<a></a>
+-- ok
+== elem-siblings.xml --from xml -c .
+{"t":"r","c":[{"t":"a"},{"t":"b"},{"t":"a"}]}
+-- ok
+== elem-siblings.xml --from xml --to xml .
+<r><a/><b/><a/></r>
+-- ok
+== elem-slash-space.xml --from xml -c .
+-- error
+invalid attribute at 1:3 cause expected '>' not ' ' at 1:4
+== elem-slash-space.xml --from xml --to xml .
+-- error
+invalid attribute at 1:3 cause expected '>' not ' ' at 1:4
+== elem-space-around.xml --from xml -c .
+{"t":"a"}
+-- ok
+== elem-space-around.xml --from xml --to xml .
+<a/>
+-- ok
+== elem-text-after.xml --from xml -c .
+{"t":"a"}
+-- error
+unknown token at 1:5
+== elem-text-after.xml --from xml --to xml .
+<a/>
+-- error
+unknown token at 1:5
+== elem-text-before.xml --from xml -c .
+-- error
+unknown token at 1:1
+== elem-text-before.xml --from xml --to xml .
+-- error
+unknown token at 1:1
+== elem-text.xml --from xml -c .
+{"t":"a","c":["hello"]}
+-- ok
+== elem-text.xml --from xml --to xml .
+<a>hello</a>
+-- ok
+== elem-trailing-colon.xml --from xml -c .
+-- error
+invalid element at 1:1 cause invalid name token
+== elem-trailing-colon.xml --from xml --to xml .
+-- error
+invalid element at 1:1 cause invalid name token
+== elem-two-colons.xml --from xml -c .
+-- error
+invalid element at 1:1 cause invalid name token
+== elem-two-colons.xml --from xml --to xml .
+-- error
+invalid element at 1:1 cause invalid name token
+== elem-two-roots.xml --from xml -c .
+{"t":"a"}
+-- error
+unknown token at 1:5
+== elem-two-roots.xml --from xml --to xml .
+<a/>
+-- error
+unknown token at 1:5
+== elem-unclosed-start.xml --from xml -c .
+-- error
+expected closing tag for a (at 1:2), found end of file
+== elem-unclosed-start.xml --from xml --to xml .
+-- error
+expected closing tag for a (at 1:2), found end of file
+== elem-unclosed.xml --from xml -c .
+-- error
+expected closing tag for a (at 1:2), found end of file
+== elem-unclosed.xml --from xml --to xml .
+-- error
+expected closing tag for a (at 1:2), found end of file
+== elem-unicode-name.xml --from xml -c .
+{"t":"élément","c":["x"]}
+-- ok
+== elem-unicode-name.xml --from xml --to xml .
+<élément>x</élément>
+-- ok
+== elem-whitespace.xml --from xml -c .
+{"t":"r","c":["\n  ",{"t":"a"},"\n  ",{"t":"b","c":["x"]},"\n"]}
+-- ok
+== elem-whitespace.xml --from xml --to xml .
+<r>
+  <a/>
+  <b>x</b>
+</r>
+-- ok
+== empty.xml --from xml -c .
+-- ok
+== empty.xml --from xml --to xml .
+-- ok
+== lt-alone.xml --from xml -c .
+-- error
+invalid element at 1:1 cause invalid name token
+== lt-alone.xml --from xml --to xml .
+-- error
+invalid element at 1:1 cause invalid name token
+== lt-at-end.xml --from xml -c .
+-- error
+unknown token at 1:4
+== lt-at-end.xml --from xml --to xml .
+-- error
+unknown token at 1:4
+== ns-default.xml --from xml -c .
+{"t":"a","a":{"xmlns":"urn:x"},"c":[{"t":"b"}]}
+-- ok
+== ns-default.xml --from xml --to xml .
+<a xmlns="urn:x"><b/></a>
+-- ok
+== ns-prefixed.xml --from xml -c .
+{"t":"p:a","a":{"xmlns:p":"urn:p"},"c":[{"t":"p:b","c":["t"]}]}
+-- ok
+== ns-prefixed.xml --from xml --to xml .
+<p:a xmlns:p="urn:p"><p:b>t</p:b></p:a>
+-- ok
+== ns-undeclared.xml --from xml -c .
+{"t":"u:a"}
+-- ok
+== ns-undeclared.xml --from xml --to xml .
+<u:a/>
+-- ok
+== ns-xmlns-attr.xml --from xml -c .
+{"t":"a","a":{"xmlns:a":"1","xmlns:b":"2"}}
+-- ok
+== ns-xmlns-attr.xml --from xml --to xml .
+<a xmlns:a="1" xmlns:b="2"/>
+-- ok
+== only-comment.xml --from xml -c .
+{"comment":" c "}
+-- ok
+== only-comment.xml --from xml --to xml .
+<!-- c -->
+-- ok
+== only-space.xml --from xml -c .
+-- ok
+== only-space.xml --from xml --to xml .
+-- ok
+== pi-after-root.xml --from xml -c .
+{"t":"a"}
+{"pi":{"target":"p","content":"x"}}
+-- ok
+== pi-after-root.xml --from xml --to xml .
+<a/>
+<?p x?>
+-- ok
+== pi-bad-target.xml --from xml -c .
+-- error
+invalid processing instruction at 1:1 cause invalid name token
+== pi-bad-target.xml --from xml --to xml .
+-- error
+invalid processing instruction at 1:1 cause invalid name token
+== pi-inner.xml --from xml -c .
+{"t":"a","c":[{"pi":{"target":"php","content":"echo 1; "}}]}
+-- ok
+== pi-inner.xml --from xml --to xml .
+<a><?php echo 1; ?></a>
+-- ok
+== pi-no-content.xml --from xml -c .
+{"pi":{"target":"p"}}
+{"t":"a"}
+-- ok
+== pi-no-content.xml --from xml --to xml .
+<?p?>
+<a/>
+-- ok
+== pi-space-content.xml --from xml -c .
+{"pi":{"target":"p"}}
+{"t":"a"}
+-- ok
+== pi-space-content.xml --from xml --to xml .
+<?p?>
+<a/>
+-- ok
+== pi-top.xml --from xml -c .
+{"pi":{"target":"xml-stylesheet","content":"type=\"text/css\" href=\"s.css\""}}
+{"t":"a"}
+-- ok
+== pi-top.xml --from xml --to xml .
+<?xml-stylesheet type="text/css" href="s.css"?>
+<a/>
+-- ok
+== pi-unclosed.xml --from xml -c .
+-- error
+invalid processing instruction at 1:1 cause expected '?>' at 1:6
+== pi-unclosed.xml --from xml --to xml .
+-- error
+invalid processing instruction at 1:1 cause expected '?>' at 1:6
+== pi-xml-inner.xml --from xml -c .
+-- error
+unknown token at 1:4
+== pi-xml-inner.xml --from xml --to xml .
+-- error
+unknown token at 1:4
+== rss.xml --from xml -c .
+{"xmldecl":{"version":"1.0"}}
+{"t":"rss","a":{"version":"2.0"},"c":["\n",{"t":"channel","c":["\n  ",{"t":"title","c":["News"]},"\n  ",{"t":"item","c":[{"t":"title","c":["One &amp; two"]},{"t":"link","c":["http://x/1"]}]},"\n  ",{"t":"item","c":[{"t":"title","c":[{"cdata":"Three <3>"}]}]},"\n"]},"\n"]}
+-- ok
+== rss.xml --from xml --to xml .
+<?xml version="1.0"?>
+<rss version="2.0">
+<channel>
+  <title>News</title>
+  <item><title>One &amp; two</title><link>http://x/1</link></item>
+  <item><title><![CDATA[Three <3>]]></title></item>
+</channel>
+</rss>
+-- ok
+== svg.xml --from xml -c .
+{"xmldecl":{"version":"1.0","encoding":"UTF-8","standalone":false}}
+{"t":"svg","a":{"xmlns":"http://www.w3.org/2000/svg","width":"10","height":"10"},"c":["\n  ",{"comment":" a square "},"\n  ",{"t":"rect","a":{"x":"0","y":"0","width":"10","height":"10","style":"fill:red"}},"\n"]}
+-- ok
+== svg.xml --from xml --to xml .
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10">
+  <!-- a square -->
+  <rect x="0" y="0" width="10" height="10" style="fill:red"/>
+</svg>
+-- ok
+== text-bad-entity.xml --from xml -c .
+{"t":"a","c":["&foo; &#xZZ; & alone"]}
+-- ok
+== text-bad-entity.xml --from xml --to xml .
+<a>&foo; &#xZZ; & alone</a>
+-- ok
+== text-brackets.xml --from xml -c .
+{"t":"a","c":["a ]] b ]>"]}
+-- ok
+== text-brackets.xml --from xml --to xml .
+<a>a ]] b ]></a>
+-- ok
+== text-cdata-end.xml --from xml -c .
+-- error
+invalid character data at 1:4 cause ']]>' is not allowed inside a character data
+== text-cdata-end.xml --from xml --to xml .
+-- error
+invalid character data at 1:4 cause ']]>' is not allowed inside a character data
+== text-charrefs.xml --from xml -c .
+{"t":"a","c":["&#65;&#x42;&#x1F600;"]}
+-- ok
+== text-charrefs.xml --from xml --to xml .
+<a>&#65;&#x42;&#x1F600;</a>
+-- ok
+== text-control.xml --from xml -c .
+-- error
+invalid character data at 1:4 cause a non-XML character '\u{1}' found at 1:5
+== text-control.xml --from xml --to xml .
+-- error
+invalid character data at 1:4 cause a non-XML character '\u{1}' found at 1:5
+== text-cr.xml --from xml -c .
+{"t":"a","c":["a\rb"]}
+-- ok
+== text-cr.xml --from xml --to xml .
+<a>ab</a>
+-- ok
+== text-crlf.xml --from xml -c .
+{"t":"a","c":["line1\r\nline2"]}
+-- ok
+== text-crlf.xml --from xml --to xml .
+<a>line1
+line2</a>
+-- ok
+== text-entities.xml --from xml -c .
+{"t":"a","c":["&lt;tag&gt; &amp; &quot;q&quot; &apos;a&apos;"]}
+-- ok
+== text-entities.xml --from xml --to xml .
+<a>&lt;tag&gt; &amp; &quot;q&quot; &apos;a&apos;</a>
+-- ok
+== text-fffe.xml --from xml -c .
+-- error
+invalid character data at 1:4 cause a non-XML character '\u{fffe}' found at 1:5
+== text-fffe.xml --from xml --to xml .
+-- error
+invalid character data at 1:4 cause a non-XML character '\u{fffe}' found at 1:5
+== text-ffff.xml --from xml -c .
+-- error
+invalid character data at 1:4 cause a non-XML character '\u{ffff}' found at 1:5
+== text-ffff.xml --from xml --to xml .
+-- error
+invalid character data at 1:4 cause a non-XML character '\u{ffff}' found at 1:5
+== text-gt.xml --from xml -c .
+{"t":"a","c":["a > b"]}
+-- ok
+== text-gt.xml --from xml --to xml .
+<a>a > b</a>
+-- ok
+== text-mixed.xml --from xml -c .
+{"t":"p","c":["Hello ",{"t":"b","c":["world"]},", how ",{"t":"i","c":["are"]}," you?"]}
+-- ok
+== text-mixed.xml --from xml --to xml .
+<p>Hello <b>world</b>, how <i>are</i> you?</p>
+-- ok
+== text-nul.xml --from xml -c .
+-- error
+invalid character data at 1:4 cause a non-XML character '\0' found at 1:5
+== text-nul.xml --from xml --to xml .
+-- error
+invalid character data at 1:4 cause a non-XML character '\0' found at 1:5
+== text-only-space.xml --from xml -c .
+{"t":"a","c":["   "]}
+-- ok
+== text-only-space.xml --from xml --to xml .
+<a>   </a>
+-- ok
+== text-tab.xml --from xml -c .
+{"t":"a","c":["\tx\t"]}
+-- ok
+== text-tab.xml --from xml --to xml .
+<a>	x	</a>
+-- ok
+== text-unicode.xml --from xml -c .
+{"t":"a","c":["héllo ✓ 😀"]}
+-- ok
+== text-unicode.xml --from xml --to xml .
+<a>héllo ✓ 😀</a>
+-- ok
+== too-deep.xml --from xml -c .
+-- error
+elements nest deeper than 10000 at 1:30002
+== too-deep.xml --from xml --to xml .
+-- error
+elements nest deeper than 10000 at 1:30002
+== w-array.json --to xml .
+<a/><!--c-->t
+-- ok
+== w-attr-quote.json --to xml .
+<a q='say "hi"' r="it's" s="both " '"/>
+-- ok
+== w-cdata.json --to xml .
+<![CDATA[<x>]]>
+-- ok
+== w-comment-bad.json --to xml .
+-- error
+invalid entry in unknown object: {"comment": 1}
+== w-comment.json --to xml .
+<!-- c -->
+-- ok
+== w-decl-bad.json --to xml .
+-- error
+invalid entry in attribute object: {"version": 1}
+== w-decl-standalone.json --to xml .
+<?xml version="1.0" standalone="yes"?>
+-- ok
+== w-decl.json --to xml .
+<?xml version="1.0" encoding="UTF-8"?>
+-- ok
+== w-doctype-bad-key.json --to xml .
+-- error
+invalid entry in doctype object: {"x": "y"}
+== w-doctype-full.json --to xml .
+<!DOCTYPE a SYSTEM "a.dtd" [<!ENTITY e "v">]>
+-- ok
+== w-doctype-no-name.json --to xml .
+-- error
+invalid entry in unknown object: {"doctype": {"external":"x"}}
+== w-doctype.json --to xml .
+<!DOCTYPE html>
+-- ok
+== w-elem-attrs.json --to xml .
+<a x="1" p:y="2"/>
+-- ok
+== w-elem-child-object.json --to xml .
+<a><b/></a>
+-- ok
+== w-elem-child-string.json --to xml .
+<a>x</a>
+-- ok
+== w-elem-children.json --to xml .
+<a>text<b/><c></c></a>
+-- ok
+== w-elem-no-t-name.json --to xml .
+</>
+-- ok
+== w-elem-order.json --to xml .
+<a k="v">x</a>
+-- ok
+== w-elem.json --to xml .
+<a/>
+-- ok
+== w-empty-object.json --to xml .
+-- error
+expected singleton object, found: {}
+== w-multi.json --to xml .
+<a/>
+<b/>
+-- ok
+== w-nested-arrays.json --to xml .
+<a/>x
+-- ok
+== w-pi-bad.json --to xml .
+-- error
+invalid entry in pi object: {"target": 1}
+== w-pi-no-content.json --to xml .
+<?p?>
+-- ok
+== w-pi.json --to xml .
+<?p x y?>
+-- ok
+== w-roundtrip.json --to xml .
+<?xml version="1.0"?><r k="v">
+ <e>x</e><![CDATA[y]]><!--z--><?p q?></r>
+-- ok
+== w-scalars.json --to xml .
+11.5nulltruefalses<&>
+-- ok
+== w-tac-bad-a.json --to xml .
+-- error
+invalid entry in tac object: {"a": []}
+== w-tac-bad-attr.json --to xml .
+-- error
+invalid entry in attribute object: {"k": 1}
+== w-tac-bad-child.json --to xml .
+-- error
+invalid entry in unknown object: {"x": 1}
+== w-tac-bad-t.json --to xml .
+-- error
+invalid entry in tac object: {"t": 1}
+== w-tac-extra.json --to xml .
+-- error
+invalid entry in tac object: {"x": 1}
+== w-text-raw.json --to xml .
+<a>&amp; < ></a>
+-- ok
+== w-two-keys.json --to xml .
+-- error
+expected singleton object, found: {"a":1,"b":2}
+== w-unknown.json --to xml .
+-- error
+invalid entry in unknown object: {"foo": "bar"}
+== xhtml.xml --from xml -c .
+{"doctype":{"name":"html"}}
+{"t":"html","a":{"lang":"en"},"c":[{"t":"head","c":[{"t":"meta","a":{"charset":"utf-8"}},{"t":"title","c":["T"]}]},{"t":"body","c":[{"t":"p","a":{"class":"x"},"c":["Hi&nbsp;there",{"t":"br"},"!"]}]}]}
+-- ok
+== xhtml.xml --from xml --to xml .
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"/><title>T</title></head><body><p class="x">Hi&nbsp;there<br/>!</p></body></html>
+-- ok
