@@ -1075,7 +1075,7 @@ mod tests {
             9 => r.sign(f64::from_bits(r.below(0x3be0_0000_0000_0000))),
             _ => {
                 let t = [709.78, 709.0, -708.4, -745.13, -740.0, 700.0, -720.0][r.below(7) as usize];
-                let lx = libm::ln(x.abs());
+                let lx = libm::host::ln(x.abs());
                 r.near(t / lx * (1.0 + r.range(-1e-4, 1e-4)))
             }
         }
@@ -1093,28 +1093,28 @@ mod tests {
     #[test]
     fn exp_oracle() {
         if oracle_on() {
-            run1("exp", super::exp, libm::exp, gen_exp);
+            run1("exp", super::exp, libm::host::exp, gen_exp);
         }
     }
 
     #[test]
     fn exp2_oracle() {
         if oracle_on() {
-            run1("exp2", super::exp2, libm::exp2, gen_exp2);
+            run1("exp2", super::exp2, libm::host::exp2, gen_exp2);
         }
     }
 
     #[test]
     fn log_oracle() {
         if oracle_on() {
-            run1("log", super::log, libm::ln, gen_log);
+            run1("log", super::log, libm::host::ln, gen_log);
         }
     }
 
     #[test]
     fn log2_oracle() {
         if oracle_on() {
-            run1("log2", super::log2, libm::log2, gen_log);
+            run1("log2", super::log2, libm::host::log2, gen_log);
         }
     }
 
@@ -1130,7 +1130,7 @@ mod tests {
         for i in 0..n {
             let x = gen_pow_x(&rng);
             let y = gen_pow_y(&rng, x);
-            let (got, want) = (super::pow(x, y), libm::powf(x, y));
+            let (got, want) = (super::pow(x, y), libm::host::powf(x, y));
             if i % 3400 == 0 {
                 out.push_str(&format!("{:016x} {:016x} {:016x}\n", x.to_bits(), y.to_bits(), want.to_bits()));
             }

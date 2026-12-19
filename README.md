@@ -9,7 +9,7 @@
 
 rjq runs jq programs and prints exactly what [jq](https://github.com/jqlang/jq) 1.8.1 prints, including its error messages and exit codes. It is written in the Rust dialect of [Rattle](https://github.com/anthropics/rattle), a compiler that proves programs memory safe, and the same sources also build with stock Rust.
 
-**Status: in progress.** rjq passes jq's own test suite, but it has not been built with Rattle yet, so none of its safety properties are proven. There is no release.
+**Status:** rjq passes jq's own test suite. From v0.2.0 the Linux x86-64 release is built with Rattle and its proofs pass, with every math builtin matching jq bit for bit.
 
 ```console
 $ echo '[{"user":"ana","age":31},{"user":"bo","age":25},{"user":"cy","age":40}]' | rjq -c 'map(select(.age > 30) | .user)'
@@ -27,7 +27,7 @@ jq: parse error: Unfinished JSON term at EOF at line 2, column 0
 - **No stack overflows.** The interpreter keeps its own stacks on the heap, so deep JSON or deep recursion in a jq program can't crash it.
 - **Linear where jq is quadratic.** `join` and repeated string appends are linear. Regexes like `(a+)+$`, which make jq fail with a retry limit, answer in linear time.
 - **Fixes jq's clear bugs, and lists them.** Every difference from jq is in [COMPAT.md](COMPAT.md) with its reason.
-- **Built for proof.** The code keeps to the subset of Rust that Rattle accepts: `std` only, no `unsafe`, errors as values instead of panics. The goal is a release binary from Rattle, which checks every index, arithmetic op and allocation down to the machine code it emits.
+- **Built for proof.** The code keeps to the subset of Rust that Rattle accepts: `std` only, no `unsafe`, errors as values instead of panics. The Linux x86-64 release comes from Rattle, which checks every index, arithmetic op and allocation down to the machine code it emits. Its math is ported from glibc, so it links no C code and still prints jq's digits.
 
 ## Install
 
@@ -39,7 +39,7 @@ curl -sSfL https://raw.githubusercontent.com/AnshulDesai/rjq/main/tools/install.
 
 It downloads the latest release, checks it against the release's `SHA256SUMS`, and installs `rjq` to `~/.local/bin`. Add `sh -s -- --as-jq` to also link `jq` to rjq (it never replaces an existing `jq`), set `RJQ_VERSION=v0.1.0` for a specific release or `PREFIX=/usr/local` for another location, or pass `--dry-run` to see the plan.
 
-On Linux the script installs the static build (`rjq-<tag>-<arch>-unknown-linux-gnu-static.tar.gz`), which runs on any Linux, musl systems such as Alpine included, and starts faster. Like jq's own Linux releases, it links glibc statically, so math output matches glibc's. `--dynamic` installs the build linked to the system's glibc (2.28 or newer) instead.
+On x86-64 Linux with an x86-64-v3 CPU (AVX2, BMI2, FMA; most CPUs since 2015) the script installs the Rattle build (`rjq-<tag>-x86_64-unknown-linux-rattle.tar.gz`). `--cargo` picks the cargo build instead. Otherwise it installs the static build (`rjq-<tag>-<arch>-unknown-linux-gnu-static.tar.gz`), which runs on any Linux, musl systems such as Alpine included, and starts faster. Like jq's own Linux releases, it links glibc statically, so math output matches glibc's. `--dynamic` installs the build linked to the system's glibc (2.28 or newer) instead.
 
 On Windows, download `rjq-<tag>-x86_64-pc-windows-msvc.zip` from the [releases page](https://github.com/AnshulDesai/rjq/releases), check it against `SHA256SUMS`, and put `rjq.exe` on your `PATH`. It needs no runtime installed. [COMPAT.md](COMPAT.md#on-windows) lists how it differs from `jq.exe`.
 
@@ -56,7 +56,7 @@ The binary is `target/release/rjq`. Copy it onto your `PATH`, or name it `jq` to
 
 ### Building with Rattle
 
-The intended release build uses Rattle through Bazel. rjq expects Rattle's repository beside it:
+The Linux x86-64 release is built with Rattle through Bazel. rjq expects Rattle's repository beside it:
 
 ```sh
 git clone https://github.com/anthropics/rattle ../rattle
@@ -64,7 +64,7 @@ git clone https://github.com/anthropics/rattle ../rattle
 bazel build //:rjq_cli   # the CLI; //:rjq is the library
 ```
 
-[`BUILD.bazel`](BUILD.bazel) and [`MODULE.bazel`](MODULE.bazel) hold the setup. This build has not succeeded yet.
+[`BUILD.bazel`](BUILD.bazel) and [`MODULE.bazel`](MODULE.bazel) hold the setup. `bazel test //:unit_tests` runs the unit tests under Rattle.
 
 ### Using rjq as a Rattle library
 

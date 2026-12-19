@@ -168,7 +168,7 @@ pub(crate) fn atanh(x: f64) -> f64 {
 
 #[cfg(test)]
 mod tests {
-    use super::super::libm as glibc;
+    use super::super::libm::host as glibc;
 
     type F = fn(f64) -> f64;
 
@@ -178,8 +178,7 @@ mod tests {
         ("tanh", super::tanh, glibc::tanh, include_str!("vectors/tanh.txt")),
         ("asinh", super::asinh, glibc::asinh, include_str!("vectors/asinh.txt")),
         ("acosh", super::acosh, glibc::acosh, include_str!("vectors/acosh.txt")),
-        // libm has no atanh and Rattle links no C; num::atanh is glibc's steps over std's log1p.
-        ("atanh", super::atanh, super::super::math::atanh, include_str!("vectors/atanh.txt")),
+        ("atanh", super::atanh, glibc::atanh, include_str!("vectors/atanh.txt")),
     ];
 
     fn same(a: f64, b: f64) -> bool {

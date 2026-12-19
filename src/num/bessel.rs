@@ -153,10 +153,9 @@ fn qone(x: f64) -> f64 {
 }
 
 /// glibc's Bessel code calls `sincos`, which can differ from separate `sin` and `cos` in the
-/// last bit. Kept out of line so LLVM turns this pair into that one `sincos` call.
-#[inline(never)]
+/// last bit.
 fn sincos(x: f64) -> (f64, f64) {
-    x.sin_cos()
+    libm::sin_cos(x)
 }
 
 /// sin(x)±cos(x) for the order-0 asymptotic form, the smaller one recomputed via cos(2x).

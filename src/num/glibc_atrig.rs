@@ -1423,9 +1423,9 @@ mod tests {
         }
         let b = asin_bounds();
         let xs = inputs1(0x9e3779b97f4a7c15, 2_100_000, 0x3c0, 0x3ff, &b);
-        write_vectors("asin", &check1("asin", super::asin, libm::asin, &xs));
+        write_vectors("asin", &check1("asin", super::asin, libm::host::asin, &xs));
         let xs = inputs1(0xd1b54a32d192ed03, 2_100_000, 0x3c0, 0x3ff, &b);
-        write_vectors("acos", &check1("acos", super::acos, libm::acos, &xs));
+        write_vectors("acos", &check1("acos", super::acos, libm::host::acos, &xs));
     }
 
     #[test]
@@ -1439,7 +1439,7 @@ mod tests {
             b.push(256.0 / i as f64);
         }
         let xs = inputs1(0x2545f4914f6cdd1d, 2_100_000, 0x3a0, 0x440, &b);
-        write_vectors("atan", &check1("atan", super::atan, libm::atan, &xs));
+        write_vectors("atan", &check1("atan", super::atan, libm::host::atan, &xs));
     }
 
     /// Pairs (y, x): specials crossed, random, exponent gaps near the 57*2^20 cutoffs, ratios near table edges.
@@ -1481,7 +1481,7 @@ mod tests {
         let mut bad = 0;
         let mut lines = Vec::new();
         for (i, &(y, x)) in ps.iter().enumerate() {
-            let (got, want) = (super::atan2(y, x), libm::atan2(y, x));
+            let (got, want) = (super::atan2(y, x), libm::host::atan2(y, x));
             let line = format!("{:016x} {:016x} {:016x}", y.to_bits(), x.to_bits(), want.to_bits());
             if !same(got, want) {
                 bad += 1;

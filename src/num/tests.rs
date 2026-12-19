@@ -145,8 +145,8 @@ fn libm_edges() {
 // Expected values are jq 1.8.1's output with glibc 2.34; each was one ulp off before.
 #[test]
 fn math_matches_glibc() {
-    assert_eq!(atanh(1e-05), 1.0000000000333335e-05);
-    assert_eq!(atanh(-0.004931277093652232), -0.004931317066335463);
+    assert_eq!(super::libm::atanh(1e-05), 1.0000000000333335e-05);
+    assert_eq!(super::libm::atanh(-0.004931277093652232), -0.004931317066335463);
     assert_eq!(erf(0.1427294219761982), 0.15996591793804305);
     assert_eq!(erfc(-1.1561466384364008), 1.897958971826365);
     assert_eq!(y0(1.2737858549649939), 0.2719119749781458);

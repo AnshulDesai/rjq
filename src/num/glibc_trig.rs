@@ -114,6 +114,80 @@ pub(crate) fn sin(x: f64) -> f64 {
     }
 }
 
+// s_sincos.c has no -mfma build: sincos runs the baseline object, so these are s_sin.c's
+// do_sin, do_cos, TAYLOR_SIN and reduce_sincos as written, with nothing fused.
+
+fn taylor_sin_plain(xx: f64, a: f64, da: f64) -> f64 {
+    let p = (((f(S5) * xx + f(S4)) * xx + f(S3)) * xx + f(S2)) * xx + f(S1);
+    a + ((p * a - 0.5 * da) * xx + da)
+}
+
+fn do_cos_plain(x: f64, dx: f64) -> f64 {
+    let dx = if x < 0.0 { -dx } else { dx };
+    let (sn, ssn, cs, ccs, r) = table(x.abs());
+    let x = r + dx;
+    let xx = x * x;
+    let s = x + x * xx * (f(SN3) + xx * f(SN5));
+    let c = xx * (f(CS2) + xx * (f(CS4) + xx * f(CS6)));
+    cs + ((ccs - s * ssn - cs * c) - sn * s)
+}
+
+fn do_sin_plain(x: f64, dx: f64) -> f64 {
+    if x.abs() < 0.126 {
+        return taylor_sin_plain(x * x, x, dx);
+    }
+    let dx = if x <= 0.0 { -dx } else { dx };
+    let (sn, ssn, cs, ccs, r) = table(x.abs());
+    let xx = r * r;
+    let s = r + (dx + r * xx * (f(SN3) + xx * f(SN5)));
+    let c = r * dx + xx * (f(CS2) + xx * (f(CS4) + xx * f(CS6)));
+    let cor = (ssn + s * ccs - sn * c) + cs * s;
+    (sn + cor).copysign(x)
+}
+
+fn reduce_sincos_plain(x: f64) -> (f64, f64, i32) {
+    let t = x * f(HPINV) + f(TOINT);
+    let xn = t - f(TOINT);
+    let y = (x - xn * f(MP1)) - xn * f(MP2);
+    let t1 = xn * f(PP3);
+    let t2 = y - t1;
+    let db = (y - t2) - t1;
+    let t1 = xn * f(PP4);
+    let b = t2 - t1;
+    (b, db + ((t2 - b) - t1), lo_word(t) & 3)
+}
+
+/// s_sincos.c: both at once. For 0.855469 <= |x| < 2.426265 its sin takes the split reduction
+/// cos uses, so it can differ from sin alone in the last bit.
+pub(crate) fn sincos(x: f64) -> (f64, f64) {
+    let k = hi_word(x) & 0x7fffffff;
+    if k < 0x400368fd {
+        if k < 0x3e400000 {
+            return (x, 1.0);
+        }
+        if k < 0x3feb6000 {
+            return (do_sin_plain(x, 0.0), do_cos_plain(x, 0.0));
+        }
+        let y = f(HP0) - x.abs();
+        let a = y + f(HP1);
+        let da = (y - a) + f(HP1);
+        return (do_cos_plain(a, da).copysign(x), do_sin_plain(a, da));
+    }
+    if k >= 0x7ff00000 {
+        return (x / x, x / x);
+    }
+    let (mut a, mut da, n) = if k < 0x419921fb { reduce_sincos_plain(x) } else { branred(x) };
+    let n = n & 3;
+    if n == 1 || n == 2 {
+        a = -a;
+        da = -da;
+    }
+    let s = do_sin_plain(a, da);
+    let c = do_cos_plain(a, da);
+    let c = if n & 2 != 0 { -c } else { c };
+    if n & 1 != 0 { (c, s) } else { (s, c) }
+}
+
 pub(crate) fn cos(x: f64) -> f64 {
     let k = hi_word(x) & 0x7fffffff;
     if k < 0x3e400000 {
@@ -620,7 +694,7 @@ mod tests {
 
     type Pair = (fn(f64) -> f64, fn(f64) -> f64);
     const FNS: [(&str, Pair); 3] =
-        [("sin", (super::sin, libm::sin)), ("cos", (super::cos, libm::cos)), ("tan", (super::tan, libm::tan))];
+        [("sin", (super::sin, libm::host::sin)), ("cos", (super::cos, libm::host::cos)), ("tan", (super::tan, libm::host::tan))];
 
     struct Rng(u64);
 
@@ -635,6 +709,27 @@ mod tests {
         fn unit(&mut self) -> f64 {
             (self.next() >> 11) as f64 / (1u64 << 53) as f64
         }
+    }
+
+    #[test]
+    fn sincos_oracle() {
+        if !env_is("RJQ_GLIBC_ORACLE") {
+            return;
+        }
+        let xs = inputs(2_000_000);
+        let mut bad = 0;
+        for &x in &xs {
+            let (gs, gc) = super::sincos(x);
+            let (ws, wc) = libm::host::sin_cos(x);
+            if !same(gs, ws) || !same(gc, wc) {
+                if bad < 20 {
+                    println!("sincos {:016x} want {:016x} {:016x} got {:016x} {:016x}", x.to_bits(), ws.to_bits(), wc.to_bits(), gs.to_bits(), gc.to_bits());
+                }
+                bad += 1;
+            }
+        }
+        println!("sincos: {} inputs, {} mismatches", xs.len(), bad);
+        assert_eq!(bad, 0);
     }
 
     fn env_is(name: &str) -> bool {

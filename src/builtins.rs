@@ -365,7 +365,7 @@ table! {
     "asin", 0 => N::Math1(crate::num::libm::asin);
     "asinh", 0 => N::Math1(crate::num::libm::asinh);
     "atan", 0 => N::Math1(crate::num::libm::atan);
-    "atanh", 0 => N::Math1(num::atanh);
+    "atanh", 0 => N::Math1(crate::num::libm::atanh);
     "cbrt", 0 => N::Math1(num::cbrt);
     "cos", 0 => N::Math1(crate::num::libm::cos);
     "cosh", 0 => N::Math1(crate::num::libm::cosh);
